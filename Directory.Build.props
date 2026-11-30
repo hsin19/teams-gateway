@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- NuGet audit 的漏洞提示仍顯示為警告，但不擋建置：目前唯一來源是 Aspire dashboard 透傳的 MessagePack，只在 dev 的 AppHost、不部署 -->
+    <!-- NuGet audit 的漏洞提示仍顯示為警告，但不擋建置：傳遞依賴出新公告時，不會讓每個 PR 一起紅。
+         主要是 Aspire hosting 經 StreamJsonRpc 帶進來的 MessagePack，只在 dev 的 AppHost 與 functional test、不部署 -->
     <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- 本機 build 的版本，跟出版的分得開（/version、OTel 的 service.version 一看就知道）；release 用 -p:Version 帶 tag 的版本號蓋過去 -->
