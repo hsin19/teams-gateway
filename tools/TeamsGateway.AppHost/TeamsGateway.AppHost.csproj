@@ -1,19 +1,14 @@
-<Project Sdk="Aspire.AppHost.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\..\services\TeamsGateway.Gateway\TeamsGateway.Gateway.csproj" />
-    <ProjectReference Include="..\..\services\TeamsGateway.SlackRelay\TeamsGateway.SlackRelay.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
   </ItemGroup>
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UserSecretsId>ee123c81-fc88-416f-95ae-d4b19a26bcbe</UserSecretsId>
-    <!-- 走 Aspire CLI bundle（aspire run）；13.6 起不明設定會發 ASPIRE010 -->
-    <AspireUseCliBundle>true</AspireUseCliBundle>
   </PropertyGroup>
 
 </Project>

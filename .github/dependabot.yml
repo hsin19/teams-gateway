@@ -24,7 +24,7 @@ updates:
       - dependency-name: 'dotnet-ef'
         update-types: ['version-update:semver-major']
     groups:
-      # Aspire.AppHost.Sdk（global.json）跟 Aspire.Hosting.* 要停在同一個版本。
+      # Aspire.Hosting.* 要停在同一個版本。全域 aspire CLI 不歸 Dependabot 管，跟著 Aspire.Hosting.AppHost 手動升。
       aspire:
         patterns:
           - 'Aspire.*'

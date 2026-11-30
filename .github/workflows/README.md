@@ -17,8 +17,9 @@ canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊�
 每組測試各自一個 step，條件是 `!cancelled()` 而且 build 成功：一次跑完就看得到所有失敗，不會停在第一個；
 編譯錯誤也不會讓後面整排 step 一起紅、把真正的原因埋掉。
 
-Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=postgres`）。runner 有 Docker，
-DCP 從 NuGet 來（測試專案設了 `AspireUseCliBundle=false`），所以不用裝 Aspire CLI。
+Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=postgres`）。runner 有 Docker；
+DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
+`Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。
 

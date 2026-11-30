@@ -12,7 +12,7 @@ builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true);
 // 不指定的話 DataDir 預設是 content root（gateway 專案目錄）下的 .data，跟 repo 根目錄那份分家
 var dataDir = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".data"));
 
-var gateway = builder.AddProject<Projects.TeamsGateway_Gateway>("gateway")
+var gateway = builder.AddDotnetProject("gateway", "../../services/TeamsGateway.Gateway/TeamsGateway.Gateway.csproj")
     .WithLocalEnv("Gateway__AdminToken")
     .WithLocalEnv("Gateway__Database__Provider")
     .WithEnvironment("Gateway__DataDir", dataDir)
@@ -27,7 +27,7 @@ if (string.Equals(builder.Configuration["Gateway__Database__Provider"], "Postgre
 }
 
 // Routes 是 list，攤平成 Relay__Slack__Routes__<i>__Chat / __<i>__Channel；Senders 也是 list（Relay__Slack__Senders__<i>）
-builder.AddProject<Projects.TeamsGateway_SlackRelay>("slack-relay")
+builder.AddDotnetProject("slack-relay", "../../services/TeamsGateway.SlackRelay/TeamsGateway.SlackRelay.csproj")
     .WithEnvironment("Relay__Gateway__BaseUrl", gateway.GetEndpoint("http"))
     .WithLocalEnv("Relay__Gateway__ApiKey")
     .WithLocalEnv("Relay__Slack__BotToken")
