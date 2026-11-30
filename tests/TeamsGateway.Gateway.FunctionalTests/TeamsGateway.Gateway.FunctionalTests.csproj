@@ -1,5 +1,5 @@
-<!-- Aspire SDK：GATEWAY_TEST_DB=postgres 時用 Aspire 起 Postgres container 跑同一組測試（照 eShop 的 functional test） -->
-<Project Sdk="Aspire.AppHost.Sdk">
+<!-- 引用 Aspire.Hosting.AppHost：GATEWAY_TEST_DB=postgres 時用 Aspire 起 Postgres container 跑同一組測試（照 eShop 的 functional test） -->
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -8,13 +8,14 @@
     <IsPackable>false</IsPackable>
     <!-- xunit v3 的測試專案要是可執行檔 -->
     <OutputType>Exe</OutputType>
-    <!-- DCP 從 NuGet 拉（不走 Aspire CLI bundle）：跑 Postgres 版測試只要有 Docker，CI 不用另外裝 Aspire CLI -->
-    <AspireUseCliBundle>false</AspireUseCliBundle>
-    <!-- ASPIRE010：沒用 CLI bundle 時「有些功能要 bundle」的提醒；測試只拿來起 Postgres container，用不到那些 -->
-    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
+    <!-- Aspire.Hosting.AppHost 會把這個專案當 AppHost，改寫 RunCommand 讓 dotnet test 經 `aspire run` 包一層執行；
+         關掉這個 hook，dotnet test 直接跑測試 binary，CLI bundle（DCP，Postgres 版測試要用）照樣解。
+         屬性名稱來自套件的 Aspire.Hosting.AppHost.targets，升版時確認還在：CI log 出現 `Connecting to AppHost...` 就是失效了 -->
+    <ASPIRE_SUPPRESS_CLI_RUN_HOOK>true</ASPIRE_SUPPRESS_CLI_RUN_HOOK>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="xunit.v3" />
@@ -26,7 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\services\TeamsGateway.Gateway\TeamsGateway.Gateway.csproj" IsAspireProjectResource="false" />
+    <ProjectReference Include="..\..\services\TeamsGateway.Gateway\TeamsGateway.Gateway.csproj" />
   </ItemGroup>
 
 </Project>

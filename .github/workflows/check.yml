@@ -46,7 +46,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build
 
-      # runner 有 Docker；DCP 從 NuGet 來，所以不用裝 Aspire CLI（見測試專案的 csproj）。
+      # runner 有 Docker；DCP 用 build 時經 dnx 解出的 Aspire CLI bundle，所以不用裝 Aspire CLI。
       - name: Functional tests (Postgres)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build

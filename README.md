@@ -33,7 +33,7 @@
 
 ## 開始
 
-本機只當開發環境（ADR 0007），正式部署見下方〈部署〉。全域 `aspire` CLI 要跟 `global.json` 的 `Aspire.AppHost.Sdk` 同版（`dotnet tool update -g Aspire.Cli`）。
+本機只當開發環境（ADR 0007），正式部署見下方〈部署〉。全域 `aspire` CLI 要跟 `Directory.Packages.props` 的 `Aspire.Hosting.AppHost` 同版（`dotnet tool update -g Aspire.Cli --version <同一版>`；不指定版本會跳到最新的 major）。
 
 ```
 dotnet build        # 建整個 solution
