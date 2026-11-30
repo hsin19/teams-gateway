@@ -8,6 +8,10 @@
     <IsPackable>false</IsPackable>
     <!-- xunit v3 的測試專案要是可執行檔 -->
     <OutputType>Exe</OutputType>
+    <!-- Aspire.Hosting.AppHost 會把這個專案當 AppHost，改寫 RunCommand 讓 dotnet test 經 `aspire run` 包一層執行；
+         關掉這個 hook，dotnet test 直接跑測試 binary，CLI bundle（DCP，Postgres 版測試要用）照樣解。
+         屬性名稱來自套件的 Aspire.Hosting.AppHost.targets，升版時確認還在：CI log 出現 `Connecting to AppHost...` 就是失效了 -->
+    <ASPIRE_SUPPRESS_CLI_RUN_HOOK>true</ASPIRE_SUPPRESS_CLI_RUN_HOOK>
   </PropertyGroup>
 
   <ItemGroup>
