@@ -46,6 +46,11 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
+      # 安全性更新一個目錄合成一支 PR，不要一個套件一支。
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
 
   - package-ecosystem: 'github-actions'
     directory: '/'
@@ -58,5 +63,9 @@ updates:
       include: 'scope'
     groups:
       actions:
+        patterns:
+          - '*'
+      security:
+        applies-to: security-updates
         patterns:
           - '*'
