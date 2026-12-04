@@ -36,14 +36,10 @@ jobs:
           comment-summary-in-pr: on-failure
 
   # 經 hsin19/actions 的共用 workflow merge 綠燈的 Dependabot PR；這裡的「綠燈」就是 `needs` 列的那些。
-  # 紅燈的 PR 也會跑，好讓它把 merge 佇列交給下一支。
   # AUTOMERGE_TOKEN 是 Dependabot secret、不是 GITHUB_TOKEN，merge 後 push 到 main 才會照樣跑 check.yml。
   # token 怎麼設見 README.md。
   auto-merge:
     needs: [check, dependency-review]
-    if: ${{ !cancelled() }}
-    uses: hsin19/actions/.github/workflows/dependabot-automerge.yml@v2
-    with:
-      needs: ${{ toJSON(needs) }}
+    uses: hsin19/actions/.github/workflows/dependabot-automerge.yml@v1
     secrets:
       token: ${{ secrets.AUTOMERGE_TOKEN }}

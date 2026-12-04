@@ -71,7 +71,7 @@ runner 上只有 API key，Teams cookie 一直待在部署端。少了任一個 
 
 `pr.yml` 的 `auto-merge` job 在 `check` 與 `dependency-review` 都綠燈後，把 Dependabot 的 PR 交給共用的
 [`dependabot-automerge.yml`](https://github.com/hsin19/actions)，用 `secrets.AUTOMERGE_TOKEN` squash-merge。check 跑完之後
-`main` 若動過，它改請 Dependabot rebase，rebase 後的 PR 會再過一次檢查；理由寫在那個 repo 的 README。
+`main` 若動過就不 merge，改讓 PR rebase 到新的 `main` 上、再過一次檢查；理由寫在那個 repo 的 README。
 
 用專用的 token 而不是預設的 `GITHUB_TOKEN`：`GITHUB_TOKEN` 做的 push 不會觸發別的 workflow，merge 之後的 `main` 就不會跑
 `check.yml`。設定方式：
