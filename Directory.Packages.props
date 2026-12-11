@@ -15,9 +15,9 @@
 
   <!-- Aspire hosting（AppHost 與 functional test 起 container 用），三個停在同一版；全域 aspire CLI 也跟 Aspire.Hosting.AppHost 同版 -->
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.0" />
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
-    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.1" />
   </ItemGroup>
 
   <!-- Cloudflare Access 的身分 JWT（ADR 0011） -->
@@ -27,13 +27,13 @@
 
   <!-- MCP -->
   <ItemGroup>
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
   </ItemGroup>
 
   <!-- API doc：內建 OpenAPI + Scalar UI -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
-    <PackageVersion Include="Scalar.AspNetCore" Version="3.3.0" />
+    <PackageVersion Include="Scalar.AspNetCore" Version="3.4.3" />
   </ItemGroup>
 
   <!-- Aspire ServiceDefaults：resilience / service discovery / OpenTelemetry -->
