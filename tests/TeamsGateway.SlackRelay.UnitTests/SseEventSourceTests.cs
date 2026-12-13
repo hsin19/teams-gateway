@@ -3,6 +3,7 @@ using System.Text;
 using System.Web;
 using Microsoft.Extensions.Logging.Abstractions;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Gateway;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 

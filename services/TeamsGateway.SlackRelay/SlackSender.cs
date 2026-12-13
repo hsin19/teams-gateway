@@ -3,6 +3,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Formatting;
+using TeamsGateway.SlackRelay.Gateway;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay;
 

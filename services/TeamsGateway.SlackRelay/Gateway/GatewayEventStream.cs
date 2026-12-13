@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using TeamsGateway.Contracts;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>SSE 的一個事件：訊息或表情變動擇一（C# 15 Union）。<see cref="Id"/> 是 gateway 的事件序號，重連時當 <c>Last-Event-ID</c> 帶回去。</summary>
 public readonly record struct StreamEvent(string? Id, EventPayload Payload)

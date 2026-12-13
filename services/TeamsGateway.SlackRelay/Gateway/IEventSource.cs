@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
 /// relay 收事件的來源（ADR 0006）：背後是 SSE 還是 broker 由 <c>Relay:Source</c> 決定，<see cref="RelayWorker"/> 只管轉送。

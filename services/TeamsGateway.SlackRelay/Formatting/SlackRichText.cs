@@ -3,8 +3,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
 /// Slack 訊息 → 送到 Teams 的 HTML（ADR 0012）。從 rich_text blocks 轉：樣式、連結、條列、引用、程式碼區塊都有結構，

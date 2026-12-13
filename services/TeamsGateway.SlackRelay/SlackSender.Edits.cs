@@ -1,5 +1,8 @@
 using System.Net;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Formatting;
+using TeamsGateway.SlackRelay.Gateway;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay;
 

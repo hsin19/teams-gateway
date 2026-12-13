@@ -1,7 +1,7 @@
 using System.Net.Http.Json;
 using TeamsGateway.Contracts;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>查 gateway 的 <c>/v1/status</c>（Teams 認證健康、綁的帳號）與 <c>/v1/chats</c>（對話名稱，啟動時印路由用）。</summary>
 public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusClient> logger)

@@ -1,4 +1,4 @@
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
 /// gateway 綁的 Teams 帳號是誰（<c>/v1/status</c> 的 <c>accountMri</c>），查到就記住。

@@ -1,4 +1,4 @@
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
 /// relay 自己的 Slack bot 是誰（<c>auth.test</c>），查到就記住。

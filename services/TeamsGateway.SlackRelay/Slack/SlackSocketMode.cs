@@ -3,7 +3,7 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
 /// Slack Socket Mode（ADR 0012）：relay 主動連出去收 <c>app_mention</c>、訊息改 / 刪（ADR 0013）與按鈕事件，部署那台不用開對外的 HTTP。
