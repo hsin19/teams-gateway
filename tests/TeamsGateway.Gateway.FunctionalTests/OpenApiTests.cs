@@ -43,4 +43,81 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal("/scalar", response.Headers.Location?.OriginalString);
     }
+
+    // 公開文件端點帶短 Cache-Control（含 SWR）給瀏覽器與 CDN / 反向代理快取；302 轉址不掛 ETag
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/scalar")]
+    [InlineData("/scalar/")]
+    [InlineData("/openapi/v1.json")]
+    public async Task Public_docs_emit_public_cache_control(string path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = fx.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        using var response = await client.GetAsync(path, ct);
+
+        Assert.True((int)response.StatusCode is >= 200 and < 400);
+        var cacheControl = response.Headers.CacheControl;
+        Assert.NotNull(cacheControl);
+        Assert.True(cacheControl.Public);
+        Assert.Equal(TimeSpan.FromSeconds(60), cacheControl.MaxAge);
+        Assert.Equal(TimeSpan.FromSeconds(60), cacheControl.SharedMaxAge);
+        Assert.Contains(cacheControl.Extensions, ext => ext.Name == "stale-while-revalidate" && ext.Value == "300");
+
+        if (response.StatusCode == HttpStatusCode.OK)
+            Assert.NotNull(response.Headers.ETag);
+        else
+            Assert.Null(response.Headers.ETag);
+    }
+
+    // 帶著相符的 If-None-Match 回源時直接回 304（附帶 ETag 與 Cache-Control 讓快取層續命）；不同協定不會誤命中
+    [Theory]
+    [InlineData("/scalar/")]
+    [InlineData("/openapi/v1.json")]
+    public async Task Public_docs_revalidate_with_etag_and_return_304(string path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = fx.CreateClient();
+
+        using var initial = await client.GetAsync(path, ct);
+        initial.EnsureSuccessStatusCode();
+        var etag = initial.Headers.ETag;
+        Assert.NotNull(etag);
+        Assert.True(etag.IsWeak);
+
+        using var revalidate = new HttpRequestMessage(HttpMethod.Get, path);
+        revalidate.Headers.IfNoneMatch.Add(etag);
+        using var notModified = await client.SendAsync(revalidate, ct);
+
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+        Assert.Equal(etag, notModified.Headers.ETag);
+        Assert.Equal(TimeSpan.FromSeconds(60), notModified.Headers.CacheControl?.SharedMaxAge);
+        Assert.Empty(await notModified.Content.ReadAsByteArrayAsync(ct));
+
+        // 換成 https（OpenAPI servers URL 不同）時 ETag 不同，不該回 304
+        using var differentScheme = new HttpRequestMessage(HttpMethod.Get, $"https://localhost{path}");
+        differentScheme.Headers.IfNoneMatch.Add(etag);
+        using var fresh = await client.SendAsync(differentScheme, ct);
+
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.NotEqual(etag, fresh.Headers.ETag);
+    }
+
+    // Scalar 內建的 JS 自己已經帶 no-cache + ETag，不該被覆寫；非文件端點不該帶 public 快取
+    [Fact]
+    public async Task Cache_control_preserves_scalar_assets_and_skips_non_doc_endpoints()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = fx.CreateClient();
+
+        using var asset = await client.GetAsync("/scalar/scalar.js", ct);
+        asset.EnsureSuccessStatusCode();
+        Assert.True(asset.Headers.CacheControl?.NoCache);
+        Assert.NotNull(asset.Headers.ETag);
+
+        using var health = await client.GetAsync("/health", ct);
+        health.EnsureSuccessStatusCode();
+        Assert.False(health.Headers.CacheControl?.Public ?? false);
+    }
 }
