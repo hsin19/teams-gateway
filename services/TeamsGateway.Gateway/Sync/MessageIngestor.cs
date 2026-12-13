@@ -2,8 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
+using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway.Teams;
+namespace TeamsGateway.Gateway.Sync;
 
 public enum IngestResult { Inserted, Updated, Unchanged }
 

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using TeamsGateway.Gateway.Data;
 
 namespace TeamsGateway.Gateway.Teams;
 

@@ -1,4 +1,6 @@
-namespace TeamsGateway.Gateway.Teams;
+using TeamsGateway.Gateway.Teams;
+
+namespace TeamsGateway.Gateway.Sync;
 
 /// <summary>常駐跑 Trouter 連線：收到「訂閱中對話」的新訊息就去重寫進 DB、publish 給 SSE / webhook。斷線重連，退避。</summary>
 public sealed class TrouterBackgroundService(

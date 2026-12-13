@@ -10,6 +10,7 @@ using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
 using TeamsGateway.Gateway.Mcp;
+using TeamsGateway.Gateway.Sync;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway;

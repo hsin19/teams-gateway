@@ -1,8 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using TeamsGateway.Gateway.Data;
 
-namespace TeamsGateway.Gateway.Teams;
+namespace TeamsGateway.Gateway.Data;
 
 /// <summary>把機敏字串（登入 cookie 等）用 DataProtection 加密後存進 <see cref="SecureValue"/>。</summary>
 public sealed class SecureStore(IDbContextFactory<GatewayDbContext> factory, IDataProtectionProvider dp)
