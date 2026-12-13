@@ -1,0 +1,18 @@
+namespace TeamsGateway.Gateway.Sync;
+
+public static class SyncExtensions
+{
+    /// <summary>把訂閱中對話的訊息同步進 DB：Trouter 即時推播是主路徑，回補 / 輪詢 / 慢更新補它漏的。</summary>
+    public static void AddGatewaySync(this IHostApplicationBuilder builder)
+    {
+        // 收訊息 → 寫進內部事件 log（PublishedEvents）→ bus 通知「有新的」→ SSE / 各 sink 從自己的游標讀（ADR 0006）
+        builder.Services.AddSingleton<MessageIngestor>();
+        builder.Services.AddHostedService<TrouterBackgroundService>();
+
+        // 只追訂閱中的對話，並在訂閱 / 啟動時回補歷史（給 Elasticsearch 歷史搜尋留料）
+        builder.Services.AddScoped<Backfiller>();
+        builder.Services.AddHostedService<StartupBackfillService>();
+        builder.Services.AddHostedService<ReconcileService>(); // 慢更新：定期補編輯 / 刪除
+        builder.Services.AddHostedService<PollService>();      // 輪詢保險：補 Trouter 漏推的新訊息
+    }
+}

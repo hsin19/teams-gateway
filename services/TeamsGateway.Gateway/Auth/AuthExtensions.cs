@@ -32,6 +32,7 @@ public static class AuthExtensions
             builder.Services.AddHttpClient(CloudflareAccess.HttpClientName);
         }
 
+        builder.Services.AddSingleton<ApiKeyService>();
         builder.Services.AddSingleton<IRoleDirectory, ConfiguredRoleDirectory>();
         builder.Services.AddScoped<CurrentUser>();
         builder.Services.AddScoped<IAuthorizationHandler, RoleRequirementHandler>();

@@ -11,7 +11,7 @@
 | `Infrastructure/` | `Data/` | EF Core DbContext、schema 建立（部署前不做 migration；後來導入了，見 ADR 0009）、health check（加密存機敏字串的 `SecureStore` 也在這裡） |
 | `Model/` | `Model/` | DTO（對外契約）；EF 實體留在 `Data/`（實作時沒開這個資料夾：對外 DTO 放 `packages/TeamsGateway.Contracts`，admin 專用的在 `Apis/AdminDtos.cs`） |
 | `IntegrationEvents/` | `Events/` | 內部事件（收到新訊息）+ 分派到 sink |
-| `Extensions/`（`AddApplicationServices`） | `Extensions.cs` | 一個聚合器把所有服務註冊起來，`Program.cs` 只呼叫它 |
+| `Extensions/`（`AddApplicationServices`） | `Extensions.cs` | 一個聚合器把所有服務註冊起來，`Program.cs` 只呼叫它（各資料夾的註冊在它自己的 `*Extensions.cs`（`AddGatewayDatabase`、`AddTeams`、`AddGatewayAuth`、`AddGatewayEvents`、`AddGatewaySync`、`AddGatewayMcp`、`AddGatewayApiDocs`），聚合器只放跨資料夾的設定並把它們串起來；新的服務註冊在它所在資料夾的那支，不要加回聚合器。OpenAPI / Scalar 的設定與文件快取在 `ApiDocs/`） |
 | `CatalogOptions.cs` | `GatewayOptions.cs` | options pattern |
 
 （slack-relay 後來也照同樣的想法分資料夾：`Gateway/` 是接 gateway 的 client 與事件來源、`Slack/` 是 Slack API client、payload 與 Socket Mode、`Formatting/` 是 Teams ↔ Slack 的文字轉換；轉送邏輯本身留在專案根目錄。）
