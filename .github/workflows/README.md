@@ -23,8 +23,7 @@ Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=post
 DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
-`tests/TeamsGateway.RepoTests` 把寫法規則做成檢查（字串用英文、沒有子類別的 class 要 sealed、DTO 用 record 並註冊進 JSON context、
-`PublishedEvents` 只經 `MessageIngestor` 寫入、測試名稱、文件裡的路徑與設定預設值、ADR 清單與 ADR 檢查腳本的行為），失敗訊息說明為什麼、怎麼改。
+[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 把 repo 的寫法、分層與文件規則做成會自己失敗的檢查，失敗訊息說明為什麼、怎麼改。
 寫法慣例另外由 `.editorconfig` 的 analyzer 在 build 時擋；build 不看的空白與換行由 `task format:check` 擋（C# 用 `dotnet format`、
 Markdown / JSON / YAML / TOML 用 dprint，設定在 `.dprint.jsonc`）。這個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
 dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.dprint.jsonc`，都不歸 Dependabot 管，要一起手動升。

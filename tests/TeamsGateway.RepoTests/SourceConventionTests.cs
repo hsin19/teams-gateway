@@ -133,6 +133,98 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), $"Tests get their database from {string.Join(" / ", helpers)}, which migrate the schema and switch providers:\n" + string.Join('\n', offenders));
     }
 
+    // 服務內資料夾的單向分層（全 repo 同一套規則，跨模組組裝另外收在服務根目錄）：
+    // - Data：最底層，不依賴任何其他資料夾
+    // - 其他資料夾（Teams / Events / Auth / ApiDocs / Gateway / Slack / Formatting…）：只能依賴 Data（沒 Data 的服務就是 0 互指）
+    // - Sync：編排層，不能碰入口（Apis / Mcp）
+    // - Apis / Mcp：平行入口，不能互指
+    [Fact]
+    public void Service_folders_respect_layer_boundaries()
+    {
+        string[] data = ["Data"];
+        string[] entries = ["Apis", "Mcp"];
+        string[] orchestration = ["Sync"];
+
+        bool Allowed(string from, string to) =>
+            data.Contains(from) ? false
+            : entries.Contains(from) ? !entries.Contains(to)
+            : orchestration.Contains(from) ? !entries.Contains(to)
+            : data.Contains(to);
+
+        var foldersByService = Repo.ProductionSources
+            .Select(t => t.FilePath.Split('/'))
+            .Where(p => p.Length > 3 && p[0] == "services")
+            .GroupBy(p => p[1])
+            .ToDictionary(g => g.Key, g => g.Select(p => p[2]).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        var offenders = new List<string>();
+        foreach (var tree in Repo.ProductionSources)
+        {
+            var parts = tree.FilePath.Split('/');
+            if (parts.Length <= 3 || parts[0] != "services")
+                continue;
+            var (service, folder) = (parts[1], parts[2]);
+            var siblings = foldersByService[service];
+
+            foreach (var (node, target) in ReferencedSiblingFolders(tree.GetRoot(TestContext.Current.CancellationToken), service, siblings))
+            {
+                if (target != folder && !Allowed(folder, target))
+                    offenders.Add($"{Repo.Where(node)}: {folder}/ -> {target}/");
+            }
+        }
+
+        Assert.True(offenders.Count == 0,
+            "Service folders follow one-way layering: Data/ has no internal deps, other modules depend only on Data/ (or nothing when a service has no Data/), "
+            + "Sync/ cannot depend on Apis/ or Mcp/, and Apis/ and Mcp/ cannot depend on each other. "
+            + "Move shared helpers down or orchestrate from Sync/ or the service root:\n"
+            + string.Join('\n', offenders));
+    }
+
+    private static IEnumerable<(SyntaxNode Node, string Folder)> ReferencedSiblingFolders(SyntaxNode root, string service, HashSet<string> siblings)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var u in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
+            if (u.Name is not null && ExtractSibling(u.Name.ToString(), service, siblings) is { } folder && seen.Add(folder))
+                yield return (u, folder);
+
+        foreach (var n in root.DescendantNodes())
+        {
+            if (n is not (QualifiedNameSyntax or MemberAccessExpressionSyntax))
+                continue;
+            if (n.Parent is QualifiedNameSyntax or MemberAccessExpressionSyntax)
+                continue;
+            if (n.Ancestors().Any(a => a is UsingDirectiveSyntax || (a is BaseNamespaceDeclarationSyntax ns && ns.Name.Span.Contains(n.Span))))
+                continue;
+            if (ExtractSibling(n.ToString(), service, siblings) is { } folder && seen.Add(folder))
+                yield return (n, folder);
+        }
+    }
+
+    // 完整（TeamsGateway.Gateway.Mcp.X）、省略頂層（Gateway.Mcp.X）與相對（Mcp.X）寫法都要抓到
+    private static string? ExtractSibling(string name, string service, HashSet<string> siblings)
+    {
+        var fullPrefix = service + ".";
+        var shortPrefix = service[(service.LastIndexOf('.') + 1)..] + ".";
+        string rest;
+        if (name.StartsWith("global::", StringComparison.Ordinal))
+        {
+            name = name["global::".Length..];
+            if (!name.StartsWith(fullPrefix, StringComparison.Ordinal))
+                return null;
+            rest = name[fullPrefix.Length..];
+        }
+        else if (name.StartsWith(fullPrefix, StringComparison.Ordinal))
+            rest = name[fullPrefix.Length..];
+        else if (name.StartsWith(shortPrefix, StringComparison.Ordinal))
+            rest = name[shortPrefix.Length..];
+        else
+            rest = name;
+
+        var dot = rest.IndexOf('.');
+        var segment = dot < 0 ? rest : rest[..dot];
+        return siblings.Contains(segment) ? segment : null;
+    }
+
     private static bool WritesPublishedEvents(InvocationExpressionSyntax inv) =>
         inv.Expression is MemberAccessExpressionSyntax
         {
