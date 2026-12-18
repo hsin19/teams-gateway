@@ -13,8 +13,11 @@ gateway 用一個專用帳號登入，對外提供 REST（列群組/讀/發）�
 aspire start                          # 背景起 dashboard + gateway + slack-relay（aspire run 則掛在前景）
 aspire logs gateway -t -f             # 看 log（帶時間）
 aspire resource gateway rebuild       # 改了程式後重新編譯再起（restart 不會重新編譯）
-aspire stop
+aspire otel logs gateway              # structured log
+aspire stop                           # 改了 AppHost.cs 或它的 appsettings.Local.json 要 stop 再 start
 ```
+
+dashboard 不留歷史：要查更早「什麼時候發生」看 DB 的時間欄位（`MessageEvents.ComposeTime` / `ReceivedAt`、`PublishedEvents.PublishedAt`，Unix 毫秒），用唯讀模式開：`sqlite3 'file:.data/gateway.db?mode=ro'`。
 
 AppHost 把 `Gateway:DataDir` 指到 repo 根目錄的 `.data/`（cookie / DataProtection key / SQLite，gitignored），admin token 從 `tools/TeamsGateway.AppHost/appsettings.Local.json` 的 `Gateway__AdminToken` 帶進來。單獨 `dotnet run --project services/TeamsGateway.Gateway` 也能跑，但這兩個要自己用 env 給，不然資料會落在專案目錄底下的 `.data/`。
 
@@ -43,10 +46,10 @@ curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" -d '
 端點只看角色（ADR 0011）：`/admin` 要 `admin`，`/v1`、`/mcp` 要 `api`；`/health`、`/alive`、`/version`、`/scalar`、`/openapi` 不用。
 每種身分怎麼來、拿到什麼角色：
 
-| 身分 | 怎麼帶 | 角色 |
-|---|---|---|
-| API key | `Authorization: Bearer tgw_…`（或 `X-Api-Key`） | `api` |
-| admin token | `X-Admin-Token`，等於 `Gateway:AdminToken`（沒設就不認） | `admin` |
+| 身分                       | 怎麼帶                                                                                     | 角色                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| API key                    | `Authorization: Bearer tgw_…`（或 `X-Api-Key`）                                            | `api`                                       |
+| admin token                | `X-Admin-Token`，等於 `Gateway:AdminToken`（沒設就不認）                                   | `admin`                                     |
 | Cloudflare Access 登入的人 | Cloudflare 放行後附上的 `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess` 沒設就不認） | email 在 `Gateway:SuperAdmins` 就是 `admin` |
 
 沒有身分 401，有身分但沒有那個角色 403。admin token 與 Cloudflare Access 都沒設定的話，沒有人能用 `/admin`。
@@ -55,11 +58,11 @@ curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" -d '
 
 gateway 放在 Cloudflare Access 後面時，Cloudflare 負責登入、確認是誰，gateway 驗它附上的 JWT、對照名單給角色。
 
-| 設定 | 說明 |
-|---|---|
-| `Gateway:CloudflareAccess:Issuer` | team domain，例如 `https://<team>.cloudflareaccess.com`。沒設 = 不認這種身分 |
-| `Gateway:CloudflareAccess:Audience` | Access application 的 AUD tag。設了 Issuer 就必填，缺了 gateway 起不來 |
-| `Gateway:SuperAdmins` | 是 admin 的 email（list，env 是 `Gateway__SuperAdmins__0`…，不分大小寫）。跟登入方式無關 |
+| 設定                                | 說明                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| `Gateway:CloudflareAccess:Issuer`   | team domain，例如 `https://<team>.cloudflareaccess.com`。沒設 = 不認這種身分             |
+| `Gateway:CloudflareAccess:Audience` | Access application 的 AUD tag。設了 Issuer 就必填，缺了 gateway 起不來                   |
+| `Gateway:SuperAdmins`               | 是 admin 的 email（list，env 是 `Gateway__SuperAdmins__0`…，不分大小寫）。跟登入方式無關 |
 
 Access 那邊建一個 self-hosted application 涵蓋要登入的路徑（例如 `/admin`），policy 只要確認是誰（例如任何登入者都放行）就好，名單由 gateway 管。
 
@@ -95,10 +98,10 @@ curl -X DELETE -H "X-Admin-Token: $T"  $BASE/admin/subscriptions/<id>           
 
 **Metrics**（meter `TeamsGateway.Gateway`，隨 ServiceDefaults 的 OpenTelemetry 匯出；設了 `OTEL_EXPORTER_OTLP_ENDPOINT` 才會送出去）：
 
-| 指標 | 說明 |
-|---|---|
+| 指標                               | 說明                                                                                                                         |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `teams_gateway.messages.delivered` | 發給訂閱者的訊息數，tag `source`（trouter / poll / reconcile / backfill）、`change`（new / edit）、`sender`（self / others） |
-| `teams_gateway.push.latency` | Trouter 推到的新訊息從發送到收到的秒數，tag `sender` |
+| `teams_gateway.push.latency`       | Trouter 推到的新訊息從發送到收到的秒數，tag `sender`                                                                         |
 
 推播健不健康看 `sender=others` 的 `source` 分布：正常幾乎都是 `trouter`，`poll` 變多（扣掉睡眠醒來補的）就是推播壞了（自己帳號的訊息不管怎樣都會推來，不能拿來判斷）。開發時 dashboard 的 Metrics 頁就看得到。沒有後端時直接看行程內的值（`dnx dotnet-counters ps` 找 PID；counter 顯示的是每秒增量）：
 
@@ -112,19 +115,19 @@ API 文件在 `/scalar`（OpenAPI 文件 `/openapi/v1.json`），根目錄 `/` �
 
 帶 `Authorization: Bearer tgw_...`：
 
-| 端點 | 說明 |
-|---|---|
-| `GET /v1/status` | Teams 登入健不健康（`teamsAuth`：`ok` / `failed`，relay 拿來告警），與綁定帳號的 MRI（`accountMri`：訊息的 `from` 等於它就是經這個帳號發的；還沒換到 token 時是 null） |
-| `GET /v1/chats` | 列對話 |
-| `GET /v1/chats/{id}/messages?limit=&cursor=` | 讀訊息（`cursor` 用上一頁回的 `nextCursor` 往更舊翻） |
-| `POST /v1/chats/{id}/messages` `{"text":"..."}` 或 `{"html":"..."}` | 發話：`html` 以 `RichText/Html` 送（呼叫端自己跳脫）。選填 `clientMessageId`（數字；這則的事件會帶著它，用來認出自己發的）、`replyToId`（送成那則的引用回覆，要是 gateway 收過、同一個對話的訊息）。回 `clientMessageId` 與 Teams 給新訊息的 `messageId` |
-| `PUT /v1/chats/{id}/messages/{messageId}` `{"text":"..."}` 或 `{"html":"..."}` | 改綁定帳號自己發的那則：整則換掉，原本是引用回覆的話要再帶 `replyToId`（不帶就變成普通訊息）。回 204；沒有這則回 404、已經刪了回 409。重送安全，編輯照常從事件串流推回來 |
-| `DELETE /v1/chats/{id}/messages/{messageId}` | 刪綁定帳號自己發的那則。回 204，刪過的再刪也是 204；沒有這則回 404。刪除照常從事件串流推回來 |
-| `GET /v1/messages/{id}/revisions` | 一則訊息的編輯歷史：`current`（目前版本）+ `revisions`（被取代的舊版本，由舊到新，含 `content` / `superseded_at`） |
-| `GET /v1/media?url=<圖片網址>` | 代抓訊息裡的圖：內嵌圖片與附件預覽圖（`*.asm.skype.com`，要 Teams 登入才拿得到），以及只放在 OneDrive、沒有預覽圖的附件（`https://1drv.ms` 分享連結，照沒登入的瀏覽器匿名抓原檔，見 `spike/FINDINGS.md`〈OneDrive 分享檔〉）；只接受這兩種網址 |
-| `GET /v1/events?chats=<id>,<id>` | **SSE** 即時事件串流（像 Slack Socket Mode）；`chats` 省略 = 全部。事件兩種：`event: message`（新訊息 / 編輯 / 刪除，`MessageDto`）、`event: reaction`（有人按 / 收回表情，`ReactionDto`：誰、哪個表情、還剩幾個人）。`data` 是 DTO 的欄位再加 `schemaVersion`（目前 1）與 `raw`（Teams 原始訊息 JSON），照 DTO 解析的可以忽略它們。SSE `id` 是事件序號（不是訊息 id，編輯會沿用訊息 id）；重連帶 `Last-Event-ID`（上次收到的 `id`）會先補回斷線期間發過的事件（保留 `Gateway:EventRetentionDays`，預設 7 天）；訂閱者重啟、沒留序號時可帶 `afterMessage=<Teams 訊息 id>`（最後處理的那則），從它第一次發出之後補（之後的編輯也會重送，照 `version` 去重）。閒置時每 `Gateway:SseHeartbeatSeconds`（預設 20）秒送 `: ping` 心跳，訂閱者可據此判斷連線半死；API key 被撤銷時會斷線 |
-| `POST /mcp` | **MCP** server（Streamable HTTP）：`list_chats` / `read_messages` / `get_attachments` / `send_message`，給 agent 用，輸出是給 LLM 讀的 log 式純文字；時間預設用 `Gateway:McpTimeZone`（預設 UTC，給 offset 如 `+08:00`；部署的 image 沒有時區資料，IANA 名稱查不到）。接法見 `clients/mcp/` |
-| `POST/GET/DELETE /v1/webhooks` | 登記 / 列 / 刪 webhook；只收登記之後的事件，body 跟 SSE 的 `data` 一樣。header：`X-TeamsGateway-Event`（`message` / `reaction`）、`X-TeamsGateway-Seq`（事件序號）、`X-TeamsGateway-Schema-Version`，有設 secret 再帶 `X-TeamsGateway-Signature: sha256=<hmac>`。每個 webhook 有自己的游標，依序送、回 2xx 才推進；失敗就退避（5 秒起、最多 5 分鐘）重送同一筆，所以可能重複，照 `X-TeamsGateway-Seq` 去重。落後超過 `Gateway:EventRetentionDays` 還送不出去就停用，要恢復就重新登記。目標只能是 http(s)，預設不能打 loopback / 私有網段（訂閱者在同機 / 同網段 / 同 docker 網路時設 `Gateway:WebhookAllowPrivateNetworks=true`），link-local（雲端 metadata）一律不行；不跟 redirect |
+| 端點                                                                           | 說明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/status`                                                               | Teams 登入健不健康（`teamsAuth`：`ok` / `failed`，relay 拿來告警），與綁定帳號的 MRI（`accountMri`：訊息的 `from` 等於它就是經這個帳號發的；還沒換到 token 時是 null）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `GET /v1/chats`                                                                | 列對話                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `GET /v1/chats/{id}/messages?limit=&cursor=`                                   | 讀訊息（`cursor` 用上一頁回的 `nextCursor` 往更舊翻）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /v1/chats/{id}/messages` `{"text":"..."}` 或 `{"html":"..."}`            | 發話：`html` 以 `RichText/Html` 送（呼叫端自己跳脫）。選填 `clientMessageId`（數字；這則的事件會帶著它，用來認出自己發的）、`replyToId`（送成那則的引用回覆，要是 gateway 收過、同一個對話的訊息）。回 `clientMessageId` 與 Teams 給新訊息的 `messageId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `PUT /v1/chats/{id}/messages/{messageId}` `{"text":"..."}` 或 `{"html":"..."}` | 改綁定帳號自己發的那則：整則換掉，原本是引用回覆的話要再帶 `replyToId`（不帶就變成普通訊息）。回 204；沒有這則回 404、已經刪了回 409。重送安全，編輯照常從事件串流推回來                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `DELETE /v1/chats/{id}/messages/{messageId}`                                   | 刪綁定帳號自己發的那則。回 204，刪過的再刪也是 204；沒有這則回 404。刪除照常從事件串流推回來                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/messages/{id}/revisions`                                              | 一則訊息的編輯歷史：`current`（目前版本）+ `revisions`（被取代的舊版本，由舊到新，含 `content` / `superseded_at`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `GET /v1/media?url=<圖片網址>`                                                 | 代抓訊息裡的圖：內嵌圖片與附件預覽圖（`*.asm.skype.com`，要 Teams 登入才拿得到），以及只放在 OneDrive、沒有預覽圖的附件（`https://1drv.ms` 分享連結，照沒登入的瀏覽器匿名抓原檔，見 `spike/FINDINGS.md`〈OneDrive 分享檔〉）；只接受這兩種網址                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /v1/events?chats=<id>,<id>`                                               | **SSE** 即時事件串流（像 Slack Socket Mode）；`chats` 省略 = 全部。事件兩種：`event: message`（新訊息 / 編輯 / 刪除，`MessageDto`）、`event: reaction`（有人按 / 收回表情，`ReactionDto`：誰、哪個表情、還剩幾個人）。`data` 是 DTO 的欄位再加 `schemaVersion`（目前 1）與 `raw`（Teams 原始訊息 JSON），照 DTO 解析的可以忽略它們。SSE `id` 是事件序號（不是訊息 id，編輯會沿用訊息 id）；重連帶 `Last-Event-ID`（上次收到的 `id`）會先補回斷線期間發過的事件（保留 `Gateway:EventRetentionDays`，預設 7 天）；訂閱者重啟、沒留序號時可帶 `afterMessage=<Teams 訊息 id>`（最後處理的那則），從它第一次發出之後補（之後的編輯也會重送，照 `version` 去重）。閒置時每 `Gateway:SseHeartbeatSeconds`（預設 20）秒送 `: ping` 心跳，訂閱者可據此判斷連線半死；API key 被撤銷時會斷線 |
+| `POST /mcp`                                                                    | **MCP** server（Streamable HTTP），給 agent 用；時間預設用 `Gateway:McpTimeZone`（預設 UTC，給 offset 如 `+08:00`；部署的 image 沒有時區資料，IANA 名稱查不到）。工具清單、輸出格式與接法見 [`clients/mcp/README.md`](../../clients/mcp/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `POST/GET/DELETE /v1/webhooks`                                                 | 登記 / 列 / 刪 webhook；只收登記之後的事件，body 跟 SSE 的 `data` 一樣。header：`X-TeamsGateway-Event`（`message` / `reaction`）、`X-TeamsGateway-Seq`（事件序號）、`X-TeamsGateway-Schema-Version`，有設 secret 再帶 `X-TeamsGateway-Signature: sha256=<hmac>`。每個 webhook 有自己的游標，依序送、回 2xx 才推進；失敗就退避（5 秒起、最多 5 分鐘）重送同一筆，所以可能重複，照 `X-TeamsGateway-Seq` 去重。落後超過 `Gateway:EventRetentionDays` 還送不出去就停用，要恢復就重新登記。目標只能是 http(s)，預設不能打 loopback / 私有網段（訂閱者在同機 / 同網段 / 同 docker 網路時設 `Gateway:WebhookAllowPrivateNetworks=true`），link-local（雲端 metadata）一律不行；不跟 redirect                                                                                             |
 
 即時推播由背景的 Trouter 連線收進來，跟輪詢 / 回補 / 慢更新一樣經過變更偵測，要發的事件跟訊息同一個交易寫進內部事件 log（`PublishedEvents`），commit 之後通知 SSE 連線與各 sink 從自己的游標往後讀（`docs/adr/0006`）。自己發的訊息也會推回來（`from` 是自己）。
 

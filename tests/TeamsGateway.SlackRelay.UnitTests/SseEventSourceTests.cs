@@ -3,6 +3,7 @@ using System.Text;
 using System.Web;
 using Microsoft.Extensions.Logging.Abstractions;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Gateway;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
@@ -50,7 +51,10 @@ public class SseEventSourceTests
 
     private static SseEventSource Source(ScriptedGateway gateway, MessageLinks links) =>
         new(new GatewayEventStream(new HttpClient(gateway) { BaseAddress = new Uri("http://localhost") }, NullLogger<GatewayEventStream>.Instance),
-            links, NullLogger<SseEventSource>.Instance) { FirstBackoff = TimeSpan.FromMilliseconds(10) };
+            links, NullLogger<SseEventSource>.Instance)
+        {
+            FirstBackoff = TimeSpan.FromMilliseconds(10),
+        };
 
     private static string Event(string id, string messageId) =>
         $"id: {id}\nevent: message\ndata: {{\"id\":\"{messageId}\",\"conversationId\":\"19:x@thread.v2\",\"sequenceId\":1,\"time\":\"2026-10-21T00:00:00+00:00\"}}\n\n";

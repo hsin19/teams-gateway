@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using TeamsGateway.Gateway.Data;
 
 namespace TeamsGateway.Gateway.Teams;
 
@@ -21,6 +22,7 @@ public static class TeamsExtensions
         builder.Services.AddHttpClient<ChatsvcClient>(client =>
             client.BaseAddress = new Uri("https://teams.live.com/api/chatsvc/consumer/v1/users/ME/"));
         builder.Services.AddHttpClient<MediaClient>();
+        builder.Services.AddSingleton<TrouterClient>();
         return builder;
     }
 }

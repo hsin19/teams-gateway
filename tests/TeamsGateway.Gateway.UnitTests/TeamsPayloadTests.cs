@@ -56,7 +56,7 @@ public class TeamsPayloadTests
     }
 
     [Fact]
-    public async Task Registrations()
+    public async Task Registration_bodies_match_previous_output()
     {
         var ct = TestContext.Current.CancellationToken;
 

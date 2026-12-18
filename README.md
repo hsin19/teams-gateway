@@ -8,48 +8,51 @@
 
 **服務**（會部署、對外提供能力）
 
-| 路徑 | 是什麼 |
-|---|---|
-| `services/TeamsGateway.Gateway` | Teams → HTTP/SSE gateway（列群組/讀/發/事件串流） |
+| 路徑                               | 是什麼                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------ |
+| `services/TeamsGateway.Gateway`    | Teams → HTTP/SSE gateway（列群組/讀/發/事件串流）                                    |
 | `services/TeamsGateway.SlackRelay` | 訂閱 gateway、把訊息轉進 Slack，也能從 Slack 回到 Teams（只看 Slack 就能接收與回覆） |
 
 **Client**（接 gateway 的）
 
-| 路徑 | 是什麼 |
-|---|---|
-| `clients/python` | Python client（程式 / 常駐訂閱用，含 SSE） |
-| `clients/mcp` | agent 接法：gateway 原生 MCP server（`/mcp`） |
+| 路徑             | 是什麼                                        |
+| ---------------- | --------------------------------------------- |
+| `clients/python` | Python client（程式 / 常駐訂閱用，含 SSE）    |
+| `clients/mcp`    | agent 接法：gateway 原生 MCP server（`/mcp`） |
 
 **共用 / 編排**（不是服務，不單獨部署）
 
-| 路徑 | 是什麼 |
-|---|---|
-| `packages/TeamsGateway.Contracts` | 對外 wire DTO，服務與 .NET client 共用 |
-| `packages/TeamsGateway.ServiceDefaults` | Aspire 共用（OTel / health / resilience） |
-| `tools/TeamsGateway.AppHost` | Aspire 編排：本機開發一次起 gateway + relay（不部署） |
-| `spike/` | 逆向非官方 API 的拋棄式 Python 腳本；結論在 [`spike/FINDINGS.md`](spike/FINDINGS.md) |
+| 路徑                                    | 是什麼                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `packages/TeamsGateway.Contracts`       | 對外 wire DTO，服務與 .NET client 共用                                               |
+| `packages/TeamsGateway.ServiceDefaults` | Aspire 共用（OTel / health / resilience）                                            |
+| `tools/TeamsGateway.AppHost`            | Aspire 編排：本機開發一次起 gateway + relay（不部署）                                |
+| `spike/`                                | 逆向非官方 API 的拋棄式 Python 腳本；結論在 [`spike/FINDINGS.md`](spike/FINDINGS.md) |
 
-技術選型、結構等決策的理由見 [`docs/adr/`](docs/adr/)（0001 選型、0002 服務內部結構、0003 monorepo、0004 先跑在本機、0005 agent 介面用 MCP、0006 事件出入口抽象化、0007 本機只當開發環境、0008 資料庫可切換 SQLite / Postgres、0009 EF migration、0010 image 由 SDK 出、0011 認證與授權分開、接上 Cloudflare Access、0012 Slack → Teams 發話、0013 送出後在 Slack 上改 / 刪同步到 Teams）。
+技術選型、結構等決策的理由見 [`docs/adr/`](docs/adr/)（0001 選型、0002 服務內部結構、0003 monorepo、0004 先跑在本機、0005 agent 介面用 MCP、0006 事件出入口抽象化、0007 本機只當開發環境、0008 資料庫可切換 SQLite / Postgres、0009 EF migration、0010 image 由 SDK 出、0011 認證與授權分開、接上 Cloudflare Access、0012 Slack → Teams 發話、0013 送出後在 Slack 上改 / 刪同步到 Teams、0014 給 agent 的規則寫成檢查）。
 
 ## 開始
 
-本機只當開發環境（ADR 0007），正式部署見下方〈部署〉。全域 `aspire` CLI 要跟 `Directory.Packages.props` 的 `Aspire.Hosting.AppHost` 同版（`dotnet tool update -g Aspire.Cli --version <同一版>`；不指定版本會跳到最新的 major）。
+本機只當開發環境（ADR 0007），正式部署見下方〈部署〉。全域 `aspire` CLI 要跟 `Directory.Packages.props` 的 `Aspire.Hosting.AppHost` 同版（`dotnet tool update -g Aspire.Cli --version <同一版>`；不指定版本會跳到最新的 major）：CLI 比較舊時會經 `dnx` 轉給新版跑、外層連不上，`aspire start` 剛好 120 秒後整組被砍（log 有 `Timed out waiting 120s for AppHost to start`）。
 
 ```
 dotnet build        # 建整個 solution
 aspire run          # 起 dashboard + gateway（localhost:5199）+ slack-relay；aspire start 則在背景跑
+task check          # 改完跑：CI 跑的全部（排版、build、測試、shellcheck、commit 訊息與 ADR）；task format 修排版，task --list 看其他
 ```
+
+`task check` 要裝 [Task](https://taskfile.dev)、dprint 與 shellcheck（`brew install go-task dprint shellcheck`），Postgres 那組測試要有 Docker。
 
 本機的 secret 與設定放 `tools/TeamsGateway.AppHost/appsettings.Local.json`（gitignored），key 是服務吃的環境變數名稱，AppHost 原樣帶給對應的服務（哪個給誰見 `AppHost.cs`）：
 
 ```jsonc
 {
-  "Gateway__AdminToken": "…",            // 自己產，例如 openssl rand -hex 24
-  "Relay__Gateway__ApiKey": "tgw_…",      // gateway bootstrap 後 POST /admin/api-keys 建
+  "Gateway__AdminToken": "…", // 自己產，例如 openssl rand -hex 24
+  "Relay__Gateway__ApiKey": "tgw_…", // gateway bootstrap 後 POST /admin/api-keys 建
   "Relay__Slack__BotToken": "xoxb-…",
-  "Relay__Slack__Routes__0__Chat": "19:…@thread.v2",   // Teams 對話 → Slack 頻道；list 攤平成 __<i>__
-  "Relay__Slack__Routes__0__Channel": "C…",           // 本機只指 Slack 測試頻道（ADR 0007）
-  "Gateway__Database__Provider": "Postgres"           // 選填：改用 Postgres container（要有 Docker），沒設 = SQLite（ADR 0008）
+  "Relay__Slack__Routes__0__Chat": "19:…@thread.v2", // Teams 對話 → Slack 頻道；list 攤平成 __<i>__
+  "Relay__Slack__Routes__0__Channel": "C…", // 本機只指 Slack 測試頻道（ADR 0007）
+  "Gateway__Database__Provider": "Postgres" // 選填：改用 Postgres container（要有 Docker），沒設 = SQLite（ADR 0008）
 }
 ```
 
@@ -59,14 +62,14 @@ gateway 的 bootstrap（綁定 Teams 帳號）與 API 見 [`services/TeamsGatewa
 
 兩個服務各一個 image，打 `v*` tag 由 CI 出版（[`.github/workflows/`](.github/workflows/README.md)）：`ghcr.io/hsin19/teams-gateway`、`ghcr.io/hsin19/teams-slack-relay`，tag 是版本號（`1.0.0`、`1.0`）與 `sha-<短 sha>`，同一個 tag 含 `linux/amd64` 與 `linux/arm64`。image 由 .NET SDK 直接出，沒有 Dockerfile（ADR 0010）。compose 等部署設定放在部署端，這個 repo 不帶。
 
-| | gateway | relay |
-|---|---|---|
-| 副本 | 1：一條 Trouter 連線、單一寫入者 | 1：多副本會重複貼 Slack |
-| 執行方式 | JIT（base image `aspnet` chiseled） | Native AOT（base image `runtime-deps` chiseled，image 小、記憶體少） |
-| 埠 | 8080（HTTP） | 8080（HTTP，只有 `/health`、`/alive`、`/version`） |
-| 持久化 | `/data` volume：DataProtection key，用 SQLite 時還有 `gateway.db`。要讓 uid 1654 寫得進去（bind mount 的話先 `chown 1654:1654`） | 無：狀態在 Slack 訊息的 metadata |
-| 健康檢查 | `/health`：含 DB | `/health`：設定齊全、連著 gateway 的事件串流才 Healthy；`/alive`：process 有回應 |
-| 版本 | `/version`（純文字，例如 `1.2.3+33be044`），OpenAPI 的 `info.version` 也是它 | `/version` |
+|          | gateway                                                                                                                                                                                    | relay                                                                                                                                           |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 副本     | 1：一條 Trouter 連線、單一寫入者                                                                                                                                                           | 1：多副本會重複貼 Slack                                                                                                                         |
+| 執行方式 | JIT（base image `aspnet` chiseled）                                                                                                                                                        | Native AOT（base image `runtime-deps` chiseled，image 小、記憶體少）                                                                            |
+| 埠       | 8080（HTTP）                                                                                                                                                                               | 8080（HTTP，只有 `/health`、`/alive`、`/version`）                                                                                              |
+| 持久化   | `/data` volume：DataProtection key，用 SQLite 時還有 `gateway.db`。要讓 uid 1654 寫得進去（bind mount 的話先 `chown 1654:1654`）                                                           | 無：狀態在 Slack 訊息的 metadata                                                                                                                |
+| 健康檢查 | `/health`：含 DB                                                                                                                                                                           | `/health`：設定齊全、連著 gateway 的事件串流才 Healthy；`/alive`：process 有回應                                                                |
+| 版本     | `/version`（純文字，例如 `1.2.3+33be044`），OpenAPI 的 `info.version` 也是它                                                                                                               | `/version`                                                                                                                                      |
 | 必要設定 | `Gateway__AdminToken`（或改用 Cloudflare Access 的身分，見 gateway README）；用 Postgres 時加 `Gateway__Database__Provider=Postgres`、`ConnectionStrings__gateway`（gateway 專用的資料庫） | `Relay__Gateway__BaseUrl`、`Relay__Gateway__ApiKey`、`Relay__Slack__BotToken`；Routes 掛檔到 `/app/appsettings.Local.json`（uid 1654 要讀得到） |
 
 - 版本是 build 時壓進去的：release 帶 tag 的版本號，後面接 7 碼 commit（Source Link 從 git 拿）；本機 build 是 `0.0.0-dev+<commit>`（根目錄 `Directory.Build.props`）。OTel 的 `service.version` 也帶它，log / trace 分得出是哪一版。

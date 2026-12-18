@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Gateway;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
@@ -678,7 +680,10 @@ public partial class SlackSenderTests
             tracker,
             RelayFakes.Bot(slack),
             Options.Create(options),
-            NullLogger<SlackSender>.Instance) { VerifyDelay = TimeSpan.Zero };
+            NullLogger<SlackSender>.Instance)
+        {
+            VerifyDelay = TimeSpan.Zero,
+        };
         return new Setup(sender, slack, gateway, links, worker);
     }
 }

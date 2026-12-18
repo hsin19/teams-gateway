@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
 /// Slack 訊息 → 送到 Teams 的 HTML（ADR 0012）。從 rich_text blocks 轉：樣式、連結、條列、引用、程式碼區塊都有結構，
@@ -21,18 +21,18 @@ internal static partial class SlackRichText
     }
 
     /// <summary>內容裡 @ 到的人與 # 到的頻道：轉之前先查好名字。</summary>
-    public static (HashSet<string> Users, HashSet<string> Channels) References(HistoryMessage message)
+    public static (HashSet<string> Users, HashSet<string> Channels) References(string? text, JsonElement? blocks)
     {
         var users = new HashSet<string>();
         var channels = new HashSet<string>();
-        if (RichText(message) is { Count: > 0 } blocks)
+        if (RichText(blocks) is { Count: > 0 } rich)
         {
-            foreach (var block in blocks)
+            foreach (var block in rich)
                 Collect(block, users, channels);
         }
         else
         {
-            foreach (Match m in TokenRegex().Matches(message.Text ?? ""))
+            foreach (Match m in TokenRegex().Matches(text ?? ""))
                 if (m.Groups[1].Value is ['@', ..] user)
                     users.Add(user[1..].Split('|')[0]);
                 else if (m.Groups[1].Value is ['#', ..] channel)
@@ -42,18 +42,18 @@ internal static partial class SlackRichText
     }
 
     /// <summary>轉成 HTML。查不到名字的人 / 頻道用 id。</summary>
-    public static string ToHtml(HistoryMessage message, string botUserId, Func<string, string?> userName, Func<string, string?> channelName)
+    public static string ToHtml(string? text, JsonElement? blocks, string botUserId, Func<string, string?> userName, Func<string, string?> channelName)
     {
         var renderer = new Renderer(botUserId, userName, channelName);
-        if (RichText(message) is { Count: > 0 } blocks)
+        if (RichText(blocks) is { Count: > 0 } rich)
         {
-            foreach (var block in blocks)
+            foreach (var block in rich)
                 foreach (var element in Elements(block))
                     renderer.Block(element);
         }
         else
         {
-            renderer.Mrkdwn(StripMention(message.Text ?? "", botUserId));
+            renderer.Mrkdwn(StripMention(text ?? "", botUserId));
         }
         return renderer.ToString();
     }
@@ -94,9 +94,9 @@ internal static partial class SlackRichText
         return t[(t.IndexOf('>', StringComparison.Ordinal) + 1)..].TrimStart();
     }
 
-    private static List<JsonElement>? RichText(HistoryMessage message) =>
-        message.Blocks is { ValueKind: JsonValueKind.Array } blocks
-            ? blocks.EnumerateArray().Where(b => Str(b, "type") == "rich_text").ToList()
+    private static List<JsonElement>? RichText(JsonElement? blocks) =>
+        blocks is { ValueKind: JsonValueKind.Array } array
+            ? array.EnumerateArray().Where(b => Str(b, "type") == "rich_text").ToList()
             : null;
 
     private static IEnumerable<JsonElement> Elements(JsonElement e) =>

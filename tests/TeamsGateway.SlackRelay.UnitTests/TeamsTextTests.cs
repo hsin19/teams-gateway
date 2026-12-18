@@ -1,5 +1,6 @@
 using TeamsGateway.Contracts;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Formatting;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 

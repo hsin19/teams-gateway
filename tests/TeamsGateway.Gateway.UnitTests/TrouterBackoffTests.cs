@@ -1,4 +1,4 @@
-using TeamsGateway.Gateway.Teams;
+using TeamsGateway.Gateway.Sync;
 
 namespace TeamsGateway.Gateway.UnitTests;
 

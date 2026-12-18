@@ -1,0 +1,106 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# 改完 code 跑 task check：CI 跑的全部。check.yml、pr.yml 呼叫的也是這裡的 task，本機和 CI 不會各跑各的。
+# desc 會被 task --list 印出來，跟其他輸出一樣用英文（RepoTests 會擋）；註解用中文。
+version: '3'
+
+tasks:
+  default:
+    desc: List the tasks
+    silent: true
+    cmds:
+      - task --list
+
+  check:
+    desc: Everything CI runs, E2E excepted (the Postgres tests need Docker)
+    cmds:
+      - task: format:check
+      - task: test
+      - task: shellcheck
+      - task: history
+
+  format:
+    desc: Reformat C# (whitespace, plus the code-style fixes the build enforces) and Markdown, JSON, YAML, TOML (.dprint.jsonc)
+    cmds:
+      - dotnet format TeamsGateway.slnx
+      - dprint fmt
+
+  format:check:
+    desc: Fail on whitespace and layout that task format would fix (code style itself fails the build)
+    cmds:
+      # style 和 analyzer 由 build 擋（EnforceCodeStyleInBuild），這裡只補 build 不看的空白與換行。
+      # --folder 不用 restore、不等 build，build 壞了也看得到排版問題；Migrations/ 照樣依 generated_code 跳過。兩個都跑，一次看到全部
+      - |
+        status=0
+        dotnet format whitespace --folder --verify-no-changes || status=1
+        dprint check || status=1
+        exit $status
+
+  build:
+    desc: Build the solution; analyzer and code-style warnings are errors
+    run: once
+    # run: once 只在同一次 task 裡有效。CI 的 Build step 已經 build 過，測試 step 帶 NO_BUILD=1 跳過這裡
+    status:
+      - test -n "{{.NO_BUILD}}"
+    cmds:
+      - dotnet build
+
+  test:
+    desc: Run every test suite except E2E (pass filters to a single test:* task; a suite with no match fails)
+    cmds:
+      - task: test:gateway
+      - task: test:relay
+      - task: test:repo
+      - task: test:functional
+      - task: test:postgres
+
+  # 篩選照 Microsoft.Testing.Platform 的寫法接在 -- 後面，例：task test:gateway -- --filter-method '*Reaction*'
+  test:gateway:
+    desc: "Gateway unit tests (filter: task test:gateway -- --filter-method '*Reaction*')"
+    deps: [build]
+    cmds:
+      - dotnet test --project tests/TeamsGateway.Gateway.UnitTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  test:relay:
+    desc: Slack relay unit tests
+    deps: [build]
+    cmds:
+      - dotnet test --project tests/TeamsGateway.SlackRelay.UnitTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  test:repo:
+    desc: Repository conventions (tests/TeamsGateway.RepoTests); failures say why and how to fix
+    deps: [build]
+    cmds:
+      - dotnet test --project tests/TeamsGateway.RepoTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  test:functional:
+    desc: Gateway functional tests on SQLite
+    deps: [build]
+    cmds:
+      - dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  test:postgres:
+    desc: Gateway functional tests on Postgres in a container (needs Docker)
+    deps: [build]
+    env:
+      GATEWAY_TEST_DB: postgres
+    cmds:
+      - dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
+
+  shellcheck:
+    desc: Lint the repository's shell scripts
+    cmds:
+      - shellcheck tools/*.sh
+
+  history:
+    desc: Fail on commit messages that are not Conventional Commits and on rewritten ADRs in HISTORY_RANGE (default origin/main..HEAD)
+    vars:
+      # task 自己的 vars 會蓋掉命令列給的 HISTORY_RANGE=…（pr.yml 這樣給），所以用 default 接。
+      # 同名的環境變數也會被讀到，名字取得專一一點
+      HISTORY_RANGE: '{{.HISTORY_RANGE | default "origin/main..HEAD"}}'
+    cmds:
+      # 兩個都跑，一次看到全部的失敗
+      - |
+        status=0
+        tools/check-commit-msg.sh --range {{.HISTORY_RANGE | shellQuote}} || status=1
+        tools/check-adr-append-only.sh {{.HISTORY_RANGE | shellQuote}} || status=1
+        exit $status

@@ -1,6 +1,7 @@
 name: Check
 
-# 「這棵樹過了沒」的唯一定義：build、unit test、SQLite 與 Postgres 兩套 functional test、repo 腳本的 shellcheck。
+# 「這棵樹過了沒」的唯一定義：build、unit test、repo 規則（RepoTests）、SQLite 與 Postgres 兩套 functional test、排版、repo 腳本的 shellcheck。
+# 每個 step 呼叫 Taskfile.yml 的一個 task，本機的 task check 跑的就是這些（加上 pr.yml 的 history）。
 # pr.yml 和 release.yml 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
 # main 沒有自己的部署 workflow，所以 push 觸發放在這裡；workflow_dispatch 可以對任何 ref 跑全部檢查。
 # E2E 會真的在 Teams 發訊息，不在這裡跑，改由 canary.yml 排程。
@@ -23,37 +24,62 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup .NET
+        id: setup-dotnet
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
+      - name: Setup Task
+        id: setup-task
+        uses: go-task/setup-task@v2
+
+      # RepoTests 的 ADR 檢查與 Format 要用。dprint 和它的外掛（.dprint.jsonc）都不歸 Dependabot 管：
+      # 版本跟 pr.yml、本機一起手動升
+      - name: Setup dprint
+        id: setup-dprint
+        run: |
+          curl -fsSL https://dprint.dev/install.sh | sh -s 0.67.1 > /dev/null
+          echo "$HOME/.dprint/bin" >> "$GITHUB_PATH"
+
+      # 只等 .NET 與 Task：dprint 下載失敗不擋 build 與測試
       - name: Build
         id: build
-        run: dotnet build
+        if: ${{ !cancelled() && steps.setup-dotnet.outcome == 'success' && steps.setup-task.outcome == 'success' }}
+        run: task build
 
       # 每組測試各一個 step，不串成一條指令：紅的那個 step 就說明了是哪組壞掉。
       # `!cancelled()` 讓一次跑完就看得到所有失敗，不會停在第一個；
       # 也要 build 成功才跑，不然編譯錯誤會讓下面整排 step 一起紅、把真正的原因埋掉。
+      # NO_BUILD=1：上面的 Build step 已經 build 過（task 的 run: once 不跨 step），測試 step 不再 build 一次。
       - name: Unit tests (gateway)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet test --project tests/TeamsGateway.Gateway.UnitTests --no-build
+        run: task test:gateway NO_BUILD=1
 
       - name: Unit tests (relay)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet test --project tests/TeamsGateway.SlackRelay.UnitTests --no-build
+        run: task test:relay NO_BUILD=1
+
+      # 寫法規則（字串用英文、sealed、DTO 註冊、文件路徑、ADR 清單…），失敗訊息說明為什麼、怎麼改
+      - name: Repo convention tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: task test:repo NO_BUILD=1
 
       - name: Functional tests (SQLite)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build
+        run: task test:functional NO_BUILD=1
 
       # runner 有 Docker；DCP 用 build 時經 dnx 解出的 Aspire CLI bundle，所以不用裝 Aspire CLI。
       - name: Functional tests (Postgres)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build
-        env:
-          GATEWAY_TEST_DB: postgres
+        run: task test:postgres NO_BUILD=1
+
+      # 排在最後、不等 build：build 壞了也看得到排版問題。
+      # C# 的空白與換行（dotnet format）、Markdown / JSON / YAML / TOML（dprint）；修法是 task format
+      - name: Format
+        if: ${{ !cancelled() && steps.setup-dotnet.outcome == 'success' && steps.setup-task.outcome == 'success' && steps.setup-dprint.outcome == 'success' }}
+        run: task format:check
 
       # ubuntu runner 的 image 內建 shellcheck。
       - name: ShellCheck
-        if: ${{ !cancelled() }}
-        run: shellcheck tools/*.sh
+        if: ${{ !cancelled() && steps.setup-task.outcome == 'success' }}
+        run: task shellcheck

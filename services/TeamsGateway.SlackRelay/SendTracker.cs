@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Formatting;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay;
 
@@ -76,14 +78,14 @@ public sealed class SendTracker(SlackClient slack, SlackBotIdentity bot, Message
     /// <summary>這則 Slack 訊息送到 Teams 的樣子（HTML）：開頭的 @bot 拿掉、@人 / #頻道換成名字（查過的記著）。</summary>
     internal async Task<string> ToHtmlAsync(HistoryMessage message, string botUserId, CancellationToken ct)
     {
-        var (users, channels) = SlackRichText.References(message);
+        var (users, channels) = SlackRichText.References(message.Text, message.Blocks);
         foreach (var user in users.Where(u => !_userNames.ContainsKey(u)))
             if (await slack.GetUserNameAsync(user, ct) is { } name)
                 _userNames[user] = name;
         foreach (var channel in channels.Where(c => !_channelNames.ContainsKey(c)))
             if (await slack.GetChannelNameAsync(channel, ct) is { } name)
                 _channelNames[channel] = name;
-        return SlackRichText.ToHtml(message, botUserId, _userNames.GetValueOrDefault, _channelNames.GetValueOrDefault);
+        return SlackRichText.ToHtml(message.Text, message.Blocks, botUserId, _userNames.GetValueOrDefault, _channelNames.GetValueOrDefault);
     }
 
     /// <summary>記憶體裡登記過的那則（不問 Slack）；沒有回 null。</summary>

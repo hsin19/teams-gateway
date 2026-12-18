@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 

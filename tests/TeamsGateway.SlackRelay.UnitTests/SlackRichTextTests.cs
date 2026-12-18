@@ -1,4 +1,5 @@
 using System.Text.Json;
+using TeamsGateway.SlackRelay.Formatting;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
@@ -15,7 +16,7 @@ public class SlackRichTextTests
     [Fact]
     public void Rich_text_becomes_html_without_the_leading_mention()
     {
-        var message = Message("""
+        var blocks = Blocks("""
             [{"type":"rich_text","elements":[
               {"type":"rich_text_section","elements":[
                 {"type":"user","user_id":"UBOT"},{"type":"text","text":" hi "},
@@ -35,7 +36,7 @@ public class SlackRichTextTests
               {"type":"rich_text_preformatted","elements":[{"type":"text","text":"a\nb"}]}]}]
             """);
 
-        var html = SlackRichText.ToHtml(message, Bot, UserName, ChannelName);
+        var html = SlackRichText.ToHtml("<@UBOT> …", blocks, Bot, UserName, ChannelName);
 
         Assert.Equal(
             "<p>hi <b>bold</b> <i>it</i> <s>gone</s> <code>x&lt;y</code> <a href=\"https://example.com?a=1&amp;b=2\">site</a> 👍🏻 :teams-relay: "
@@ -47,19 +48,17 @@ public class SlackRichTextTests
     [Fact]
     public void Mrkdwn_text_is_the_fallback_without_blocks()
     {
-        var message = new HistoryMessage("1.2", "<@UBOT> hi <https://x.com|site> &amp; <@U2> <#C9|general> <!here>\nbye", null, User: "UME");
-
         Assert.Equal("<p>hi <a href=\"https://x.com\">site</a> &amp; @Alice #general @here<br>bye</p>",
-            SlackRichText.ToHtml(message, Bot, UserName, ChannelName));
+            SlackRichText.ToHtml("<@UBOT> hi <https://x.com|site> &amp; <@U2> <#C9|general> <!here>\nbye", null, Bot, UserName, ChannelName));
     }
 
     // 只有 @bot、沒有內容：轉出來是空的，不送
     [Fact]
     public void Only_the_mention_is_blank()
     {
-        var message = Message("""[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"user","user_id":"UBOT"},{"type":"text","text":" "}]}]}]""");
+        var blocks = Blocks("""[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"user","user_id":"UBOT"},{"type":"text","text":" "}]}]}]""");
 
-        Assert.True(SlackRichText.IsBlank(SlackRichText.ToHtml(message, Bot, UserName, ChannelName)));
+        Assert.True(SlackRichText.IsBlank(SlackRichText.ToHtml("<@UBOT> …", blocks, Bot, UserName, ChannelName)));
         Assert.False(SlackRichText.IsBlank("<p>hi</p>"));
     }
 
@@ -88,6 +87,5 @@ public class SlackRichTextTests
         Assert.EndsWith("…", preview);
     }
 
-    private static HistoryMessage Message(string blocks) =>
-        new("1.2", "<@UBOT> …", null, User: "UME", Blocks: JsonDocument.Parse(blocks).RootElement.Clone());
+    private static JsonElement Blocks(string json) => JsonDocument.Parse(json).RootElement.Clone();
 }

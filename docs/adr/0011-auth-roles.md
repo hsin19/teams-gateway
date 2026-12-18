@@ -5,11 +5,11 @@
 - **認證（是誰）**：ASP.NET Core 的 authentication，三個 scheme，各自只認自己的 header。預設 scheme 看請求帶了哪種 header
   轉給對應的那個（`Cf-Access-Jwt-Assertion` → `X-Admin-Token` → 其他都給 `ApiKey`），一個請求只有一種身分、只認證一次：
 
-  | scheme | 看什麼 | 產生的身分 |
-  |---|---|---|
-  | `ApiKey` | `Authorization: Bearer tgw_…` 或 `X-Api-Key` | key 的 id、名稱，角色 `api` |
-  | `AdminToken` | `X-Admin-Token` 等於 `Gateway:AdminToken`（沒設就關閉） | 角色 `admin` |
-  | `CloudflareAccess` | `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess:Issuer` 沒設就不註冊） | `email`，不給角色 |
+  | scheme             | 看什麼                                                                      | 產生的身分                  |
+  | ------------------ | --------------------------------------------------------------------------- | --------------------------- |
+  | `ApiKey`           | `Authorization: Bearer tgw_…` 或 `X-Api-Key`                                | key 的 id、名稱，角色 `api` |
+  | `AdminToken`       | `X-Admin-Token` 等於 `Gateway:AdminToken`（沒設就關閉）                     | 角色 `admin`                |
+  | `CloudflareAccess` | `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess:Issuer` 沒設就不註冊） | `email`，不給角色           |
 
 - **這個請求的使用者**：認證完由一層 middleware 填進 scoped 的 `CurrentUser`，授權 handler 與端點都注入它。
 - **授權（能做什麼）**：端點只要求角色（`RequireAuthorization("admin")`、`RequireAuthorization("api")`），不管身分是哪個 scheme 來的。沒有身分 401，有身分但沒有那個角色 403。

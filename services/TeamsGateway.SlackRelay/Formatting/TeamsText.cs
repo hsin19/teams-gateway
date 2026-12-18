@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using TeamsGateway.Contracts;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
 /// Teams 的 RichText/Html 訊息內容轉成 Slack 看得順的文字：

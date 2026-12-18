@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using TeamsGateway.Contracts;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
 /// 經 gateway 發到 Teams（<c>POST /v1/chats/{id}/messages</c>），以及結果不明時到對話裡找那則有沒有送到（ADR 0012）；

@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Net.Http.Headers;
 
-namespace TeamsGateway.Gateway;
+namespace TeamsGateway.Gateway.ApiDocs;
 
 /// <summary>
 /// 公開 API 文件（<c>/</c>、<c>/scalar</c>、<c>/openapi</c>）的短快取與版本弱 ETag：

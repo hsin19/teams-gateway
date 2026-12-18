@@ -1,4 +1,4 @@
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>透過 gateway 的 <c>/v1/media</c> 代抓 Teams 內嵌圖片（relay 自己沒有 Teams 登入）。</summary>
 public sealed class GatewayMediaClient(HttpClient http, ILogger<GatewayMediaClient> logger)

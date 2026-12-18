@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- .editorconfig 裡設成 warning 的寫法規則在 build 時就跑，不只在 IDE 裡提示 -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <!-- NuGet audit 的漏洞提示仍顯示為警告，但不擋建置：傳遞依賴出新公告時，不會讓每個 PR 一起紅。
          主要是 Aspire hosting 經 StreamJsonRpc 帶進來的 MessagePack，只在 dev 的 AppHost 與 functional test、不部署 -->
     <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>

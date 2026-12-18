@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using TeamsGateway.Gateway.Data;
 using static TeamsGateway.Gateway.Teams.TeamsAuthConstants;
 
 namespace TeamsGateway.Gateway.Teams;

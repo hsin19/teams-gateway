@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
 /// Teams 的表情代碼 → 顯示用的 Unicode 字元，以及 Slack 原生表情的名稱（bot 按 reaction 用）。

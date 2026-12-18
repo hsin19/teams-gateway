@@ -61,7 +61,16 @@ public static class Extensions
             {
                 metrics.AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
-                    .AddRuntimeInstrumentation();
+                    .AddRuntimeInstrumentation()
+                    // HttpClient 的連線時長預設帶對方 IP（network.peer.address）。Microsoft、Slack 的 IP 一直換，
+                    // SDK 又會一直送啟動以來出現過的組合，series 隨服務跑的時間無限長：拿掉 IP，留主機名。
+                    // TagKeys 是白名單，.NET 之後替它加的標籤也會被擋掉，要的話加進來。
+                    // http.client.open_connections 也帶 IP 但不用管：它是 observable，只報當下開著的連線，不會累積；
+                    // 對它拿掉 IP 反而可能把同一台主機不同 IP 的連線數蓋掉、少算
+                    .AddView("http.client.connection.duration", new MetricStreamConfiguration
+                    {
+                        TagKeys = ["network.protocol.version", "server.address", "server.port", "url.scheme"],
+                    });
             })
             .WithTracing(tracing =>
             {

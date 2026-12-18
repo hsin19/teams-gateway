@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
+using TeamsGateway.SlackRelay.Gateway;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 

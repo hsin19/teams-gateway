@@ -13,13 +13,13 @@
 
 **執行期完全不需要瀏覽器。** 瀏覽器只在第一次登入時用來拿 login.live.com 的登入 cookie；之後換 token、讀、發、收推播全部是 HTTP / WebSocket。
 
-| 能力 | 做法 | 驗證腳本 |
-|---|---|---|
-| 換 skypetoken | 拿登入 cookie 做靜默授權（純 HTTP） | `http_refresh.py` |
-| 讀對話 / 訊息 | chatsvc REST | `chats.py`、`members.py` |
-| 發話、建群組 | chatsvc REST | `send.py` |
-| 發 HTML、引用回覆、自訂 `clientmessageid` | chatsvc REST | `send_variants.py` |
-| 即時事件 | Trouter WebSocket + registrar | `trouter_client.py` |
+| 能力                                      | 做法                                | 驗證腳本                 |
+| ----------------------------------------- | ----------------------------------- | ------------------------ |
+| 換 skypetoken                             | 拿登入 cookie 做靜默授權（純 HTTP） | `http_refresh.py`        |
+| 讀對話 / 訊息                             | chatsvc REST                        | `chats.py`、`members.py` |
+| 發話、建群組                              | chatsvc REST                        | `send.py`                |
+| 發 HTML、引用回覆、自訂 `clientmessageid` | chatsvc REST                        | `send_variants.py`       |
+| 即時事件                                  | Trouter WebSocket + registrar       | `trouter_client.py`      |
 
 ## Token（純 HTTP，`http_refresh.py`）
 
@@ -37,10 +37,10 @@
 
 壽命：
 
-| 東西 | 壽命 | 備註 |
-|---|---|---|
-| skypetoken | 8 小時 | 到期前重跑上面四步就好 |
-| SPA refresh token | 從登入起最多 24 小時，續期不會延長 | 所以不靠它，每次都從靜默授權開始 |
+| 東西                       | 壽命                                                 | 備註                                               |
+| -------------------------- | ---------------------------------------------------- | -------------------------------------------------- |
+| skypetoken                 | 8 小時                                               | 到期前重跑上面四步就好                             |
+| SPA refresh token          | 從登入起最多 24 小時，續期不會延長                   | 所以不靠它，每次都從靜默授權開始                   |
 | login.live.com 登入 cookie | `__Host-MSAAUTHP` 約一年（這次看到 2027-11-15 到期） | 靜默授權時回來的 Set-Cookie 要存回去，讓它持續更新 |
 
 登入 cookie 只要 `login.live.com` / `login.microsoftonline.com` 這兩個網域的；匯出方式見 `http_refresh.py export`
@@ -102,7 +102,7 @@
   2. `POST https://my.microsoftpersonalcontent.com/_api/v2.0/shares/{shareId}/driveitem?$select=id,parentReference`，
      帶 `Authorization: Badger <token>`、`Prefer: autoredeem`（兌換分享）→ `id` 與 `parentReference.driveId`。
   3. `GET https://my.microsoftpersonalcontent.com/_api/v2.1/drives/{driveId}/items/{id}/content`，一樣帶 Badger → 原檔（實測 800×992 PNG）。
-  item id 裡的 `!` 編成 `%21` 也收。
+     item id 裡的 `!` 編成 `%21` 也收。
 - 直接打 `api.onedrive.com/v1.0/shares/{shareId}/…` 或 Graph 而不帶 token 都是 401：401 不代表分享不公開，要走上面的 Badger 流程才算數。
 
 ## 即時事件（Trouter 推播，不需要瀏覽器）
@@ -127,6 +127,7 @@
 4. **回 ack**：`3:::{"id":N,"status":200,"headers":{"trouter-request":"<原樣帶回>","trouter-client":"{\"cd\":1}"},"body":""}`。
 
 注意：
+
 - 網頁版的訊息功能跑在 Web Worker 裡（`TeamsCDLWebWorker`），用 CDP 錄流量要 `Target.setAutoAttach` 連 Worker 才看得到 chatsvc 與這條 Trouter。
   主頁面另一條 `go.trouter.teams.microsoft.com`（`SkypeSpacesWeb` 範本）收不到訊息推播（連自己發的都沒有）。
   worker 的 registrar body 錄在 `worker_capture.jsonl` 的 `post_for` 列（不在 `Network.requestWillBeSent` 的 `postData` 裡）。

@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using TeamsGateway.Contracts;
+using TeamsGateway.Gateway.Sync;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway;

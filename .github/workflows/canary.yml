@@ -5,7 +5,7 @@ name: Canary
 # runner 上只有 gateway 的 API key，Teams cookie 一直待在 gateway 那台。
 on:
   schedule:
-    - cron: "23 1 * * *"
+    - cron: '23 1 * * *'
   workflow_dispatch:
 
 concurrency:

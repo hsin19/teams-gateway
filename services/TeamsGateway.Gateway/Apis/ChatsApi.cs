@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
-using TeamsGateway.Gateway.Mcp;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Apis;
@@ -191,7 +190,7 @@ public static class ChatsApi
     /// <summary>引用裡的預覽：跟 MCP 讀到的一樣是純文字，太長截斷。</summary>
     private static string QuotePreview(MessageEvent quoted)
     {
-        var text = McpText.Body(new MessageDto(
+        var text = TeamsMessageText.Body(new MessageDto(
             quoted.Id, quoted.ConversationId, quoted.SenderMri, quoted.SenderName, quoted.MessageType, quoted.Content,
             quoted.SequenceId, quoted.ComposeTime));
         return text.Length > QuotePreviewChars ? $"{text[..QuotePreviewChars]}…" : text;

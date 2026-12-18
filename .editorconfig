@@ -1,0 +1,22 @@
+root = true
+
+# 全 repo 都守著的寫法，build 時就擋（Directory.Build.props 開了 EnforceCodeStyleInBuild，警告即錯誤）。
+# 要加規則先確認現有的程式碼都過；不是每處都這樣寫的（例如 .ToList() 改集合運算式）就不算慣例，不要加。
+[*.cs]
+csharp_style_prefer_primary_constructors = true
+dotnet_diagnostic.IDE0290.severity = warning
+csharp_style_namespace_declarations = file_scoped
+dotnet_diagnostic.IDE0161.severity = warning
+dotnet_style_prefer_collection_expression = when_types_loosely_match
+dotnet_diagnostic.IDE0300.severity = warning
+csharp_style_var_for_built_in_types = true
+csharp_style_var_when_type_is_apparent = true
+dotnet_diagnostic.IDE0007.severity = warning
+# 排版（task format、task check 的 dotnet format whitespace）。物件初始設定式常常一行寫好幾個成員，不強迫拆行。
+csharp_new_line_before_members_in_object_initializers = false
+csharp_new_line_before_members_in_anonymous_types = false
+csharp_indent_labels = no_change
+
+# dotnet ef 產生的，不套手寫的規則
+[**/Migrations/**.cs]
+generated_code = true

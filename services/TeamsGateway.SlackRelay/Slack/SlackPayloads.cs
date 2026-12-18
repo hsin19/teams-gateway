@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Slack;
 
 // Slack Web API 的請求 / 回應型別。Slack 是 snake_case，由 SlackJsonContext 的命名規則統一轉，不用逐個標 JsonPropertyName。
 

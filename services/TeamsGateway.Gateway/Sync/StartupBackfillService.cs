@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TeamsGateway.Gateway.Data;
 
-namespace TeamsGateway.Gateway.Teams;
+namespace TeamsGateway.Gateway.Sync;
 
 /// <summary>
 /// 啟動時對每個訂閱中的對話回補一次，補上停機期間漏掉的訊息並 publish 給訂閱者（也部分蓋掉 Trouter 重連空窗）。
