@@ -4,22 +4,34 @@
 
 ```
 check.yml    push 到 main · workflow_call · workflow_dispatch
-             → build · unit test · functional test（SQLite、Postgres）· shellcheck
-pr.yml       pull_request → check.yml · dependency review → auto-merge（Dependabot）
+             → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
+pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
 canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊息）
 ```
 
 `check.yml` 是「這棵樹過了沒」的唯一定義。另外兩個 workflow 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
-要加檢查就加在這裡，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
+每個 step 呼叫 `Taskfile.yml` 的一個 task，本機的 `task check` 跑的就是同一組（再加上下面 `pr.yml` 的 `task history`）：
+要加檢查就加成 task、在這裡呼叫，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
 直接 push 或 Dependabot merge 進來的，靠這次跑來守住跟 PR 一樣的標準。
 
 每組測試各自一個 step，條件是 `!cancelled()` 而且 build 成功：一次跑完就看得到所有失敗，不會停在第一個；
-編譯錯誤也不會讓後面整排 step 一起紅、把真正的原因埋掉。
+編譯錯誤也不會讓後面整排 step 一起紅、把真正的原因埋掉。測試 step 帶 `NO_BUILD=1`：Build step 已經 build 過，task 的 `run: once`
+不跨 step，不帶的話每個 step 都會再 build 一次。
 
 Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=postgres`）。runner 有 Docker；
 DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
+
+`tests/TeamsGateway.RepoTests` 把寫法規則做成檢查（字串用英文、沒有子類別的 class 要 sealed、DTO 用 record 並註冊進 JSON context、
+`PublishedEvents` 只經 `MessageIngestor` 寫入、測試名稱、文件裡的路徑與設定預設值、ADR 清單與 ADR 檢查腳本的行為），失敗訊息說明為什麼、怎麼改。
+寫法慣例另外由 `.editorconfig` 的 analyzer 在 build 時擋；build 不看的空白與換行由 `task format:check` 擋（C# 用 `dotnet format`、
+Markdown / JSON / YAML / TOML 用 dprint，設定在 `.dprint.jsonc`）。這個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
+dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.dprint.jsonc`，都不歸 Dependabot 管，要一起手動升。
+只看 PR 帶進來的變更的放在 `pr.yml` 的 `task history`：commit 訊息的格式
+（`tools/check-commit-msg.sh`，Dependabot 的 commit 跳過：它的 security update 不吃 `dependabot.yml` 的 prefix），
+與已經存在的 ADR 只能加字（`tools/check-adr-append-only.sh`，兩邊拿掉括號、用 dprint 排過之後，原文不能少或改，所以排版差異不算；
+同一個 PR 新增的不受限）。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。
 
@@ -51,11 +63,11 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 
 設定放在 **canary** environment 的 secret（Settings → Environments → canary）：
 
-| secret | 內容 |
-|---|---|
-| `GATEWAY_BASE_URL` | 部署端 gateway 的公開網址 |
-| `GATEWAY_API_KEY` | canary 專用的 API key（`POST /admin/api-keys`，name 用 `e2e-canary`），不跟其他訂閱者共用，外洩時單獨撤掉 |
-| `TEAMS_E2E_CHAT` | 發話 round-trip 用的自測群，要在部署端的 gateway 上訂閱（推播測試靠它） |
+| secret             | 內容                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_BASE_URL` | 部署端 gateway 的公開網址                                                                                 |
+| `GATEWAY_API_KEY`  | canary 專用的 API key（`POST /admin/api-keys`，name 用 `e2e-canary`），不跟其他訂閱者共用，外洩時單獨撤掉 |
+| `TEAMS_E2E_CHAT`   | 發話 round-trip 用的自測群，要在部署端的 gateway 上訂閱（推播測試靠它）                                   |
 
 開始前先打 `/version`，把目標的版本記在 log 與 run summary，失敗時對得上是哪一版。
 runner 上只有 API key，Teams cookie 一直待在部署端。少了任一個 secret，第一個 step 就會失敗：

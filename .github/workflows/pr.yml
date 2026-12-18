@@ -1,6 +1,6 @@
 name: Pull Request
 
-# PR 要跑的全部：共用的 check.yml，加上只對 PR 有意義的規則——dependency review 與 Dependabot 自動 merge。
+# PR 要跑的全部：共用的 check.yml，加上只對 PR 有意義的規則——commit 訊息、ADR 只加不改、dependency review 與 Dependabot 自動 merge。
 # 用觸發它的事件命名、不叫 `ci.yml`：release.yml 也呼叫同一套檢查，CI 不是分辨它們的地方。
 on:
   pull_request:
@@ -15,6 +15,32 @@ concurrency:
 jobs:
   check:
     uses: ./.github/workflows/check.yml
+
+  # 只看這個 PR 帶進來的變更：commit 訊息（Dependabot 的跳過：它的 security update 不吃 dependabot.yml 的 prefix）、
+  # 已經存在的 ADR 只能加字
+  history:
+    name: PR History
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Task
+        uses: go-task/setup-task@v2
+
+      # ADR 檢查用 dprint 排過兩邊再比；版本跟 check.yml 一起升
+      - name: Setup dprint
+        run: |
+          curl -fsSL https://dprint.dev/install.sh | sh -s 0.67.1 > /dev/null
+          echo "$HOME/.dprint/bin" >> "$GITHUB_PATH"
+
+      # 兩個檢查都跑完才回報：tools/check-commit-msg.sh、tools/check-adr-append-only.sh
+      - name: Commit messages and existing ADRs
+        run: task history HISTORY_RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
 
   # 要先開 Dependency graph（見 README.md），沒開之前每個 PR 都會在這裡失敗。
   dependency-review:
