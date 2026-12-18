@@ -15,5 +15,6 @@
     <Project Path="tests/TeamsGateway.Gateway.E2E/TeamsGateway.Gateway.E2E.csproj" />
     <Project Path="tests/TeamsGateway.Gateway.FunctionalTests/TeamsGateway.Gateway.FunctionalTests.csproj" />
     <Project Path="tests/TeamsGateway.SlackRelay.UnitTests/TeamsGateway.SlackRelay.UnitTests.csproj" />
+    <Project Path="tests/TeamsGateway.RepoTests/TeamsGateway.RepoTests.csproj" />
   </Folder>
 </Solution>

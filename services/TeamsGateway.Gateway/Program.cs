@@ -25,4 +25,4 @@ catch (Exception ex) when (ex is not HostAbortedException)
 }
 
 // 讓 functional test 的 WebApplicationFactory<Program> 參照得到
-public partial class Program;
+public sealed partial class Program;

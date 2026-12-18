@@ -1,7 +1,7 @@
 namespace TeamsGateway.Gateway.Data;
 
 /// <summary>Teams 對話（群組 / 1:1）：gateway 的訂閱清單，加上每個對話的同步進度（<see cref="SyncedThrough"/>）。</summary>
-public class Conversation
+public sealed class Conversation
 {
     /// <summary>Teams thread id，例如 <c>19:...@thread.v2</c>。</summary>
     public required string Id { get; set; }
@@ -22,7 +22,7 @@ public class Conversation
 }
 
 /// <summary>收到的一則訊息事件。以 Teams 訊息 id 當主鍵，天然去重；也給 SSE / webhook / 之後的 ES sink 消費。</summary>
-public class MessageEvent
+public sealed class MessageEvent
 {
     /// <summary>Teams 訊息 id（遞增的時間戳字串）。</summary>
     public required string Id { get; set; }
@@ -52,7 +52,7 @@ public class MessageEvent
 }
 
 /// <summary>一則訊息被編輯 / 刪除前的舊版本，保留編輯歷史（給稽核與 ES 歷史搜尋）。</summary>
-public class MessageRevision
+public sealed class MessageRevision
 {
     public required string MessageId { get; set; }
     /// <summary>這個被取代掉的版本號。</summary>
@@ -69,7 +69,7 @@ public class MessageRevision
 /// 發給訂閱者的每一個事件（新訊息 / 編輯 / 刪除）的流水帳。<see cref="Seq"/> 就是 SSE 的 event id：
 /// 斷線重連帶 <c>Last-Event-ID</c> 時照它補收，不受「編輯沿用同一個訊息 id」影響；只存不發的歷史回補不會進來。
 /// </summary>
-public class PublishedEvent
+public sealed class PublishedEvent
 {
     /// <summary>自增序號（SQLite AUTOINCREMENT，不重用）。</summary>
     public long Seq { get; set; }
@@ -85,7 +85,7 @@ public class PublishedEvent
 }
 
 /// <summary>訂閱者的 API key。只存 hash。</summary>
-public class ApiKey
+public sealed class ApiKey
 {
     public Guid Id { get; set; }
     public required string Name { get; set; }
@@ -97,7 +97,7 @@ public class ApiKey
 }
 
 /// <summary>一個 webhook 訂閱：某 API key 對某對話（null = 全部訂閱中的對話）有新訊息時 POST 過去。</summary>
-public class WebhookSubscription
+public sealed class WebhookSubscription
 {
     public Guid Id { get; set; }
     public Guid ApiKeyId { get; set; }
@@ -114,7 +114,7 @@ public class WebhookSubscription
 }
 
 /// <summary>加密後的機敏資料，值用 ASP.NET DataProtection 加密後再存。目前只有登入 cookie；skypetoken 只放記憶體，重啟後用 cookie 重換。</summary>
-public class SecureValue
+public sealed class SecureValue
 {
     /// <summary>目前只有 <c>login-cookies</c>。</summary>
     public required string Key { get; set; }
