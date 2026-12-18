@@ -2,7 +2,7 @@
 
 個人版 Teams（teams.live.com）→ HTTP / SSE gateway，加上把訊息轉進 Slack 的 relay；.NET 11 + Aspire。元件見 [`README.md`](README.md)，設計決策見 [`docs/adr/`](docs/adr/)。
 
-寫法規則大多已經是檢查：`task check` 跑 CI 的全部（`.editorconfig` 的 analyzer、排版、`tests/TeamsGateway.RepoTests`、`MigrationTests`、commit 訊息與 ADR）。照失敗訊息改；這份只寫檢查抓不到的事。
+寫法規則大多已經是檢查：`task check` 跑 CI 的全部（見 `Taskfile.yml`）。照失敗訊息改；這份只寫檢查抓不到的事。
 
 ## 指令
 

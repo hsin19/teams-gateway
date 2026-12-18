@@ -4,7 +4,7 @@
 
 兩個方向：
 
-- **Teams → Slack**：當 `GET /v1/events`（SSE）的訂閱者，把 Teams 訊息貼進對應的 Slack 頻道。斷線用 `Last-Event-ID`（事件序號）續接；relay 自己重啟時序號沒了，改從 Slack 上最後一則自己的 bot 轉過去的 Teams 訊息之後續接（`afterMessage`；近 24 小時沒轉過東西就往更早的歷史找），停機期間的不會漏，重送的照版本去重。限制：Slack 上一則都沒轉過（例如剛清空），或那則訊息的事件已超過 gateway 的保留天數（預設 7 天），就只能從現在開始。60 秒沒收到任何資料（gateway 每 20 秒有心跳）就當連線半死、重連。
+- **Teams → Slack**：當 `GET /v1/events`（SSE）的訂閱者，把 Teams 訊息貼進對應的 Slack 頻道。斷線用 `Last-Event-ID`（事件序號）續接；relay 自己重啟時序號沒了，改從 Slack 上最後一則自己的 bot 轉過去的 Teams 訊息之後續接（`afterMessage`；近 24 小時沒轉過東西就往更早的歷史找），停機期間的不會漏，重送的照版本去重。限制：Slack 上一則都沒轉過（例如剛清空），或那則訊息的事件已超過 gateway 的保留天數（見 [gateway README](../TeamsGateway.Gateway/README.md)），就只能從現在開始。60 秒沒收到任何資料（含 gateway 心跳）就當連線半死、重連。
 - **Slack → Teams**：訊息開頭 @bot → 只有本人看得到的確認 → 按 Send 才經 `POST /v1/chats/{id}/messages` 發出，狀態用表情標在那則上。Socket Mode 收事件，沒設 `Relay:Slack:AppToken` 就不開。用法見下面〈從 Slack 發到 Teams〉，設計見 [ADR 0012](../../docs/adr/0012-slack-to-teams-send.md)。
 
 ## Slack app
@@ -75,7 +75,7 @@ Routes 刻意用 **list** 而非 dict：Teams 對話 id 含 `:`，當 config dic
 
 ## 跑
 
-開發用 AppHost 跟 gateway 一起起（`aspire start` / `aspire run`，見根目錄 README）。`Relay__Gateway__BaseUrl` 由 AppHost 指到 gateway 的 endpoint，其餘（`Relay__Gateway__ApiKey`、`Relay__Slack__BotToken`、`Relay__Slack__DefaultChannel`、Routes、`Relay__Slack__AppToken`、Senders、`Relay__Slack__SentEmoji`）從 `tools/TeamsGateway.AppHost/appsettings.Local.json` 同名的 key 原樣帶進來；Routes 攤平成 `Relay__Slack__Routes__<i>__Chat` / `Relay__Slack__Routes__<i>__Channel`，Senders 攤平成 `Relay__Slack__Senders__<i>`。relay 等 gateway 的 `/health` 過了才起。
+開發用 AppHost 跟 gateway 一起起（`aspire start` / `aspire run`，見[根目錄 README](../../README.md)）。`Relay__Gateway__BaseUrl` 由 AppHost 自動指向 gateway，其餘 `Relay__*` 設定從 `tools/TeamsGateway.AppHost/appsettings.Local.json` 同名 key 原樣帶進來（格式見上面〈設定〉表與根目錄 README）。relay 等 gateway 的 `/health` 過了才起。
 
 本機只轉進 Slack 測試頻道（`docs/adr/0007`）。本機用另一個 Slack app（自己的 bot token；要測發話再加它的 app token）：同一個 app 開兩條 Socket Mode 連線會互搶事件。頻道可以跟正式環境共用，relay 讀 metadata 只認自己的 bot 貼的。relay 目錄下的 `appsettings.Local.json` 是部署那台用的，本機不要放：它最後載入，會蓋掉 AppHost 帶進來的 env。
 

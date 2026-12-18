@@ -4,7 +4,7 @@
 
 - 能由機器判斷的寫法規則都做成會自己失敗的檢查，失敗訊息寫為什麼、怎麼改；做成檢查之後就從 `AGENTS.md` 刪掉。
   - build：`.editorconfig` 的 analyzer（`EnforceCodeStyleInBuild`）、xunit analyzer、`TreatWarningsAsErrors`。
-  - `tests/TeamsGateway.RepoTests`：用 Roslyn 掃原始碼與文件（runtime 字串用英文、沒有子類別的 class 要 sealed、DTO 用 record 並註冊進 JSON context、`PublishedEvents` 只經 `MessageIngestor` 寫入、服務內資料夾單向分層、測試名稱、測試的 DB、文件裡的路徑與設定預設值、ADR 清單與 ADR 檢查腳本的行為）。
+  - [`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md)：用 Roslyn 掃原始碼、服務內資料夾分層與文件規則（清單見它的 README）。
   - 排版：C# 用 `dotnet format whitespace`（照 `.editorconfig`），Markdown / JSON / YAML / TOML 用 dprint（`.dprint.jsonc`）。
   - PR：`tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`。
 - 上面這些都收進 `task check`（`Taskfile.yml`），CI 的每個 step 呼叫同一組 task，`AGENTS.md` 的指令就只剩「改完跑 `task check`」。用 Task 不用 pnpm：repo 裡沒有 JS，只為了跑 script 多一整套 Node 工具鏈不划算。
