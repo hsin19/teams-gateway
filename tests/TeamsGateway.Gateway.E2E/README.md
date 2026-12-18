@@ -6,11 +6,11 @@
 
 靠環境變數配置；沒設 `GATEWAY_API_KEY` 時打 gateway 的測試都會 skip（一般 `dotnet test` 不會誤跑），只剩不連線的版本解析測試。
 
-| 環境變數 | 預設 | 說明 |
-|---|---|---|
-| `GATEWAY_API_KEY` | （無）| gateway 的 API key（`Bearer`）。**沒設 = skip** |
-| `GATEWAY_BASE_URL` | `http://localhost:5199` | 打哪台 gateway。本機先用預設，CI 指到部署目標 |
-| `TEAMS_E2E_CHAT` | 自測空群 | round-trip 發話的對話；預設只有自己的群，不吵到真群。要先在 gateway 上訂閱（`PUT /admin/subscriptions`），不然收不到推播 |
+| 環境變數           | 預設                    | 說明                                                                                                                     |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GATEWAY_API_KEY`  | （無）                  | gateway 的 API key（`Bearer`）。**沒設 = skip**                                                                          |
+| `GATEWAY_BASE_URL` | `http://localhost:5199` | 打哪台 gateway。本機先用預設，CI 指到部署目標                                                                            |
+| `TEAMS_E2E_CHAT`   | 自測空群                | round-trip 發話的對話；預設只有自己的群，不吵到真群。要先在 gateway 上訂閱（`PUT /admin/subscriptions`），不然收不到推播 |
 
 ```
 GATEWAY_API_KEY=tgw_xxx dotnet test --project tests/TeamsGateway.Gateway.E2E/TeamsGateway.Gateway.E2E.csproj

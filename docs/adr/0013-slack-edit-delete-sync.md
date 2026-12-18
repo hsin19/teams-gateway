@@ -6,10 +6,10 @@
 
 ### 怎麼問
 
-| Slack 上 | 確認 | 按鈕 |
-|---|---|---|
-| 改了已送出的那則 | 「Already sent to Teams. Update it there too?」加改過的預覽 | **Update**：Teams 上那則整則換掉；**Keep**：只改 Slack |
-| 刪了已送出的那則 | 「Deleted here, but it's still in Teams. Delete it there too?」加刪之前的預覽 | **Delete**：刪 Teams 上那則；**Keep**：留在 Teams |
+| Slack 上         | 確認                                                                          | 按鈕                                                   |
+| ---------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 改了已送出的那則 | 「Already sent to Teams. Update it there too?」加改過的預覽                   | **Update**：Teams 上那則整則換掉；**Keep**：只改 Slack |
+| 刪了已送出的那則 | 「Deleted here, but it's still in Teams. Delete it there too?」加刪之前的預覽 | **Delete**：刪 Teams 上那則；**Keep**：留在 Teams      |
 
 - 只理會轉送的頻道、`Relay:Slack:Senders` 裡的人、已經送到 Teams 的那幾則（bot 按了已送出表情）。還沒按 Send 就改了不問：按 Send 時本來就讀最新的。
 - 確認沒按等於 Keep。ephemeral 不保存，不見了就是沒同步；要同步再改一次。
@@ -35,7 +35,7 @@
 ### 推回來的編輯、刪除
 
 - 同步過去的 Teams 會再推回來。thread 裡發的照 Phase 1 原地更新 bot 那則（舊版進 thread 留證）。
-- 頂層發的那則平常在 Teams 上被改時，bot 會在它的 thread 貼「_Edited / Deleted in Teams_」（ADR 0012）。改成先看 Slack 上那則現在的樣子：已經跟 Teams 推回來的一樣就不貼，記下版本。一樣是指：刪除時 Slack 上也刪了；編輯時把 Slack 上那則照發話的規則轉成 HTML，跟 Teams 的內容比看得到的文字。從 Slack 同步過去的推回來一定一樣；relay 重啟後 gateway 重送同一個編輯也一樣認得出來。
+- 頂層發的那則平常在 Teams 上被改時，bot 會在它的 thread 貼「*Edited / Deleted in Teams*」（ADR 0012）。改成先看 Slack 上那則現在的樣子：已經跟 Teams 推回來的一樣就不貼，記下版本。一樣是指：刪除時 Slack 上也刪了；編輯時把 Slack 上那則照發話的規則轉成 HTML，跟 Teams 的內容比看得到的文字。從 Slack 同步過去的推回來一定一樣；relay 重啟後 gateway 重送同一個編輯也一樣認得出來。
 - Slack 上那則已經刪了、Teams 上只是改了，也不貼：刪掉的訊息底下沒地方貼，那是本人刪的。
 
 ## 背景

@@ -680,7 +680,10 @@ public partial class SlackSenderTests
             tracker,
             RelayFakes.Bot(slack),
             Options.Create(options),
-            NullLogger<SlackSender>.Instance) { VerifyDelay = TimeSpan.Zero };
+            NullLogger<SlackSender>.Instance)
+        {
+            VerifyDelay = TimeSpan.Zero,
+        };
         return new Setup(sender, slack, gateway, links, worker);
     }
 }
