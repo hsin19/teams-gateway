@@ -9,17 +9,17 @@ namespace TeamsGateway.RepoTests;
 /// 多餘的 NuGet 引用：上游已經跟上的定版、沒有程式用到的套件。看的是 build 的產物：還原出來的依賴樹
 /// （<c>obj/project.assets.json</c>）與編譯出來的 assembly 參考了誰。
 /// </summary>
-/// <remarks>CI 跳過，只在本機的 <c>task check</c> 跑：上游跟上的那個升級 PR 本身沒有錯，不該被擋下來等人清理。</remarks>
 public class DependencyTests
 {
-    private const string LocalOnly = "Dependency cleanup is checked locally by task check; it must not block CI";
+    private const string LocalOnly = "Checked locally by task check; an upgrade that catches up with a pin must not be blocked in CI";
 
     // 引用了就有作用、不會出現在 assembly 參考裡的套件（analyzer、build 工具這類）。加進來要寫為什麼
     private static readonly HashSet<string> UsedWithoutCode = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool InCi => Environment.GetEnvironmentVariable("CI") is "true";
 
-    // 直接引用只是為了把間接依賴拉高（Dependabot 的安全性更新會這樣做）：上游自己要求到那一版就該拿掉
+    // 直接引用只是為了把間接依賴拉高（Dependabot 的安全性更新會這樣做）：上游自己要求到那一版就該拿掉。
+    // CI 跳過：讓它過期的是上游的升級 PR，那個 PR 本身沒有錯，不該被擋下來等人清理
     [Fact(Skip = LocalOnly, SkipWhen = nameof(InCi))]
     public void Version_pins_are_still_ahead_of_upstream()
     {
@@ -35,7 +35,7 @@ public class DependencyTests
             + "Remove the PackageReference, and the PackageVersion when no other project references it:");
     }
 
-    [Fact(Skip = LocalOnly, SkipWhen = nameof(InCi))]
+    [Fact]
     public void Referenced_packages_are_used()
     {
         var unused =
@@ -50,7 +50,7 @@ public class DependencyTests
             + $"or add the package to {nameof(UsedWithoutCode)} with the reason if it works without being called:");
     }
 
-    [Fact(Skip = LocalOnly, SkipWhen = nameof(InCi))]
+    [Fact]
     public void Central_package_versions_are_referenced()
     {
         var referenced = Projects().SelectMany(p => p.Direct).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -63,7 +63,7 @@ public class DependencyTests
     }
 
     // 讀不到依賴樹或參考時，上面幾條會因為什麼都沒抓到而永遠通過
-    [Fact(Skip = LocalOnly, SkipWhen = nameof(InCi))]
+    [Fact]
     public void Dependency_trees_are_read()
     {
         var gateway = Projects().Single(p => p.Path.EndsWith("/TeamsGateway.Gateway.csproj", StringComparison.Ordinal));
