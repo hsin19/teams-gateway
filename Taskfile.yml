@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
 # 改完 code 跑 task check：CI 跑的全部。check.yml、pr.yml 呼叫的也是這裡的 task，本機和 CI 不會各跑各的。
+# 只有本機會多跑一條：RepoTests 檢查過期定版的那條（DependencyTests）在 CI 跳過，不擋升級 PR。
 # desc 會被 task --list 印出來，跟其他輸出一樣用英文（RepoTests 會擋）；註解用中文。
 version: '3'
 
