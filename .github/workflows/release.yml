@@ -145,7 +145,13 @@ jobs:
         run: |
           target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE:$VERSION-$RID"
           docker tag "$IMAGE:smoke" "$target"
-          docker push "$target"
+          # GHCR 偶爾會回 unknown blob，重推就過
+          for attempt in 1 2 3; do
+            docker push "$target" && exit 0
+            echo "::warning::Push to GHCR failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          exit 1
         env:
           IMAGE: ${{ matrix.app.image }}
           VERSION: ${{ needs.meta.outputs.version }}
@@ -203,7 +209,12 @@ jobs:
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE"
           args=()
           for tag in ${TAGS//;/ }; do args+=(-t "$repo:$tag"); done
-          docker buildx imagetools create "${args[@]}" "$repo:$VERSION-linux-x64" "$repo:$VERSION-linux-arm64"
+          for attempt in 1 2 3; do
+            docker buildx imagetools create "${args[@]}" "$repo:$VERSION-linux-x64" "$repo:$VERSION-linux-arm64" && exit 0
+            echo "::warning::Push to GHCR failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          exit 1
         env:
           IMAGE: ${{ matrix.image }}
           VERSION: ${{ needs.meta.outputs.version }}
