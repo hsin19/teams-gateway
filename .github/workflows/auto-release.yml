@@ -1,7 +1,7 @@
 name: Auto Release
 
 # 每晚看 main 上一版之後有什麼：有 fix 當晚就發，其他的等離上次發版滿 7 天再一起發（規則在 tools/next-version.sh）。
-# image 出好了才打 tag：中途失敗不會留下沒有 image 的版本，隔天會用同一個版本號再試一次。
+# 檢查和 build 都過了 release.yml 才打 tag、再推正式版本號：打 tag 前失敗，隔天會再試一次；打 tag 後失敗，重跑失敗的 job。
 # 時間要趕在部署端 02:00（台北）開升版 PR 之前。cron 是 UTC，00:17 台北 = 前一天 16:17。
 on:
   schedule:
@@ -45,29 +45,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.version != '' }}
     permissions:
-      contents: read
+      contents: write
       packages: write
     uses: ./.github/workflows/release.yml
     with:
       tag: v${{ needs.plan.outputs.version }}
-
-  # GITHUB_TOKEN 推的 tag 不會再觸發 release.yml，所以不會發兩次
-  tag:
-    name: Tag the released commit
-    needs: [plan, release]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Push tag
-        env:
-          TAG: v${{ needs.plan.outputs.version }}
-        run: |
-          # annotated：要記下發版的時間，next-version.sh 靠它算離上次發版幾天
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/$TAG"

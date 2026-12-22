@@ -7,7 +7,7 @@ check.yml    push 到 main · workflow_call · workflow_dispatch
              → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
 pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
-auto-release.yml  每晚 → 有該發的就呼叫 release.yml，成功後打 v* tag
+auto-release.yml  每晚 → 有該發的就呼叫 release.yml，由它打 v* tag
 canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊息）
 ```
 
@@ -43,10 +43,12 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 | 只有 `docs`、`test`、`ci`、`style`                        | 不發                            |
 | breaking change（`!` 或 `BREAKING CHANGE:`）              | 不發，workflow 失敗：自己打 tag |
 
-自己打 tag 也算一次發版，7 天重新起算。有 `feat` 升 minor，否則升 patch。image 都推好了才打 tag，所以中途失敗隔天會用同一個版本號重試。
+自己打 tag 也算一次發版，7 天重新起算。有 `feat` 升 minor，否則升 patch。檢查、build 都過了才打 tag，打完 tag 才推正式版本號，
+所以一個版本號只會對到一個 commit。打 tag 前失敗，隔天會自己再試；打 tag 後失敗，隔天不會再試，到那次 run 按 Re-run failed jobs。
 不想等就手動觸發 `auto-release.yml`，還沒發的會全部發出去。
 
-要自己決定版本就推一個 tag：`git tag v1.2.3 && git push origin v1.2.3`。image 是 `ghcr.io/<owner>/teams-gateway` 與
+要自己決定版本就推一個 tag：`git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3`。要帶 `-a`：
+沒帶的 tag 沒有自己的時間，7 天會從那個 commit 的時間起算。image 是 `ghcr.io/<owner>/teams-gateway` 與
 `ghcr.io/<owner>/teams-slack-relay`，tag 是 `1.2.3`、`1.2` 與 `sha-<短 sha>`。
 
 - 沒有 Dockerfile：`dotnet publish -t:PublishContainer` 照專案設定（`services/Directory.Build.props` 與各自的 csproj，

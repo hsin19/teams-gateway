@@ -7,6 +7,9 @@ public sealed class NextVersionTests : IDisposable
 {
     private const string Dependabot = "49699333+dependabot[bot]@users.noreply.github.com";
 
+    // 固定的現在時間：不會剛好跨過 UTC 午夜，差一天
+    private static readonly DateTimeOffset Now = new(2026, 1, 31, 16, 17, 0, TimeSpan.Zero);
+
     private readonly string _repo = Directory.CreateTempSubdirectory("next-version-").FullName;
 
     public NextVersionTests()
@@ -36,16 +39,40 @@ public sealed class NextVersionTests : IDisposable
 
     // commit 都是剛剛的，所以也驗到算的是 tag 的時間、不是 commit 的
     [Theory]
-    [InlineData(6, "")]
-    [InlineData(7, "1.3.2")]
-    [InlineData(30, "1.3.2")]
-    public void Other_changes_wait_until_the_last_release_is_a_week_old(int daysAgo, string expected)
+    [InlineData("chore: b", 6, "")]
+    [InlineData("chore: b", 7, "1.3.2")]
+    [InlineData("chore: b", 30, "1.3.2")]
+    [InlineData("feat: b", 6, "")]
+    [InlineData("feat: b", 7, "1.4.0")]
+    public void Other_changes_wait_until_the_last_release_is_a_week_old(string subject, int daysAgo, string expected)
     {
         Commit("fix: a");
         Release("v1.3.1", daysAgo);
-        Commit("chore: b");
+        Commit(subject);
 
         Assert.Equal((0, expected), Next());
+    }
+
+    // 比的是日期：排程早跑幾分鐘不會多等一天
+    [Fact]
+    public void Waiting_counts_calendar_days_in_utc()
+    {
+        Commit("fix: a");
+        Release("v1.3.1", Now.AddDays(-7).AddHours(5));
+        Commit("chore: b");
+
+        Assert.Equal((0, "1.3.2"), Next());
+    }
+
+    // 輕量 tag 沒有自己的時間，用 commit 的
+    [Fact]
+    public void Lightweight_tags_count_from_their_commit()
+    {
+        CommitAt(Now.AddDays(-7), "fix: a");
+        Git("tag", "v1.3.1");
+        Commit("chore: b");
+
+        Assert.Equal((0, "1.3.2"), Next());
     }
 
     [Fact]
@@ -80,16 +107,80 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, "1.3.1"), Next("--all"));
     }
 
+    // merge commit 本身不算，裡面的 commit 才算
+    [Theory]
+    [InlineData("docs: a", "")]
+    [InlineData("fix: a", "1.3.1")]
+    public void Merges_count_as_the_commits_they_bring_in(string subject, string expected)
+    {
+        Git("checkout", "-q", "-b", "topic");
+        Commit(subject);
+        Git("checkout", "-q", "-");
+        Git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+            "merge", "-q", "--no-ff", "-m", "Merge branch 'topic'", "topic");
+
+        Assert.Equal((0, expected), Next());
+    }
+
     [Theory]
     [InlineData("feat!: a", "")]
     [InlineData("fix(gateway)!: a", "")]
     [InlineData("fix: a", "BREAKING CHANGE: b")]
+    [InlineData("fix: a", "why\n\nBREAKING-CHANGE: b")]
     public void Breaking_changes_are_left_to_a_human(string subject, string body)
     {
         Commit(subject, body);
 
         Assert.Equal((1, ""), Next());
+        Assert.Equal((1, ""), Next("--all"));
     }
+
+    // 作者 email 空著，欄位也不能擠掉
+    [Fact]
+    public void Commits_without_an_author_email_are_still_read()
+    {
+        Git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "-q", "--allow-empty", "--author=t <>", "-m", "feat!: a");
+
+        Assert.Equal((1, ""), Next());
+    }
+
+    [Fact]
+    public void A_version_taken_on_another_branch_fails()
+    {
+        Git("checkout", "-q", "-b", "other");
+        Commit("fix: a");
+        Release("v1.3.1", Now);
+        Git("checkout", "-q", "-");
+        Commit("fix: b");
+
+        Assert.Equal((1, ""), Next());
+    }
+
+    [Theory]
+    [InlineData("v2")]
+    [InlineData("v1.08.0")]
+    public void Malformed_version_tags_fail(string tag)
+    {
+        Commit("fix: a");
+        Release(tag, Now);
+        Commit("fix: b");
+
+        Assert.Equal((1, ""), Next());
+    }
+
+    [Fact]
+    public void A_repository_without_version_tags_fails()
+    {
+        Git("tag", "-d", "v1.3.0");
+
+        Assert.Equal((1, ""), Next());
+    }
+
+    [Theory]
+    [InlineData("--foo")]
+    [InlineData("--all", "foo")]
+    public void Unknown_arguments_fail(params string[] args) => Assert.Equal((2, ""), Next(args));
 
     [Fact]
     public void Pre_release_tags_are_not_the_previous_version()
@@ -106,9 +197,16 @@ public sealed class NextVersionTests : IDisposable
         Git("-c", "user.name=t", "-c", $"user.email={email}", "-c", "commit.gpgsign=false",
             "commit", "-q", "--allow-empty", "-m", subject, "-m", body);
 
-    private void Release(string tag, int daysAgo) =>
+    private void CommitAt(DateTimeOffset at, string subject) =>
+        Assert.Equal(0, Run("env", $"GIT_COMMITTER_DATE={at.ToUnixTimeSeconds()} +0000",
+            "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "-q", "--allow-empty", "-m", subject).Exit);
+
+    private void Release(string tag, int daysAgo) => Release(tag, Now.AddDays(-daysAgo));
+
+    private void Release(string tag, DateTimeOffset at) =>
         Assert.Equal(0, Run("env",
-            $"GIT_COMMITTER_DATE={DateTimeOffset.UtcNow.AddDays(-daysAgo).ToUnixTimeSeconds()} +0000",
+            $"GIT_COMMITTER_DATE={at.ToUnixTimeSeconds()} +0000",
             "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "tag.gpgsign=false",
             "tag", "-a", tag, "-m", tag).Exit);
 
@@ -120,6 +218,7 @@ public sealed class NextVersionTests : IDisposable
     private (int Exit, string Output) Run(string tool, params string[] args)
     {
         var psi = new ProcessStartInfo(tool) { WorkingDirectory = _repo, RedirectStandardOutput = true };
+        psi.Environment["NEXT_VERSION_NOW"] = Now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         foreach (var a in args)
             psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;

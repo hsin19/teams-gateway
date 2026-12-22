@@ -67,7 +67,8 @@ updates:
     commit-message:
       prefix: 'fix'
     groups:
-      # 合成一支 PR：版本集中在 Directory.Packages.props，拆開的話只有一支帶得到 PackageVersion，其他的會 NU1010。
+      # 希望合成一支 PR：版本集中在 Directory.Packages.props，拆開的話只有一支帶得到 PackageVersion，其他的要等它合併
+      # 才不會 NU1010。跨目錄會不會合在一起，文件沒寫清楚。
       security:
         applies-to: security-updates
         patterns:
@@ -79,8 +80,9 @@ updates:
       interval: 'weekly'
     cooldown:
       default-days: 7
+    # ci、不用 chore：image 不會變，不用為它發版（tools/next-version.sh）
     commit-message:
-      prefix: 'chore'
+      prefix: 'ci'
       include: 'scope'
     groups:
       actions:
