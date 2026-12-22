@@ -12,7 +12,8 @@ updates:
       include: 'scope'
     ignore:
       # repo 的目標是 .NET 11（global.json、Directory.Build.props）。跟著 .NET 大版本出的套件會升到 12.x、
-      # 要 net12.0，這種 PR 只會一直紅、每週重開。TFM 換到 net12.0 時再拿掉。
+      # 要 net12.0，這種 PR 只會一直紅、每週重開。
+      # 新的大版本由下面 dotnet-sdk 的 PR 提醒；TFM 換到 net12.0 時再拿掉。
       - dependency-name: 'Microsoft.AspNetCore.*'
         update-types: ['version-update:semver-major']
       - dependency-name: 'Microsoft.EntityFrameworkCore*'
@@ -23,7 +24,7 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'dotnet-ef'
         update-types: ['version-update:semver-major']
-      # 只有 RepoTests 用，跟著 .NET SDK 手動升。交給 Dependabot 的話，它會連間接用到的 Gateway 也加一行 VersionOverride，跟 EF Design 限定的版本衝突（NU1608），
+      # 只有 RepoTests 用，跟著 .NET SDK 手動升：該升的時候 dotnet-sdk 的 PR 會在 VersionCouplingTests 失敗。交給 Dependabot 的話，它會連間接用到的 Gateway 也加一行 VersionOverride，跟 EF Design 限定的版本衝突（NU1608），
       # 整組更新一起卡住（#44）。列出 update-types 是為了只擋一般更新，安全性更新照開。
       - dependency-name: 'Microsoft.CodeAnalysis.CSharp'
         update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
@@ -76,6 +77,18 @@ updates:
         applies-to: security-updates
         patterns:
           - '*'
+
+  # global.json 的 SDK。小版本綠燈就自動 merge；要連其他地方一起改的（換了編譯器、.NET 大版本）會在 VersionCouplingTests 失敗，
+  # 當作該手動升的提醒。只有版本更新，Dependabot 不對 SDK 開安全性更新。
+  - package-ecosystem: 'dotnet-sdk'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
 
   - package-ecosystem: 'github-actions'
     directory: '/'
