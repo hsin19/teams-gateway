@@ -8,7 +8,7 @@
 
 ```
 task check                                          # 改完跑這個：CI 跑的全部，E2E 除外（Postgres 那組要 Docker）
-task format                                         # 排版不用手調：C# 照 .editorconfig，其他照 .dprint.jsonc
+task format                                         # 排版不用手調：C# 照 .editorconfig，其他照 .config/dprint.jsonc
 task test:gateway -- --filter-method '*Reaction*'   # 只跑一組裡的幾個；task --list 看全部
 ```
 

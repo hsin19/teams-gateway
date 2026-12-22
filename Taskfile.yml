@@ -20,7 +20,7 @@ tasks:
       - task: history
 
   format:
-    desc: Reformat C# (whitespace, plus the code-style fixes the build enforces) and Markdown, JSON, YAML, TOML (.dprint.jsonc)
+    desc: Reformat C# (whitespace, plus the code-style fixes the build enforces) and Markdown, JSON, YAML, TOML (.config/dprint.jsonc)
     cmds:
       - dotnet format TeamsGateway.slnx
       - dprint fmt

@@ -33,7 +33,7 @@ jobs:
         id: setup-task
         uses: go-task/setup-task@v2
 
-      # RepoTests 的 ADR 檢查與 Format 要用。dprint 和它的外掛（.dprint.jsonc）都不歸 Dependabot 管
+      # RepoTests 的 ADR 檢查與 Format 要用。dprint 和它的外掛（.config/dprint.jsonc）都不歸 Dependabot 管
       - name: Setup dprint
         id: setup-dprint
         run: |

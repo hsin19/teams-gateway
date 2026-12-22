@@ -1,7 +1,7 @@
 #!/bin/bash
 # 已經存在的 ADR 正文不改寫：後來的修正、例外、變化用括號補在相關句子後面（括號裡的內容可以改）；
 # 整個推翻就另開一份新的 ADR，在舊的那份加一句指向它。所以拿掉括號之後，原本的字只能多、不能少或改。
-# 排版不算改寫：兩邊都拿掉括號、再用 dprint 照 .dprint.jsonc 排過才比，表格對齊、強調符號、空白與空行的差異比不出來。
+# 排版不算改寫：兩邊都拿掉括號、再用 dprint 照 .config/dprint.jsonc 排過才比，表格對齊、強調符號、空白與空行的差異比不出來。
 # PR 由 pr.yml 經 task history 跑。
 #
 # 用法：tools/check-adr-append-only.sh <base>..<head>
@@ -9,7 +9,7 @@ set -euo pipefail
 
 [[ ${1:-} == *..* ]] || { echo "usage: $0 <base>..<head>" >&2; exit 2; }
 command -v dprint >/dev/null || { echo "dprint is required to compare ADRs without layout noise (brew install dprint)" >&2; exit 2; }
-cd "$(git rev-parse --show-toplevel)" # dprint 從這裡找 .dprint.jsonc
+cd "$(git rev-parse --show-toplevel)" # dprint 從這裡找 .config/dprint.jsonc
 head=${1##*..}
 # 從分岔點比：main 後來的變動不算這個 PR 的；這個 PR 新增的 ADR 不受限制（還在寫）
 base=$(git merge-base "${1%%..*}" "$head")

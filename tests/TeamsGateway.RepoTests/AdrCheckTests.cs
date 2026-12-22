@@ -4,7 +4,7 @@ namespace TeamsGateway.RepoTests;
 
 /// <summary>
 /// <c>tools/check-adr-append-only.sh</c>：已經存在的 ADR 拿掉括號後只能加字，排版（dprint）的差異不算。
-/// 在暫存的 git repo 裡實際跑一遍，用這個 repo 的 <c>.dprint.jsonc</c>。
+/// 在暫存的 git repo 裡實際跑一遍，用這個 repo 的 <c>.config/dprint.jsonc</c>。
 /// </summary>
 public sealed class AdrCheckTests : IDisposable
 {
@@ -31,7 +31,7 @@ public sealed class AdrCheckTests : IDisposable
     public AdrCheckTests()
     {
         Git("init", "-q");
-        File.Copy(Path.Combine(Repo.Root, ".dprint.jsonc"), Path.Combine(_repo, ".dprint.jsonc"));
+        Write(".config/dprint.jsonc", Repo.Read(".config/dprint.jsonc"));
         Write(Adr, Original);
         _base = Commit("docs: add ADR 0001");
     }
