@@ -9,7 +9,7 @@
   "markdown": { "emphasisKind": "asterisks" },
   "toml": {},
   "yaml": { "indentWidth": 2, "quotes": "preferSingle" },
-  // 外掛與 check.yml、pr.yml 裡 dprint 本身的版本都不歸 Dependabot 管：一起手動升
+  // 外掛與 check.yml、pr.yml 裡 dprint 本身的版本都不歸 Dependabot 管，要手動升
   "plugins": [
     "npm:@dprint/markdown@0.31.1",
     "npm:@dprint/json@0.28.3",

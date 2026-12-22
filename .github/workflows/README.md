@@ -25,7 +25,7 @@ DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` �
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
 [`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；排版由 `task format:check` 擋，這個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
-dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.dprint.jsonc`，都不歸 Dependabot 管，要一起手動升。
+dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.dprint.jsonc`，都不歸 Dependabot 管，要手動升。
 只看 PR 帶進來的變更的放在 `pr.yml` 的 `task history`（commit 訊息格式與既有 ADR 只加不改，細則見 `tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`）。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。
