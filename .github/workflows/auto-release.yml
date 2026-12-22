@@ -1,14 +1,12 @@
 name: Auto Release
 
-# 每晚看 main 上一版之後有什麼：有 fix 當晚就發，其他的等每週那次一起發（規則在 tools/next-version.sh）。
+# 每晚看 main 上一版之後有什麼：有 fix 當晚就發，其他的等離上次發版滿 7 天再一起發（規則在 tools/next-version.sh）。
 # image 出好了才打 tag：中途失敗不會留下沒有 image 的版本，隔天會用同一個版本號再試一次。
 # 時間要趕在部署端 02:00（台北）開升版 PR 之前。cron 是 UTC，00:17 台北 = 前一天 16:17。
 on:
   schedule:
-    - cron: '17 16 * * 0-5'
-    # 台北的星期日凌晨：每週那次。這行要跟下面 WEEKLY 比對的字串一樣
-    - cron: '17 16 * * 6'
-  # 手動觸發跟每週那次一樣，還沒發的全部發
+    - cron: '17 16 * * *'
+  # 手動觸發不等 7 天，還沒發的全部發
   workflow_dispatch:
 
 permissions:
@@ -35,10 +33,10 @@ jobs:
       - name: Next version
         id: next
         env:
-          WEEKLY: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 16 * * 6' }}
+          ALL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           args=()
-          if [ "$WEEKLY" = true ]; then args+=(--weekly); fi
+          if [ "$ALL" = true ]; then args+=(--all); fi
           version="$(tools/next-version.sh "${args[@]}")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Next version: ${version:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -69,5 +67,7 @@ jobs:
         env:
           TAG: v${{ needs.plan.outputs.version }}
         run: |
-          git tag "$TAG" "$GITHUB_SHA"
+          # annotated：要記下發版的時間，next-version.sh 靠它算離上次發版幾天
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"

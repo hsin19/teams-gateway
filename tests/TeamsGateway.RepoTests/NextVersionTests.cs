@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace TeamsGateway.RepoTests;
 
-/// <summary><c>tools/next-version.sh</c>：fix 每天發、其他每週發。在暫存的 git repo 裡實際跑一遍，起點是 v1.3.0。</summary>
+/// <summary><c>tools/next-version.sh</c>：fix 馬上發、其他等離上次發版滿 7 天。在暫存的 git repo 裡實際跑一遍，起點是今天發的 v1.3.0。</summary>
 public sealed class NextVersionTests : IDisposable
 {
     private const string Dependabot = "49699333+dependabot[bot]@users.noreply.github.com";
@@ -13,7 +13,7 @@ public sealed class NextVersionTests : IDisposable
     {
         Git("init", "-q");
         Commit("feat: first release");
-        Git("tag", "v1.3.0");
+        Release("v1.3.0", daysAgo: 0);
     }
 
     [Theory]
@@ -26,16 +26,30 @@ public sealed class NextVersionTests : IDisposable
     [InlineData("test: a", "", "")]
     [InlineData("ci: a", "", "")]
     [InlineData("style: a", "", "")]
-    public void Only_fixes_are_released_daily(string subject, string daily, string weekly)
+    public void Only_fixes_are_released_right_away(string subject, string now, string all)
     {
         Commit(subject);
 
-        Assert.Equal((0, daily), Next());
-        Assert.Equal((0, weekly), Next("--weekly"));
+        Assert.Equal((0, now), Next());
+        Assert.Equal((0, all), Next("--all"));
+    }
+
+    // commit 都是剛剛的，所以也驗到算的是 tag 的時間、不是 commit 的
+    [Theory]
+    [InlineData(6, "")]
+    [InlineData(7, "1.3.2")]
+    [InlineData(30, "1.3.2")]
+    public void Other_changes_wait_until_the_last_release_is_a_week_old(int daysAgo, string expected)
+    {
+        Commit("fix: a");
+        Release("v1.3.1", daysAgo);
+        Commit("chore: b");
+
+        Assert.Equal((0, expected), Next());
     }
 
     [Fact]
-    public void Nothing_is_released_without_new_commits() => Assert.Equal((0, ""), Next("--weekly"));
+    public void Nothing_is_released_without_new_commits() => Assert.Equal((0, ""), Next("--all"));
 
     // fix 那晚發的是整個 main，裡面的 feat 也一起出去，版本要反映它
     [Fact]
@@ -58,12 +72,12 @@ public sealed class NextVersionTests : IDisposable
     }
 
     [Fact]
-    public void Regular_dependabot_updates_wait_for_the_weekly_release()
+    public void Regular_dependabot_updates_wait()
     {
         Commit("chore: Bump the non-major group with 10 updates (#39)", email: Dependabot);
 
         Assert.Equal((0, ""), Next());
-        Assert.Equal((0, "1.3.1"), Next("--weekly"));
+        Assert.Equal((0, "1.3.1"), Next("--all"));
     }
 
     [Theory]
@@ -91,6 +105,12 @@ public sealed class NextVersionTests : IDisposable
     private void Commit(string subject, string body = "", string email = "t@example.invalid") =>
         Git("-c", "user.name=t", "-c", $"user.email={email}", "-c", "commit.gpgsign=false",
             "commit", "-q", "--allow-empty", "-m", subject, "-m", body);
+
+    private void Release(string tag, int daysAgo) =>
+        Assert.Equal(0, Run("env",
+            $"GIT_COMMITTER_DATE={DateTimeOffset.UtcNow.AddDays(-daysAgo).ToUnixTimeSeconds()} +0000",
+            "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "tag.gpgsign=false",
+            "tag", "-a", tag, "-m", tag).Exit);
 
     private (int Exit, string Version) Next(params string[] args) =>
         Run(Path.Combine(Repo.Root, "tools/next-version.sh"), args);

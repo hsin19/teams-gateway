@@ -39,11 +39,11 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 | 上一版之後有                                              | 什麼時候發                      |
 | --------------------------------------------------------- | ------------------------------- |
 | `fix`（含 Dependabot 的安全性更新）                       | 當晚，連同其他還沒發的          |
-| 其他會進 image 的（`feat`、`perf`、`refactor`、`chore`…） | 每週日凌晨                      |
+| 其他會進 image 的（`feat`、`perf`、`refactor`、`chore`…） | 離上次發版滿 7 天               |
 | 只有 `docs`、`test`、`ci`、`style`                        | 不發                            |
 | breaking change（`!` 或 `BREAKING CHANGE:`）              | 不發，workflow 失敗：自己打 tag |
 
-有 `feat` 升 minor，否則升 patch。image 都推好了才打 tag，所以中途失敗隔天會用同一個版本號重試。
+自己打 tag 也算一次發版，7 天重新起算。有 `feat` 升 minor，否則升 patch。image 都推好了才打 tag，所以中途失敗隔天會用同一個版本號重試。
 不想等就手動觸發 `auto-release.yml`，還沒發的會全部發出去。
 
 要自己決定版本就推一個 tag：`git tag v1.2.3 && git push origin v1.2.3`。image 是 `ghcr.io/<owner>/teams-gateway` 與

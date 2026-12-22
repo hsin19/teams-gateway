@@ -2,20 +2,24 @@
 # 算出下一個要發的版本號，印在 stdout（例如 1.3.1）；不用發就什麼都不印。auto-release.yml 每晚用它決定要不要發版。
 #
 # 看上一個正式 tag 之後的 commit：
-#   有 fix                         每天都發
-#   其他（feat、chore、refactor…） 加 --weekly 才發
+#   有 fix                         馬上發
+#   其他（feat、chore、refactor…） 離上次發版滿 7 天才發，加 --all 就不等
 #   只有 docs、test、ci、style     不發：image 不會變
 # 要發就是全部一起發：裡面有 feat 升 minor，否則升 patch。
 # 有 breaking change 就失敗：major 由人決定，自己打 tag。
 #
-# 用法：tools/next-version.sh [--weekly]
+# 上次發版的時間是 tag 的時間；輕量 tag 沒有自己的時間，用的是它指向的 commit 的。
+#
+# 用法：tools/next-version.sh [--all]
 set -euo pipefail
 
-weekly=0
+WAIT_DAYS=7
+
+all=0
 case "${1:-}" in
   '') ;;
-  --weekly) weekly=1 ;;
-  *) echo "usage: $0 [--weekly]" >&2; exit 2 ;;
+  --all) all=1 ;;
+  *) echo "usage: $0 [--all]" >&2; exit 2 ;;
 esac
 
 # pre-release（v1.2.3-rc.1）不算
@@ -28,6 +32,10 @@ if ! [[ $last =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   exit 1
 fi
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+
+# 比日期（UTC）、不比滿幾小時：排程每晚的時間會差幾分鐘，照小時算會常常多等一天
+released=$(git for-each-ref --format='%(creatordate:unix)' "refs/tags/$last")
+days=$(( $(date +%s) / 86400 - released / 86400 ))
 
 TYPE_RE='^([a-z]+)(\([^)]*\))?(!?): '
 fix=0 feat=0 other=0 breaking=0
@@ -57,14 +65,14 @@ if (( breaking )); then
   exit 1
 fi
 
-if (( fix || (weekly && (feat || other)) )); then
+if (( fix || ((all || days >= WAIT_DAYS) && (feat || other)) )); then
   if (( feat )); then
     echo "$major.$((minor + 1)).0"
   else
     echo "$major.$minor.$((patch + 1))"
   fi
 elif (( feat || other )); then
-  echo "changes since $last wait for the weekly release" >&2
+  echo "changes since $last wait until it is $WAIT_DAYS days old (now $days)" >&2
 else
   echo "nothing to release since $last" >&2
 fi
