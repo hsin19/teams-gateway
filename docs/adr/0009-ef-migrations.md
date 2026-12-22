@@ -4,7 +4,7 @@
 
 - schema 改用 EF Core migration 管理，gateway 啟動時 `MigrateAsync()` 自動套用還沒跑過的。新的 DB 照全部 migration 建，舊的原地升級，登入 cookie 與 API key 都留著，不用再刪 DB、重新 bootstrap。
 - 兩個 provider 各一套（EF 的 migration 綁 provider）：`SqliteGatewayDbContext`、`PostgresGatewayDbContext` 繼承同一個 `GatewayDbContext`，migration 分別在 `Data/Migrations/Sqlite`、`Data/Migrations/Postgres`。程式其他地方照樣用 `IDbContextFactory<GatewayDbContext>`。
-- 改了 model 就跑 `tools/db-migration.sh add <名稱>`，一次產生兩套，產生的檔案一起 commit。`dotnet-ef` 是 repo 的本地工具（`dotnet-tools.json`，版本跟 EF Core 一致）。
+- 改了 model 就跑 `tools/db-migration.sh add <名稱>`，一次產生兩套，產生的檔案一起 commit。`dotnet-ef` 是 repo 的本地工具（`.config/dotnet-tools.json`，版本跟 EF Core 一致）。
 - `MigrationTests` 用 `HasPendingModelChanges()` 檢查兩套都跟上 model，忘了產生就失敗；functional test 的 SQLite 版與 Postgres 版也都實際跑過 migration。
 - 取代 ADR 0008「這次不導入 migration」那一條：`EnsureCreated` 與啟動時比對 schema 雜湊（`PRAGMA user_version` / `__GatewaySchema`）都拿掉了。
 

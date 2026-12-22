@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # 版本集中在 Directory.Packages.props；dotnet-ef 在 dotnet-tools.json。
+  # 版本集中在 Directory.Packages.props；dotnet-ef 在 .config/dotnet-tools.json（Dependabot 只認這個位置）。
   - package-ecosystem: 'nuget'
     directory: '/'
     schedule:
@@ -51,7 +51,7 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
-      # 告警掛在 / 的才會用到（例如 dotnet-tools.json）；專案目錄的在下一段。
+      # 告警掛在 / 的才會用到（例如 .config/dotnet-tools.json）；專案目錄的在下一段。
       security:
         applies-to: security-updates
         patterns:

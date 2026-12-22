@@ -2,7 +2,6 @@
 
   <!-- 把 repo 的寫法規則做成會失敗的檢查：掃原始碼、文件、workflow，不跑服務。規則的理由寫在各測試的失敗訊息裡 -->
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
