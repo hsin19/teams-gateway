@@ -3,12 +3,11 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.SlackRelay.Gateway;
 
-/// <summary>查 gateway 的 <c>/v1/status</c>（Teams 認證健康、綁的帳號）與 <c>/v1/chats</c>（對話名稱，啟動時印路由用）。</summary>
+/// <summary>查 gateway 的 <c>/v1/status</c>（Teams 認證健康、綁的帳號）與 <c>/v1/chats</c>（對話名稱）。</summary>
 public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusClient> logger)
 {
     /// <summary>
     /// true=Teams 認證正常、false=失效（cookie 死了）、null=查不到（gateway 不可達）。
-    /// null 刻意跟 false 分開：gateway 連不上是另一種問題，不該當成「認證失效」去告警。
     /// </summary>
     public async Task<bool?> IsTeamsAuthOkAsync(CancellationToken ct)
     {
@@ -38,7 +37,7 @@ public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusCl
         }
     }
 
-    /// <summary>帳號的 Teams 對話 id → 名稱（1:1 沒有名稱，是 null）；查不到回 null，只拿來印 log。</summary>
+    /// <summary>帳號的 Teams 對話 id → 名稱（1:1 沒有名稱，是 null）；查不到回 null。印路由的 log 與發話確認的群名用。</summary>
     public async Task<IReadOnlyDictionary<string, string?>?> GetChatTopicsAsync(CancellationToken ct)
     {
         try

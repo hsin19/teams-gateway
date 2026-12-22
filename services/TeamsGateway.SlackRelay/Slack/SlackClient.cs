@@ -19,7 +19,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     private const int SectionMaxChars = 3000;
 
     // 剛上傳的檔 Slack 可能還沒處理完，這時引用它的 image block 會回 invalid_blocks
-    private static readonly TimeSpan[] FileNotReadyDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
+    internal TimeSpan[] FileNotReadyDelays { get; init; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
     // version：目前顯示的是 Teams 哪一版（毫秒時間戳，原文 = 訊息 id、編輯後 = 編輯時間），重啟回補後留證才標得出時間
     private static SlackMetadata? Meta(string? teamsId, long? version, string? chat, bool fromSelf) =>
@@ -236,7 +236,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>頻道名稱（不含 <c>#</c>），啟動時印路由用；需要 <c>channels:read</c>（private 頻道 <c>groups:read</c>），查不到回 null。</summary>
+    /// <summary>頻道名稱（不含 <c>#</c>）；需要 <c>channels:read</c>（private 頻道 <c>groups:read</c>），查不到回 null。</summary>
     public async Task<string?> GetChannelNameAsync(string channel, CancellationToken ct)
     {
         using var resp = await http.GetAsync($"conversations.info?channel={Uri.EscapeDataString(channel)}", ct);

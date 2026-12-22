@@ -25,7 +25,7 @@ public sealed class PeopleDirectory(IHttpClientFactory httpFactory, SkypeTokenPr
         + "&includeIBBarredUsers=false&includeDisabledAccounts=false&ggEnabled=true";
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromDays(1);
-    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
+    internal TimeSpan Budget { get; init; } = TimeSpan.FromSeconds(5);
     private const int MaxCached = 5000;
 
     private readonly ConcurrentDictionary<string, (string Name, DateTimeOffset At)> _cache = new();
@@ -70,7 +70,7 @@ public sealed class PeopleDirectory(IHttpClientFactory httpFactory, SkypeTokenPr
         return result;
     }
 
-    private static async Task<IReadOnlyDictionary<string, string>?> FetchWithinBudgetAsync(
+    private async Task<IReadOnlyDictionary<string, string>?> FetchWithinBudgetAsync(
         HttpClient http, SkypeToken token, IReadOnlyCollection<string> mris, CancellationToken ct)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);

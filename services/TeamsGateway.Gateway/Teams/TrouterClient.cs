@@ -24,8 +24,9 @@ public sealed class TrouterClient(
     internal static readonly string ClientInfo = JsonSerializer.Serialize(
         new TrouterClientInfo("2026.39.01.1", "TeamsCDL", "", TeamsAuthConstants.ClientVersion), TeamsJsonContext.Default.TrouterClientInfo);
 
-    // 推播註冊的 ttl 是 3600s：不續約一小時後 Teams 就不再推，而連線本身還活著，keepalive 抓不到
-    private static readonly TimeSpan RenewInterval = TimeSpan.FromMinutes(40);
+    // 過期沒續約 Teams 就不再推，而連線本身還活著，keepalive 抓不到
+    private static readonly TimeSpan RegistrationTtl = TimeSpan.FromHours(1);
+    private static readonly TimeSpan RenewInterval = RegistrationTtl * 2 / 3;
 
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private int _seq;
@@ -208,7 +209,6 @@ public sealed class TrouterClient(
             return;
         using var envelope = JsonDocument.Parse(body);
         var env = envelope.RootElement;
-        // NewMessage 是新訊息；編輯 / 刪除可能走別的 resourceType（MessageUpdate 等），一併收，靠 version upsert 決定更新
         var resourceType = env.TryGetProperty("resourceType", out var rt) ? rt.GetString() : null;
         if (resourceType is "NewMessage" or "MessageUpdate" or "EditMessage" && env.TryGetProperty("resource", out var resource))
         {
@@ -243,7 +243,7 @@ public sealed class TrouterClient(
     /// （<c>_2.3</c>、registrationId 加 <c>_GG</c>、productContext 空、path 無結尾斜線）。
     /// 回傳兩筆中較差的 HTTP 狀態（都 2xx 才算成功）。
     /// </summary>
-    private async Task<int> RegisterAsync(string skypeToken, string epid, string surl, CancellationToken ct)
+    internal async Task<int> RegisterAsync(string skypeToken, string epid, string surl, CancellationToken ct)
     {
         var main = await PostRegistrationAsync(skypeToken, MainRegistration(epid, surl), ct);
         var goldenGate = await PostRegistrationAsync(skypeToken, GoldenGateRegistration(epid, surl), ct);
@@ -259,7 +259,7 @@ public sealed class TrouterClient(
         $"{epid}_GG", surl.TrimEnd('/'));
 
     private static RegistrationRequest Registration(TrouterClientDescription client, string registrationId, string path) =>
-        new(client, registrationId, NodeId: "", new RegistrationTransports([new TrouterTransport(Context: "", path, Ttl: 3600)]));
+        new(client, registrationId, NodeId: "", new RegistrationTransports([new TrouterTransport(Context: "", path, Ttl: (int)RegistrationTtl.TotalSeconds)]));
 
     private async Task<int> PostRegistrationAsync(string skypeToken, RegistrationRequest body, CancellationToken ct)
     {

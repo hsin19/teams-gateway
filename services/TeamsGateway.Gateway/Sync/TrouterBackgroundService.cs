@@ -60,9 +60,8 @@ public sealed class TrouterBackgroundService(
             ? MinBackoff
             : TimeSpan.FromTicks(Math.Min(previous.Ticks * 2, MaxBackoff.Ticks));
 
-    private async Task OnMessageAsync(IncomingMessage incoming, CancellationToken ct)
+    internal async Task OnMessageAsync(IncomingMessage incoming, CancellationToken ct)
     {
-        // 只收訂閱中的對話（Trouter 會推帳號所有對話）；其餘丟掉，不入庫
         if (!await ingestor.IsSubscribedAsync(incoming.Message.ConversationId, ct))
             return;
         var result = await ingestor.UpsertAsync(incoming.Message, incoming.RawJson, publish: true, ct);

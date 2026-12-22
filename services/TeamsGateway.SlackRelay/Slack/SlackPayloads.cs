@@ -94,7 +94,7 @@ internal sealed record SlackFileInfo(string? Name);
 
 internal sealed record ResponseMetadata(string? NextCursor);
 
-/// <summary><c>conversations.info</c>：只用到頻道名稱（啟動時印路由用）。</summary>
+/// <summary><c>conversations.info</c>：只用到頻道名稱。</summary>
 internal sealed record ChannelInfoResponse(bool Ok, SlackChannel? Channel, string? Error);
 
 internal sealed record SlackChannel(string? Id, string? Name);
@@ -149,7 +149,7 @@ internal sealed record SlackEvent(
     HistoryMessage? PreviousMessage = null,
     string? DeletedTs = null);
 
-/// <summary>按鈕事件。<c>Container</c> 是按鈕所在的那則 ephemeral。</summary>
+/// <summary>按鈕事件。</summary>
 internal sealed record BlockActionsPayload(string? Type, SlackIdRef? User, SlackIdRef? Channel, string? ResponseUrl, BlockAction[]? Actions);
 
 internal sealed record SlackIdRef(string? Id);

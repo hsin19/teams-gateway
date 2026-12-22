@@ -81,6 +81,21 @@ public class WebhookSinkTests
         Assert.Equal(2, await CursorAsync(db, hook.Id));
     }
 
+    // 逾時丟的也是 OperationCanceledException，但不是我們要停：算送失敗，不能讓整個 sink 跟著停
+    [Fact]
+    public async Task Timeout_counts_as_a_failed_delivery()
+    {
+        using var db = new TestDb();
+        var hook = await AddHookAsync(db);
+        await PublishAsync(db, "100");
+        var sink = new WebhookSink(new GatewayEventBus(), db, new SingleClientFactory(new TimingOutTarget()), _secrets,
+            Options.Create(new GatewayOptions()), NullLogger<WebhookSink>.Instance);
+
+        Assert.False(await sink.DrainAsync(hook, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, await CursorAsync(db, hook.Id));
+    }
+
     // 只訂某個對話：別的對話的事件不送，但游標照樣往前（不然 pruner 永遠清不掉）
     [Fact]
     public async Task Other_conversations_are_skipped_but_the_cursor_moves_on()
@@ -270,6 +285,12 @@ public class WebhookSinkTests
                 await _fast.Writer.WriteAsync(request.Headers.GetValues("X-TeamsGateway-Seq").Single(), cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK);
         }
+    }
+
+    private sealed class TimingOutTarget : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout");
     }
 
     private sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpClientFactory

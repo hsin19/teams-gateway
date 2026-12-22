@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
 using TeamsGateway.Gateway.Sync;
@@ -73,6 +74,47 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Single(await PublishedAsync());
     }
 
+    // 取消訂閱的對話不再追（帳號所在的群不只訂閱的那些）
+    [Theory]
+    [InlineData("poll")]
+    [InlineData("reconcile")]
+    public async Task Unsubscribed_chats_are_not_followed(string service)
+    {
+        await AddConversationAsync(Conv, syncedMinutesAgo: 10, subscribed: false);
+        _chatsvc.Messages[Conv] = [Message(minutesAgo: 1)];
+
+        await RunAsync(service);
+
+        Assert.Empty(await PublishedAsync());
+    }
+
+    // Trouter 推的是帳號所有的對話：沒訂閱的不能入庫，更不能發給訂閱者
+    [Fact]
+    public async Task Pushes_from_unsubscribed_chats_are_dropped()
+    {
+        await AddConversationAsync(Conv, syncedMinutesAgo: 10, subscribed: false);
+        var trouter = new TrouterBackgroundService(null!, _services.GetRequiredService<MessageIngestor>(), _services.GetRequiredService<GatewayMetrics>(), NullLogger<TrouterBackgroundService>.Instance);
+        var message = new MessageDto("1792640000000", Conv, "8:bob", "Bob", "Text", "hi", 1, DateTimeOffset.UtcNow, 1792640000000);
+
+        await trouter.OnMessageAsync(new IncomingMessage(message, null, "{}"), Ct);
+
+        Assert.Empty(await PublishedAsync());
+        await using var db = _db.CreateDbContext();
+        Assert.Equal(0, await db.MessageEvents.CountAsync(Ct));
+    }
+
+    // 剛發的先留給 Trouter：輪詢搶先抓到的話，會誤報成 Trouter 漏接
+    [Fact]
+    public async Task Poll_leaves_fresh_messages_to_trouter()
+    {
+        await AddConversationAsync(Conv, syncedMinutesAgo: 10);
+        _chatsvc.Messages[Conv] = [Message(minutesAgo: 0)];
+
+        await RunAsync("poll");
+
+        Assert.Empty(await PublishedAsync());
+    }
+
     // 第一次訂閱補的是歷史，不是漏接：只存，不洗進訂閱者
     [Fact]
     public async Task First_backfill_stores_history_without_publishing()
@@ -135,14 +177,14 @@ public sealed class SyncServicesTests : IDisposable
         };
     }
 
-    private async Task<DateTimeOffset?> AddConversationAsync(string id, int? syncedMinutesAgo)
+    private async Task<DateTimeOffset?> AddConversationAsync(string id, int? syncedMinutesAgo, bool subscribed = true)
     {
         // DB 只存到毫秒
         DateTimeOffset? synced = syncedMinutesAgo is { } m
             ? DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddMinutes(-m).ToUnixTimeMilliseconds())
             : null;
         await using var db = _db.CreateDbContext();
-        db.Conversations.Add(new Conversation { Id = id, Subscribed = true, SyncedThrough = synced, UpdatedAt = DateTimeOffset.UtcNow });
+        db.Conversations.Add(new Conversation { Id = id, Subscribed = subscribed, SyncedThrough = synced, UpdatedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(Ct);
         return synced;
     }

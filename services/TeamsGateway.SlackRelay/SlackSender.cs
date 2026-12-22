@@ -34,7 +34,7 @@ public sealed partial class SlackSender(
     private static readonly TimeSpan TopicsTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SeenEventsTtl = TimeSpan.FromMinutes(10);
 
-    // 正在送的那幾則（頻道/ts）：擋幾乎同時的兩次點擊，只看表情擋不住
+    // 正在送的那幾則（頻道/ts），擋連點
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
     // Socket Mode 沒及時 ack 會重送同一個事件
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenEvents = new();
@@ -97,7 +97,6 @@ public sealed partial class SlackSender(
             return;
         }
 
-        // 只是預覽：讀不到就用事件裡的文字，按 Send 時本來就會再讀一次
         HistoryMessage? message = null;
         try
         {
@@ -234,7 +233,6 @@ public sealed partial class SlackSender(
                 }
             }
 
-            // 先登記再送：推回來可能比 API 回應早到
             var pending = tracker.Register(clientMessageId, r.Channel, r.Ts, inThread: r.ThreadTs is not null);
             try
             {

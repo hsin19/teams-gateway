@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -75,20 +76,55 @@ public class TrouterReceiveTests
         Assert.Equal(["epid", "epid_GG"], registrar.Ids);
     }
 
-    private static string Push(long id, string content)
+    // 第二筆沒註冊成功就收不到別人的訊息：不能因為第一筆 200 就當成功，不然不會重連、也沒有 log
+    [Fact]
+    public async Task Registration_fails_when_either_one_is_refused()
+    {
+        using var db = new TestDb();
+        var registrar = new Registrar { Refused = "epid_GG" };
+        var trouter = new TrouterClient(
+            new SkypeTokenProvider(new SecureStore(db, new EphemeralDataProtectionProvider()), NullLogger<SkypeTokenProvider>.Instance), registrar, NullLogger<TrouterClient>.Instance);
+
+        Assert.Equal(403, await trouter.RegisterAsync("token", "epid", "https://trouter.test/", TestContext.Current.CancellationToken));
+    }
+
+    // 編輯 / 刪除走別的 resourceType，不收的話要等到慢更新才補得到
+    [Theory]
+    [InlineData("NewMessage")]
+    [InlineData("MessageUpdate")]
+    [InlineData("EditMessage")]
+    public async Task New_messages_and_edits_are_both_received(string resourceType)
+    {
+        using var db = new TestDb();
+        var trouter = new TrouterClient(
+            new SkypeTokenProvider(new SecureStore(db, new EphemeralDataProtectionProvider()), NullLogger<SkypeTokenProvider>.Instance), new NoHttp(), NullLogger<TrouterClient>.Instance);
+        var handled = new List<string?>();
+
+        await trouter.ReceiveLoopAsync(FakeWebSocket.WithMessages(Push(1, "hi", resourceType)), "token", "epid", (incoming, _) =>
+        {
+            handled.Add(incoming.Message.Content);
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["hi"], handled);
+    }
+
+    private static string Push(long id, string content, string resourceType = "NewMessage")
     {
         var body = JsonSerializer.Serialize(new
         {
-            resourceType = "NewMessage",
+            resourceType,
             resource = new { id = $"17926400000{id:00}", to = "19:x@thread.v2", messagetype = "Text", content },
         });
         return "3:::" + JsonSerializer.Serialize(new { id, headers = new Dictionary<string, string> { ["trouter-request"] = $"r{id}" }, body });
     }
 
-    /// <summary>記下每筆推播註冊的 registrationId，一律回 200。</summary>
+    /// <summary>記下每筆推播註冊的 registrationId，除了 <see cref="Refused"/> 都回 200。</summary>
     private sealed class Registrar : HttpMessageHandler, IHttpClientFactory
     {
         public List<string?> Ids { get; } = [];
+
+        public string? Refused { get; init; }
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
@@ -96,7 +132,7 @@ public class TrouterReceiveTests
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             Ids.Add(body.RootElement.GetProperty("registrationId").GetString());
-            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            return new HttpResponseMessage(Ids[^1] == Refused ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
         }
     }
 

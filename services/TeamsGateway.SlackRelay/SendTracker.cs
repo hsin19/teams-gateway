@@ -134,7 +134,6 @@ public sealed class SendTracker(SlackClient slack, SlackBotIdentity bot, Message
     private static bool ByBot(HistoryMessage message, string botUserId, string emoji) =>
         message.Reactions?.Any(r => r.Name == emoji && r.Users?.Contains(botUserId) == true) == true;
 
-    // 換表情都是先按新的再拿掉舊的：中間一步失敗（例如被限流）時那則至少還帶著一個狀態，防重送與重啟後的辨認都靠它
 
     public async Task MarkSendingAsync(string channel, string ts, CancellationToken ct)
     {
@@ -188,8 +187,7 @@ public sealed class SendTracker(SlackClient slack, SlackBotIdentity bot, Message
         }
     }
 
-    // 📤 是固定標記，一律先按：防重送與重啟後的辨認都靠它，改了 SentEmoji 之前發的照樣認得。
-    // 自訂的只是顯示：打錯或還沒上傳（invalid_name）就之後不再試，其他失敗也只記 warning，不能讓已送出的那則卡住
+    // 📤 是固定標記，一律先按：防重送與重啟後的辨認都靠它
     private async Task AddSentEmojiAsync(string channel, string ts, CancellationToken ct)
     {
         await ReactStatusAsync(channel, ts, DefaultSentEmoji, add: true, ct);

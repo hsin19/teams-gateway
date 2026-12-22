@@ -106,8 +106,6 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
                     conv.UpdatedAt = DateTimeOffset.UtcNow;
                 }
                 outgoing.Add(Record(db, new GatewayEvent(dto), rawJson));
-                // 晚到的訊息（睡眠 / 停機後才被輪詢、回補補到）第一次看到時可能已經有人按了表情：
-                // 之後的比對都以這版為準，現在不發就永遠發不出去
                 foreach (var reaction in await ReactionChangesAsync(db, beforeJson: "{}", rawJson, dto, names, ct))
                     outgoing.Add(Record(db, new GatewayEvent(reaction), rawJson));
             }
@@ -124,8 +122,7 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
 
             if (SameVisible(existing, dto))
             {
-                // 看得到的都沒變（例如只是有人按表情）：只把版本 / 原始 JSON 跟上（之後的比對才準），
-                // 不留 revision、不當成編輯發出去——不然 Slack 會多出一則一模一樣的「編輯」
+                // 看得到的都沒變（例如只是有人按表情）：只把版本 / 原始 JSON 跟上（之後的比對才準）
                 existing.Version = dto.Version;
                 existing.Edited = dto.Edited;
                 existing.RawJson = rawJson;

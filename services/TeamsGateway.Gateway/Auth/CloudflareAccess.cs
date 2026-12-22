@@ -15,8 +15,7 @@ internal static class CloudflareAccess
     public const string HttpClientName = "cloudflare-access";
 
     /// <summary>
-    /// 設了 Issuer 就一定要有 Audience。不驗 audience 的話，同一個 team 其他 Access app 的 JWT 也進得來，
-    /// 所以缺了就直接起不來，不要默默放行。
+    /// 設了 Issuer 就一定要有 Audience，缺了就直接起不來。
     /// </summary>
     public static void EnsureValid(CloudflareAccessSettings? settings)
     {

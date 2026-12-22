@@ -192,7 +192,6 @@ public sealed class RelayWorker(
             if (!IsNewer(message, prior.Version))
             {
                 // 重送（斷線補收等），Slack 上已經是這一版：不要再留證一次。
-                // 頂層發的那則在 API 回應時就記了對應，推回來會走到這裡；那時換表情要是失敗了，趁這次再試（還記得的話）
                 if (!prior.ByBot && sends.Pending(message.ClientMessageId) is { Confirmed: false } unconfirmed)
                     await TryConfirmAsync(unconfirmed, message, ct);
                 return;
@@ -207,7 +206,6 @@ public sealed class RelayWorker(
             var updated = message.Deleted
                 ? new SlackContent("_(message deleted)_", []) // 誰說的、原本寫什麼，在上面那則 thread 留證裡
                 : await FormatAsync(message, prior.Channel, ct);
-            // 更新被拒（SlackClient 已記 error）時 Slack 上還是舊版：對照表也留舊版，不然之後會以為已經更新過
             if (await slack.UpdateMessageAsync(prior.Channel, prior.Ts, updated.Text, message.Id, version, updated.Images, ct, message.ConversationId,
                     await account.IsSelfAsync(message.From, ct)))
                 links.Remember(message.Id, prior.Channel, prior.Ts, updated.Text, version, updated.Images, message.ConversationId);
@@ -225,7 +223,6 @@ public sealed class RelayWorker(
                     await RelayHumanSendEditAsync(message, recovered, version, ct);
                 return;
             }
-            // Teams 上已經有這句，頂層一定要貼，不然只看頂層就缺一句
             await TryConfirmAsync(sent, message, ct);
         }
 
@@ -433,7 +430,6 @@ public sealed class RelayWorker(
         var files = attachments.Where(a => !TeamsText.IsImage(a)).ToList();
 
         var (images, failed) = await UploadImagesAsync(imageUrls, ct);
-        // 只在 OneDrive 的圖抓不到（例如分享不公開）時跟一般檔案一樣留連結，不然連開都開不了
         var unreachable = imageAttachments.Where(a => string.IsNullOrEmpty(a.PreviewUrl) && failed.Contains(a.ShareUrl!)).ToList();
         files.AddRange(unreachable);
         if (files.Count > 0)

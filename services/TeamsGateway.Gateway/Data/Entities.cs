@@ -21,7 +21,7 @@ public sealed class Conversation
     public ICollection<MessageEvent> Messages { get; set; } = [];
 }
 
-/// <summary>收到的一則訊息事件。以 Teams 訊息 id 當主鍵，天然去重；也給 SSE / webhook / 之後的 ES sink 消費。</summary>
+/// <summary>收到的一則訊息事件。以 Teams 訊息 id 當主鍵，天然去重。SSE / webhook 讀的是 <see cref="PublishedEvent"/>，不是這張表。</summary>
 public sealed class MessageEvent
 {
     /// <summary>Teams 訊息 id（遞增的時間戳字串）。</summary>
@@ -66,7 +66,7 @@ public sealed class MessageRevision
 }
 
 /// <summary>
-/// 發給訂閱者的每一個事件（新訊息 / 編輯 / 刪除）的流水帳。<see cref="Seq"/> 就是 SSE 的 event id：
+/// 發給訂閱者的每一個事件（新訊息 / 編輯 / 刪除 / 表情）的流水帳。<see cref="Seq"/> 就是 SSE 的 event id：
 /// 斷線重連帶 <c>Last-Event-ID</c> 時照它補收，不受「編輯沿用同一個訊息 id」影響；只存不發的歷史回補不會進來。
 /// </summary>
 public sealed class PublishedEvent

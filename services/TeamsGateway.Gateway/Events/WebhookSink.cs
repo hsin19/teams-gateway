@@ -176,7 +176,7 @@ public sealed class WebhookSink(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return ex.Message; // 連不上、逾時（HttpClient.Timeout 也是 OperationCanceledException）
+            return ex.Message;
         }
     }
 

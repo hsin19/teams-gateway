@@ -2,7 +2,7 @@ using TeamsGateway.SlackRelay;
 
 try
 {
-    // 是 worker，開 HTTP 只為了 /health、/alive（ServiceDefaults 的 MapDefaultEndpoints），沒有別的端點
+    // 是 worker，開 HTTP 只為了 ServiceDefaults 的 MapDefaultEndpoints（/health、/alive、/version），沒有別的端點
     var builder = WebApplication.CreateBuilder(args);
 
     // 部署專屬設定（Routes 等不進 repo 的對照）；gitignored，可選

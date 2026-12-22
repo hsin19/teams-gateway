@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging.Abstractions;
+using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.UnitTests;
@@ -45,6 +48,34 @@ public class PeopleDirectoryTests
 
         Assert.Empty(names!);
         Assert.Null(handler.Request);
+    }
+
+    // 名字只是附加資訊：Teams 回錯誤或一直不回，都當成查不到，不能讓等著它的訊息進不來
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_or_slow_lookup_returns_what_it_has(bool hangs)
+    {
+        using var db = new TestDb();
+        var tokens = new SkypeTokenProvider(new SecureStore(db, new EphemeralDataProtectionProvider()), NullLogger<SkypeTokenProvider>.Instance) { Current = Token };
+        var people = new PeopleDirectory(new Unavailable(hangs), tokens, NullLogger<PeopleDirectory>.Instance) { Budget = TimeSpan.FromMilliseconds(50) };
+
+        var names = await people.DisplayNamesAsync(["8:live:alice"], TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Empty(names);
+    }
+
+    private sealed class Unavailable(bool hangs) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (hangs)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }
     }
 
     private sealed class StubHandler(HttpStatusCode status, string response) : HttpMessageHandler
