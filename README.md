@@ -60,7 +60,7 @@ gateway 的 bootstrap（綁定 Teams 帳號）與 API 見 [`services/TeamsGatewa
 
 ## 部署
 
-兩個服務各一個 image，打 `v*` tag 由 CI 出版（[`.github/workflows/`](.github/workflows/README.md)）：`ghcr.io/hsin19/teams-gateway`、`ghcr.io/hsin19/teams-slack-relay`，tag 是版本號（`1.0.0`、`1.0`）與 `sha-<短 sha>`，同一個 tag 含 `linux/amd64` 與 `linux/arm64`。image 由 .NET SDK 直接出，沒有 Dockerfile（ADR 0010）。compose 等部署設定放在部署端，這個 repo 不帶。
+兩個服務各一個 image，CI 每晚自動發版，也可以自己打 `v*` tag（[`.github/workflows/`](.github/workflows/README.md)）：`ghcr.io/hsin19/teams-gateway`、`ghcr.io/hsin19/teams-slack-relay`，tag 是版本號（`1.0.0`、`1.0`）與 `sha-<短 sha>`，同一個 tag 含 `linux/amd64` 與 `linux/arm64`。image 由 .NET SDK 直接出，沒有 Dockerfile（ADR 0010）。compose 等部署設定放在部署端，這個 repo 不帶。
 
 |          | gateway                                                                                                                                                                                    | relay                                                                                                                                           |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |

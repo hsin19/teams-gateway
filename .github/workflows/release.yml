@@ -1,19 +1,26 @@
 name: Release
 
-# 打 v* tag：check.yml 過了之後，兩個 image 各在 x64 與 arm64 的原生 runner 上 build、smoke check，
+# 打 v* tag，或由 auto-release.yml 呼叫（那時 tag 還沒打，版本號從 inputs.tag 來）：
+# check.yml 過了之後，兩個 image 各在 x64 與 arm64 的原生 runner 上 build、smoke check，
 # 過了就把那一份推成 <版本>-<rid>；全部過了才合成 linux/amd64 + linux/arm64 的正式 tag。
 # image 由 .NET SDK 出（沒有 Dockerfile，ADR 0010）。
 # image tag：v1.2.3 → 1.2.3、1.2、sha-<短 sha>。部署端固定用其中一個（見根目錄 README〈部署〉）。
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: Version tag to release the current commit as, e.g. v1.2.3
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 # 同一個 tag 一次只跑一個 release，跑到一半不取消：tag 推了一半比晚一點推完更糟
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -32,10 +39,12 @@ jobs:
       # pre-release（v1.2.3-rc.1）不給 major.minor tag，1.2 才會一直指向正式版
       - name: Resolve image tags
         id: tags
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME is not v<major>.<minor>.<patch>[-<pre-release>]"
+            echo "::error::Tag $TAG is not v<major>.<minor>.<patch>[-<pre-release>]"
             exit 1
           fi
           tags="$version"
@@ -142,10 +151,37 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           RID: ${{ matrix.platform.rid }}
 
-  # 每個 build job 都過了才走到這裡：把兩個架構合成一個 image index，每個正式 tag 都指向它
+  # auto-release.yml 呼叫時才需要：自己打 tag 觸發的，tag 已經在了。
+  # 一定要在 publish 之前：版本號先由 tag 佔住，才不會隔天重試時拿不同的 commit 覆寫已經公開的版本；
+  # 版本號被別人先用掉的話 push 會失敗，也不會走到 publish。
+  # GITHUB_TOKEN 推的 tag 不會再觸發這個 workflow，所以不會發兩次
+  tag:
+    name: Tag the commit being released
+    if: ${{ inputs.tag != '' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Push tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # annotated：要記下發版的時間，next-version.sh 靠它算離上次發版幾天
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+
+  # 每個 build job 都過了才走到這裡：把兩個架構合成一個 image index，每個正式 tag 都指向它。
+  # tag 被跳過（自己打 tag 觸發的）也要跑，所以條件要自己寫
   publish:
     name: Merge multi-arch tags (${{ matrix.image }})
-    needs: [meta, build]
+    needs: [meta, build, tag]
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.tag.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -165,9 +201,9 @@ jobs:
       - name: Merge multi-arch tags
         run: |
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE"
-          for tag in ${TAGS//;/ }; do
-            docker buildx imagetools create -t "$repo:$tag" "$repo:$VERSION-linux-x64" "$repo:$VERSION-linux-arm64"
-          done
+          args=()
+          for tag in ${TAGS//;/ }; do args+=(-t "$repo:$tag"); done
+          docker buildx imagetools create "${args[@]}" "$repo:$VERSION-linux-x64" "$repo:$VERSION-linux-arm64"
         env:
           IMAGE: ${{ matrix.image }}
           VERSION: ${{ needs.meta.outputs.version }}

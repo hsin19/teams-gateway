@@ -46,7 +46,29 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
-      # 安全性更新一個目錄合成一支 PR，不要一個套件一支。
+      # 告警掛在 / 的才會用到（例如 dotnet-tools.json）；專案目錄的在下一段。
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+
+  # 只管安全性更新。它照告警所在的專案目錄跑，不是 /，上面那段的 commit-message 與 groups 套不到它。
+  # 一般更新全部由上面那段負責，所以這裡的 limit 是 0。
+  - package-ecosystem: 'nuget'
+    directories:
+      - '/services/*'
+      - '/packages/*'
+      - '/tests/*'
+      - '/tools/*'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 0
+    # 用 fix、不用 chore：修補要發版才會上線，跟一般升級分得開。
+    commit-message:
+      prefix: 'fix'
+    groups:
+      # 希望合成一支 PR：版本集中在 Directory.Packages.props，拆開的話只有一支帶得到 PackageVersion，其他的要等它合併
+      # 才不會 NU1010。跨目錄會不會合在一起，文件沒寫清楚。
       security:
         applies-to: security-updates
         patterns:
@@ -58,8 +80,9 @@ updates:
       interval: 'weekly'
     cooldown:
       default-days: 7
+    # ci、不用 chore：image 不會變，不用為它發版（tools/next-version.sh）
     commit-message:
-      prefix: 'chore'
+      prefix: 'ci'
       include: 'scope'
     groups:
       actions:
