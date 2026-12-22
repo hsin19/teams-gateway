@@ -17,7 +17,7 @@ public partial class VersionCouplingTests
     {
         var framework = Property("Directory.Build.props", "TargetFramework")["net".Length..];
 
-        AssertSame("Move them to the same .NET version",
+        AssertSame("The SDK and the relay's build image must support the target framework; move them to the same .NET version",
             [("Directory.Build.props TargetFramework", framework), ("global.json sdk", MajorMinor(Sdk())), .. AotImages().Select(i => ($"{i.Where} sdk image", i.Dotnet))]);
     }
 
@@ -33,10 +33,9 @@ public partial class VersionCouplingTests
         Assert.True(own.Count == 0, "Remove TargetFramework from these projects; Directory.Build.props sets it:\n" + string.Join('\n', own));
     }
 
-    // relay 是原生碼，連的是編譯 image 的 glibc：執行的 image 比較舊的話啟動就失敗
     [Fact]
     public void Aot_images_are_built_on_the_ubuntu_release_they_run_on() =>
-        AssertSame("Build and run on the same Ubuntu release",
+        AssertSame("The relay is native code linked against the build image's glibc and may not start on an older one; build and run on the same Ubuntu release",
             [("services/Directory.Build.props ContainerFamily", Property("services/Directory.Build.props", "ContainerFamily").Split('-')[0]), .. AotImages().Select(i => ($"{i.Where} sdk image", i.Ubuntu))]);
 
     [Fact]
@@ -45,18 +44,17 @@ public partial class VersionCouplingTests
         using var tools = JsonDocument.Parse(Repo.Read(".config/dotnet-tools.json"));
         var tool = tools.RootElement.GetProperty("tools").GetProperty("dotnet-ef").GetProperty("version").GetString()!;
 
-        AssertSame("Set them to the same version", [(".config/dotnet-tools.json dotnet-ef", tool), .. Packages("Microsoft.EntityFrameworkCore.")]);
+        AssertSame("dotnet ef warns when it is older than the EF Core runtime, and migrations should come from the same version; set them to the same version", [(".config/dotnet-tools.json dotnet-ef", tool), .. Packages("Microsoft.EntityFrameworkCore.")]);
     }
 
     [Fact]
     public void Aspire_hosting_packages_have_the_same_version() =>
-        AssertSame("Set them to the same version", [.. Packages("Aspire.Hosting.")]);
+        AssertSame("Aspire.Hosting packages are released together; set them to the same version", [.. Packages("Aspire.Hosting.")]);
 
     [Fact]
     public void Workflows_install_the_same_dprint() =>
-        AssertSame("Install the same dprint version in every workflow", [.. Matches(DprintInstall(), ".yml").Select(m => (m.Where, m.Match.Groups[1].Value))]);
+        AssertSame("Different versions may format differently, so checks would disagree; install the same dprint version in every workflow", [.. Matches(DprintInstall(), ".yml").Select(m => (m.Where, m.Match.Groups[1].Value))]);
 
-    // Dependabot 不升這個套件（見 dependabot.yml），升 SDK 時要手動跟上。
     // 沒裝 global.json 那一版、往上找到別的 SDK 時沒得比
     [Fact]
     public void Roslyn_matches_the_compiler_in_the_sdk()
@@ -64,7 +62,7 @@ public partial class VersionCouplingTests
         var compiler = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "../../../sdk", Sdk(), "Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll"));
         Assert.SkipUnless(File.Exists(compiler), $"SDK {Sdk()} from global.json is not installed here");
 
-        AssertSame("Set Microsoft.CodeAnalysis.CSharp to the version of the SDK's compiler",
+        AssertSame("RepoTests parse the sources with this package, and an older one rejects the newest syntax. Dependabot does not update it; set Microsoft.CodeAnalysis.CSharp to the version of the SDK's compiler",
             [($"SDK {Sdk()} compiler", MajorMinor(FileVersionInfo.GetVersionInfo(compiler).ProductVersion!)), .. Packages("Microsoft.CodeAnalysis.CSharp").Select(p => (p.Where, MajorMinor(p.Version)))]);
     }
 

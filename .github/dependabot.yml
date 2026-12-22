@@ -23,17 +23,15 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'dotnet-ef'
         update-types: ['version-update:semver-major']
-      # 只有 RepoTests 用，要跟 SDK 內建的編譯器同版：升 .NET SDK 時手動一起升。
-      # 交給 Dependabot 的話，它會連間接用到的 Gateway 也加一行 VersionOverride，跟 EF Design 限定的版本衝突（NU1608），
+      # 只有 RepoTests 用，跟著 .NET SDK 手動升。交給 Dependabot 的話，它會連間接用到的 Gateway 也加一行 VersionOverride，跟 EF Design 限定的版本衝突（NU1608），
       # 整組更新一起卡住（#44）。列出 update-types 是為了只擋一般更新，安全性更新照開。
       - dependency-name: 'Microsoft.CodeAnalysis.CSharp'
         update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     groups:
-      # Aspire.Hosting.* 要停在同一個版本。全域 aspire CLI 不歸 Dependabot 管，跟著 Aspire.Hosting.AppHost 手動升。
+      # 全域 aspire CLI 不歸 Dependabot 管，跟著 Aspire.Hosting.AppHost 手動升。
       aspire:
         patterns:
           - 'Aspire.*'
-      # EF Core、它的 design-time 套件、dotnet-ef 跟 Npgsql provider 一起升。
       efcore:
         patterns:
           - 'Microsoft.EntityFrameworkCore*'
