@@ -1,0 +1,70 @@
+#!/bin/bash
+# 算出下一個要發的版本號，印在 stdout（例如 1.3.1）；不用發就什麼都不印。auto-release.yml 每晚用它決定要不要發版。
+#
+# 看上一個正式 tag 之後的 commit：
+#   有 fix                         每天都發
+#   其他（feat、chore、refactor…） 加 --weekly 才發
+#   只有 docs、test、ci、style     不發：image 不會變
+# 要發就是全部一起發：裡面有 feat 升 minor，否則升 patch。
+# 有 breaking change 就失敗：major 由人決定，自己打 tag。
+#
+# 用法：tools/next-version.sh [--weekly]
+set -euo pipefail
+
+weekly=0
+case "${1:-}" in
+  '') ;;
+  --weekly) weekly=1 ;;
+  *) echo "usage: $0 [--weekly]" >&2; exit 2 ;;
+esac
+
+# pre-release（v1.2.3-rc.1）不算
+last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 2>/dev/null) || {
+  echo "no v<major>.<minor>.<patch> tag is reachable from HEAD; push the first one by hand" >&2
+  exit 1
+}
+if ! [[ $last =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  echo "latest tag $last is not v<major>.<minor>.<patch>" >&2
+  exit 1
+fi
+major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+
+TYPE_RE='^([a-z]+)(\([^)]*\))?(!?): '
+fix=0 feat=0 other=0 breaking=0
+while IFS=$'\t' read -r sha author subject; do
+  [[ -n $sha ]] || continue
+  type='' bang=''
+  if [[ $subject =~ $TYPE_RE ]]; then
+    type=${BASH_REMATCH[1]} bang=${BASH_REMATCH[3]}
+  elif [[ $author == *dependabot* ]]; then
+    # Dependabot 沒有前綴的是沒對到 dependabot.yml 設定的安全性更新；一般更新都有 chore
+    type=fix
+  fi
+  if [[ -n $bang ]] || git log -1 --format=%b "$sha" | grep -E '^BREAKING[ -]CHANGE: ' >/dev/null; then
+    echo "breaking change since $last: ${sha:0:7} $subject" >&2
+    breaking=1
+  fi
+  case "$type" in
+    fix) fix=1 ;;
+    feat) feat=1 ;;
+    docs | test | ci | style) ;;
+    *) other=1 ;;
+  esac
+done < <(git log --no-merges --format='%H%x09%ae%x09%s' "$last..HEAD")
+
+if (( breaking )); then
+  echo "pick the version yourself: git tag v<major>.<minor>.<patch> && git push origin <tag>" >&2
+  exit 1
+fi
+
+if (( fix || (weekly && (feat || other)) )); then
+  if (( feat )); then
+    echo "$major.$((minor + 1)).0"
+  else
+    echo "$major.$minor.$((patch + 1))"
+  fi
+elif (( feat || other )); then
+  echo "changes since $last wait for the weekly release" >&2
+else
+  echo "nothing to release since $last" >&2
+fi

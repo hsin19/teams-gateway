@@ -7,10 +7,11 @@ check.yml    push 到 main · workflow_call · workflow_dispatch
              → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
 pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
+auto-release.yml  每晚 → 有該發的就呼叫 release.yml，成功後打 v* tag
 canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊息）
 ```
 
-`check.yml` 是「這棵樹過了沒」的唯一定義。另外兩個 workflow 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
+`check.yml` 是「這棵樹過了沒」的唯一定義。`pr.yml` 和 `release.yml` 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
 每個 step 呼叫 `Taskfile.yml` 的一個 task，本機的 `task check` 跑的就是同一組（再加上下面 `pr.yml` 的 `task history`）：
 要加檢查就加成 task、在這裡呼叫，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
 直接 push 或 Dependabot merge 進來的，靠這次跑來守住跟 PR 一樣的標準。
@@ -33,7 +34,19 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 
 ## Release
 
-推一個 tag：`git tag v1.2.3 && git push origin v1.2.3`。image 是 `ghcr.io/<owner>/teams-gateway` 與
+平常不用自己發。`auto-release.yml` 每晚 00:17（台北）看 `main` 上一版之後的 commit，由 `tools/next-version.sh` 決定：
+
+| 上一版之後有                                              | 什麼時候發                      |
+| --------------------------------------------------------- | ------------------------------- |
+| `fix`（含 Dependabot 的安全性更新）                       | 當晚，連同其他還沒發的          |
+| 其他會進 image 的（`feat`、`perf`、`refactor`、`chore`…） | 每週日凌晨                      |
+| 只有 `docs`、`test`、`ci`、`style`                        | 不發                            |
+| breaking change（`!` 或 `BREAKING CHANGE:`）              | 不發，workflow 失敗：自己打 tag |
+
+有 `feat` 升 minor，否則升 patch。image 都推好了才打 tag，所以中途失敗隔天會用同一個版本號重試。
+不想等就手動觸發 `auto-release.yml`，還沒發的會全部發出去。
+
+要自己決定版本就推一個 tag：`git tag v1.2.3 && git push origin v1.2.3`。image 是 `ghcr.io/<owner>/teams-gateway` 與
 `ghcr.io/<owner>/teams-slack-relay`，tag 是 `1.2.3`、`1.2` 與 `sha-<短 sha>`。
 
 - 沒有 Dockerfile：`dotnet publish -t:PublishContainer` 照專案設定（`services/Directory.Build.props` 與各自的 csproj，
