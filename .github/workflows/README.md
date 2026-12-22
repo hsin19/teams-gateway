@@ -91,4 +91,7 @@ runner 上只有 API key，Teams cookie 一直待在部署端。少了任一個 
 只在打 tag 時才用到的 action，第一次跑就是真的 release，那它就要放進名稱以 `-manual` 結尾的 Dependabot group，
 共用 workflow 會跳過這種 group、留給人看。
 
+NuGet 的安全性更新在 `dependabot.yml` 有自己的一段：它照告警所在的專案目錄跑，不吃 `/` 那段的設定。
+標題用 `fix:`，跟一般升級的 `chore:` 分開。新增放專案的上層目錄時，那段的 `directories` 要一起加。
+
 base image 沒有固定版本，也不需要 Dependabot：`resolute-chiseled` 是浮動 tag，每次 release 都會拿到最新修補過的 runtime。

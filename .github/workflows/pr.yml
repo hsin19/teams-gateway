@@ -16,7 +16,7 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
 
-  # 只看這個 PR 帶進來的變更：commit 訊息（Dependabot 的跳過：它的 security update 不吃 dependabot.yml 的 prefix）、
+  # 只看這個 PR 帶進來的變更：commit 訊息（Dependabot 的跳過：標題由 dependabot.yml 決定，沒對到設定的目錄就沒有 prefix）、
   # 已經存在的 ADR 只能加字
   history:
     name: PR History
