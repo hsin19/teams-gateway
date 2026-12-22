@@ -1,5 +1,5 @@
 #!/bin/bash
-# 算出下一個要發的版本號，印在 stdout（例如 1.3.1）；不用發就什麼都不印。auto-release.yml 每晚用它決定要不要發版。
+# 算出下一個要發的版本號，印在 stdout（例如 1.3.1）；不用發就什麼都不印。auto-release.yml 每天用它決定要不要發版。
 #
 # 看上一個正式 tag 之後的 commit：
 #   有 fix                         馬上發
@@ -35,7 +35,7 @@ if ! [[ $last =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
 fi
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
 
-# 比日期（UTC）、不比滿幾小時：排程每晚的時間會差幾分鐘，照小時算會常常多等一天
+# 比日期（UTC）、不比滿幾小時：排程每天的時間會差幾分鐘，照小時算會常常多等一天
 released=$(git for-each-ref --format='%(creatordate:unix)' "refs/tags/$last")
 now=${NEXT_VERSION_NOW:-$(date +%s)}
 days=$(( now / 86400 - released / 86400 ))

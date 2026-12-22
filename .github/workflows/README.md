@@ -7,7 +7,7 @@ check.yml    push 到 main · workflow_call · workflow_dispatch
              → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
 pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
-auto-release.yml  每晚 → 有該發的就呼叫 release.yml，由它打 v* tag
+auto-release.yml  每天 → 有該發的就呼叫 release.yml，由它打 v* tag
 canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊息）
 ```
 
@@ -34,11 +34,11 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 
 ## Release
 
-平常不用自己發。`auto-release.yml` 每晚 00:17（台北）看 `main` 上一版之後的 commit，由 `tools/next-version.sh` 決定：
+平常不用自己發。`auto-release.yml` 每天 14:17（台北）看 `main` 上一版之後的 commit，由 `tools/next-version.sh` 決定：
 
 | 上一版之後有                                              | 什麼時候發                      |
 | --------------------------------------------------------- | ------------------------------- |
-| `fix`（含 Dependabot 的安全性更新）                       | 當晚，連同其他還沒發的          |
+| `fix`（含 Dependabot 的安全性更新）                       | 當天，連同其他還沒發的          |
 | 其他會進 image 的（`feat`、`perf`、`refactor`、`chore`…） | 離上次發版滿 7 天               |
 | 只有 `docs`、`test`、`ci`、`style`                        | 不發                            |
 | breaking change（`!` 或 `BREAKING CHANGE:`）              | 不發，workflow 失敗：自己打 tag |
@@ -60,6 +60,7 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
      （它的 `/health` 要有 Slack 頻道、連著 gateway，在這裡一定是 Unhealthy）。gateway 拿到一個屬於 uid 1654
      的 `/data`，跟部署端要準備的一樣。
   3. 過了就把**同一份** image 推成 `<版本>-<rid>`（例如 `1.2.3-linux-arm64`）。推出去的就是跑過的。
+- 推到 GHCR 偶爾會回 `unknown blob`，重推就過，所以推 image 和合併 tag 的步驟失敗會自動重試，最多 3 次。
 - 四個 build job 都過了，`publish` 才用 `docker buildx imagetools create` 把兩個架構合成一個 image index，
   每個正式 tag 都指向它。中途失敗的話，GHCR 上會留下幾個 `<版本>-<rid>`，但正式 tag 不會出現；部署用的是沒有後綴的正式 tag。
 - GHCR 新推的 package 預設是 private。到 package 設定改成 public 一次，或改成授權給部署端的 repo 讀取。
