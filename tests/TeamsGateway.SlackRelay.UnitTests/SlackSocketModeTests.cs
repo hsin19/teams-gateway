@@ -1,10 +1,14 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using TeamsGateway.Gateway.UnitTests;
+using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>Socket Mode 的 envelope 與 ack（ADR 0012）。連線本身要真的 Slack，不在單元測試裡。</summary>
+/// <summary>Socket Mode 的 envelope、ack 與重連（ADR 0012）。連線本身要真的 Slack，這裡換成 <see cref="FakeWebSocket"/>。</summary>
 public class SlackSocketModeTests
 {
     [Fact]
@@ -50,4 +54,73 @@ public class SlackSocketModeTests
     [InlineData("https://hooks.slack.com.evil.example/x", false)]
     [InlineData("https://evil.example/hooks.slack.com", false)]
     public void Only_slack_response_urls_are_used(string url, bool expected) => Assert.Equal(expected, SlackClient.IsSlackUrl(url));
+
+    // 帶著 bot token 的 client：不是 Slack 的網址一個請求都不能送出去
+    [Fact]
+    public async Task Response_outside_slack_is_never_sent()
+    {
+        var slack = new RecordingSlack();
+
+        await RelayFakes.Slack(slack).RespondAsync("https://evil.example/hooks.slack.com", new ResponseUrlRequest(Text: "x"), Ct);
+
+        Assert.Empty(slack.Requests);
+    }
+
+    // Slack 要 3 秒內收到 ack，而處理會打 Slack / gateway：前一則還卡著，下一則也要馬上 ack
+    [Fact]
+    public async Task Envelopes_are_acked_without_waiting_for_the_handler()
+    {
+        var slack = new RecordingSlack { BeforeRespondAsync = (_, _, ct) => Task.Delay(Timeout.Infinite, ct) };
+        var ws = FakeWebSocket.WithMessages("""{"type":"hello"}""", Mention("e1"), Mention("e2"));
+
+        await SocketMode(slack).ReceiveAsync(ws, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(["""{"envelope_id":"e1"}""", """{"envelope_id":"e2"}"""], ws.Sent);
+    }
+
+    // 連不上時越等越久；連上過（收過 hello）就從短的重新等起
+    [Fact]
+    public async Task Backoff_grows_until_a_connection_was_greeted()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var socket = SocketMode(new RecordingSlack());
+        var connects = 0;
+        var waits = new List<double>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => socket.ReconnectAsync(
+            async ct => ++connects == 4 && await socket.ReceiveAsync(FakeWebSocket.WithMessages("""{"type":"hello"}"""), ct),
+            (delay, ct) =>
+            {
+                waits.Add(delay.TotalSeconds);
+                if (waits.Count == 5)
+                    stop.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            },
+            stop.Token));
+
+        Assert.Equal([1, 2, 4, 1, 2], waits);
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string Mention(string id) => $$"""
+        {"envelope_id":"{{id}}","type":"events_api","payload":{"type":"event_callback","event_id":"{{id}}",
+         "event":{"type":"app_mention","user":"U1","text":"<@UBOT> hi","ts":"1.2","channel":"C1"} } }
+        """;
+
+    private static SlackSocketMode SocketMode(RecordingSlack slack)
+    {
+        var options = Options.Create(new RelayOptions());
+        var gateway = new FakeGateway();
+        var sender = new SlackSender(
+            RelayFakes.Slack(slack),
+            new GatewaySendClient(RelayFakes.Gateway(gateway), NullLogger<GatewaySendClient>.Instance),
+            new GatewayStatusClient(RelayFakes.Gateway(gateway), NullLogger<GatewayStatusClient>.Instance),
+            RelayFakes.Sends(slack, new MessageLinks()),
+            RelayFakes.Bot(slack),
+            options,
+            NullLogger<SlackSender>.Instance);
+        return new SlackSocketMode(RelayFakes.Slack(slack), sender, options, NullLogger<SlackSocketMode>.Instance);
+    }
 }

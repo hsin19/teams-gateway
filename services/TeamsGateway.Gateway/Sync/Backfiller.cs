@@ -17,7 +17,7 @@ public sealed class Backfiller(
     IOptions<GatewayOptions> options,
     ILogger<Backfiller> logger)
 {
-    private const int MaxMessages = 5000;
+    internal int MaxMessages { get; init; } = 5000;
 
     /// <summary>剛發的訊息 chatsvc 歷史可能還讀不到：水位線往回留這麼多，下次重疊抓（upsert 會去重）。</summary>
     internal static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(10);
@@ -35,7 +35,6 @@ public sealed class Backfiller(
         var publish = publishGap && isGap;
         var history = await chatsvc.GetHistoryAsync(conversationId, since, MaxMessages, ct);
         var stored = 0;
-        // GetHistoryAsync 是新→舊；照時間由舊到新寫入 / 發出，訂閱者那邊才不會順序顛倒
         foreach (var item in history.OrderBy(h => h.Dto.Time))
         {
             var result = await ingestor.UpsertAsync(item.Dto, item.Raw, publish, ct);
@@ -49,7 +48,6 @@ public sealed class Backfiller(
                     conversationId, item.Dto.Id, item.Dto.Time, item.Dto.FromName);
         }
 
-        // 抓滿上限 = 最舊那段可能沒抓到，水位線不動，下次再從同一個位置補
         if (history.Count < MaxMessages)
             await MarkSyncedAsync(factory, conversationId, startedAt - SettleTime, ct);
         else
@@ -61,7 +59,6 @@ public sealed class Backfiller(
 
     /// <summary>
     /// 從哪裡開始補：有水位線（而且在 window 內）就從水位線補缺口，否則補滿 window、只存不發（從沒同步過 = 首次訂閱）。
-    /// 不能用「已存最新一則的時間」：Trouter / 輪詢可能先存了一則新的，中間的缺口就被跳過了。
     /// </summary>
     internal static async Task<(DateTimeOffset Since, bool IsGap)> ResolveSinceAsync(
         IDbContextFactory<GatewayDbContext> factory, string conversationId, DateTimeOffset window, CancellationToken ct)

@@ -13,7 +13,12 @@ public sealed class TrouterBackgroundService(
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StableAfter = TimeSpan.FromMinutes(1);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        ReconnectAsync(ct => trouter.RunAsync(OnMessageAsync, ct), Task.Delay, stoppingToken);
+
+    /// <summary>一直重連：<paramref name="connect"/> 跑到連線結束為止，<paramref name="wait"/> 是兩次之間的等待（測試換掉）。</summary>
+    internal async Task ReconnectAsync(
+        Func<CancellationToken, Task> connect, Func<TimeSpan, CancellationToken, Task> wait, CancellationToken stoppingToken)
     {
         var delay = TimeSpan.Zero;
         while (!stoppingToken.IsCancellationRequested)
@@ -22,7 +27,7 @@ public sealed class TrouterBackgroundService(
             Exception? error = null;
             try
             {
-                await trouter.RunAsync(OnMessageAsync, stoppingToken);
+                await connect(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -33,7 +38,6 @@ public sealed class TrouterBackgroundService(
                 error = ex; // 常見是還沒匯入 cookie（換不到 token）
             }
 
-            // 對方正常關閉也要等：一連上就被關（例如 token 被拒）時不等就會無延遲狂連
             delay = DelayAfter(delay, DateTimeOffset.UtcNow - connectedAt);
             if (error is null)
                 logger.LogInformation("Trouter connection closed; reconnecting in {Delay}", delay);
@@ -41,7 +45,7 @@ public sealed class TrouterBackgroundService(
                 logger.LogWarning(error, "Trouter connection dropped; reconnecting in {Delay}", delay);
             try
             {
-                await Task.Delay(delay, stoppingToken);
+                await wait(delay, stoppingToken);
             }
             catch (OperationCanceledException)
             {

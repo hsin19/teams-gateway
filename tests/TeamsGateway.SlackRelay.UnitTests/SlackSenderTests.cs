@@ -239,6 +239,17 @@ public partial class SlackSenderTests
         Assert.Contains("gone", Responses(s)[^1].GetProperty("text").GetString());
     }
 
+    // 白名單裡的人按的，但那則是別人寫的：不能用他的名義送出去
+    [Fact]
+    public async Task Message_written_by_someone_else_is_not_sent()
+    {
+        var s = Create(message: Message().Replace("\"user\":\"UME\"", "\"user\":\"UOTHER\"", StringComparison.Ordinal));
+
+        await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|"), Ct);
+
+        Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
+    }
+
     // 已經有 bot 的已送出表情（連點、重送事件）：不再送
     [Fact]
     public async Task Already_sent_message_is_not_sent_again()

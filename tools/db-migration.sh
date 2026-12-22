@@ -1,6 +1,6 @@
 #!/bin/bash
 # 改了 EF model 之後產生 / 拿掉 migration：SQLite、Postgres 各一套，一次處理兩個（docs/adr/0009）。
-# 產生出來的檔案要一起 commit；gateway 啟動時會自動套用還沒跑過的。
+# gateway 啟動時會自動套用還沒跑過的。
 #
 # 用法：tools/db-migration.sh <指令>
 #   add <名稱>   兩個 provider 各加一個 migration（名稱用 PascalCase，例如 AddWebhookLastError）

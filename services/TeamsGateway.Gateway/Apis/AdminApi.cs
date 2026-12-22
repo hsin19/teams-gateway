@@ -50,7 +50,6 @@ public static class AdminApi
 
         admin.MapPost("/auth/refresh", async Task<Results<Ok<TokenInfo>, ProblemHttpResult>> (SkypeTokenProvider tokens, CancellationToken ct) =>
         {
-            // 一定要真的重換：GetAsync 會回快取，cookie 已經死了也照樣回 ok
             try
             {
                 var token = await tokens.RefreshAsync(ct: ct);

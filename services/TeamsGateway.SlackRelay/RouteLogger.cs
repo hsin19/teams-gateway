@@ -41,7 +41,6 @@ public sealed class RouteLogger(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // 只是印 log：查名稱的例外不能冒出去，BackgroundService 掛掉會把整個 host 停掉
             logger.LogWarning(ex, "Looking up route names failed; skipping");
         }
     }

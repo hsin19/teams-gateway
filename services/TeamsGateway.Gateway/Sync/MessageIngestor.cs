@@ -30,8 +30,6 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
 
     public async Task<IngestResult> UpsertAsync(MessageDto dto, string rawJson, bool publish, CancellationToken ct)
     {
-        // 按表情的人的名字可能要問 Teams（好幾秒，換 token 更久）：拿寫入鎖之前先查好，鎖裡只剩 DB，
-        // 不然查名字的這段時間 Trouter、輪詢的其他訊息全部卡住
         var names = publish ? await PrefetchReactorNamesAsync(dto, rawJson, ct) : NoNames;
         await _writeGate.WaitAsync(ct);
         try

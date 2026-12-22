@@ -13,7 +13,7 @@ using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.Hosting;
 
-// Aspire 的共用服務：service discovery、resilience、health check、OpenTelemetry。每個服務專案都要參照這個專案。
+// Aspire 的共用服務：service discovery、resilience、health check、OpenTelemetry。
 // 詳見 https://aka.ms/aspire/service-defaults
 public static class Extensions
 {
@@ -31,17 +31,10 @@ public static class Extensions
 
         builder.Services.ConfigureHttpClientDefaults(http =>
         {
-            // 預設開 resilience，但不重試 POST 這類非冪等請求：逾時 / 5xx 時對方可能其實收到了，重送會讓 Teams 發話、Slack 貼文、webhook 重複
             http.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
 
             http.AddServiceDiscovery();
         });
-
-        // 要限制 service discovery 允許的 scheme 就打開下面這段
-        // builder.Services.Configure<ServiceDiscoveryOptions>(options =>
-        // {
-        //     options.AllowedSchemes = ["https"];
-        // });
 
         return builder;
     }
@@ -81,8 +74,6 @@ public static class Extensions
                             !context.Request.Path.StartsWithSegments(HealthEndpointPath)
                             && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath)
                     )
-                    // 要記 gRPC 就打開下一行（要裝 OpenTelemetry.Instrumentation.GrpcNetClient）
-                    //.AddGrpcClientInstrumentation()
                     .AddHttpClientInstrumentation();
             });
 
@@ -99,13 +90,6 @@ public static class Extensions
         {
             builder.Services.AddOpenTelemetry().UseOtlpExporter();
         }
-
-        // 要送 Azure Monitor 就打開下面這段（要裝 Azure.Monitor.OpenTelemetry.AspNetCore）
-        //if (!string.IsNullOrEmpty(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
-        //{
-        //    builder.Services.AddOpenTelemetry()
-        //       .UseAzureMonitor();
-        //}
 
         return builder;
     }

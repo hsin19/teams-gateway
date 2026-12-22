@@ -37,7 +37,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return result?.Ts;
     }
 
-    /// <summary>原地更新一則訊息（編輯用；Slack 自帶 "edited"）。metadata 要一起帶，不然更新後會掉。回傳有沒有更新成。</summary>
+    /// <summary>原地更新一則訊息（編輯用；Slack 自帶 "edited"）。回傳有沒有更新成。</summary>
     public async Task<bool> UpdateMessageAsync(
         string channel, string ts, string text, string teamsId, long? version, IReadOnlyList<string> images, CancellationToken ct, string? chat = null, bool fromSelf = false) =>
         await SendAsync("chat.update", channel, text, images, clearBlocks: true,
@@ -161,8 +161,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 經按鈕事件的 <c>response_url</c> 改掉或刪掉那則 ephemeral（ephemeral 只能這樣改）。網址來自 Socket Mode 的事件，
-    /// 還是只接受 Slack 自己的主機：bot token 在預設 header 裡，不能送去別的地方。
+    /// 經按鈕事件的 <c>response_url</c> 改掉或刪掉那則 ephemeral（ephemeral 只能這樣改）。
     /// </summary>
     internal async Task RespondAsync(string responseUrl, ResponseUrlRequest body, CancellationToken ct)
     {
@@ -182,8 +181,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
 
     /// <summary>
     /// 讀頻道裡的一則訊息，thread 裡的回覆要給 <paramref name="threadTs"/>（history 讀不到 thread 裡的）。
-    /// 一定核對 ts：那則被刪掉時 Slack 會回範圍內的別則（replies 也一定先回上層那則），不核對就會讀到別人的話。
-    /// 那則不在（或 thread 不在）回 null；其他讀不到的情況丟例外，不能讓「Slack 一時出錯」看起來像「那則被刪了」。
+    /// 那則不在（或 thread 不在）回 null；其他讀不到的情況丟例外。
     /// </summary>
     internal async Task<HistoryMessage?> GetMessageAsync(string channel, string ts, string? threadTs, CancellationToken ct)
     {
@@ -367,7 +365,6 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     /// <summary>
     /// 送一則訊息：有圖就帶 blocks（文字 section + image block），沒圖只帶 text。
     /// 圖剛上傳完 Slack 可能回 invalid_blocks，等一下重試；一直不行就拿掉圖、文字補註記改送純文字，至少內容送得到。
-    /// <paramref name="clearBlocks"/>：chat.update 沒帶 blocks 時 Slack 會保留舊的（舊圖留著），所以沒圖要明確送空陣列。
     /// 限流、Slack 自己出錯丟 <see cref="SlackTransientException"/> 讓呼叫端重試；其他錯誤（頻道不存在、沒權限…）重試也沒用，記 error 回 null。
     /// </summary>
     private async Task<PostResponse?> SendAsync(
@@ -379,7 +376,6 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         {
             IReadOnlyList<SlackBlock>? blocks = withImages ? ImageBlocks(text, images) : clearBlocks ? [] : null;
             using var resp = await http.PostAsJsonAsync(method, body(text, blocks), SlackJsonContext.Default.SlackMessageRequest, ct);
-            // 429 的 body 不一定是 JSON，先看狀態碼
             if (resp.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new SlackTransientException(method, "ratelimited", resp.Headers.RetryAfter?.Delta);
             var result = await resp.Content.ReadFromJsonAsync(SlackJsonContext.Default.PostResponse, ct);

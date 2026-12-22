@@ -15,7 +15,7 @@ namespace TeamsGateway.Gateway.Mcp;
 /// chatsvc 的錯誤都要轉成它，agent 才看得到、才能自己修正。
 /// </summary>
 [McpServerToolType]
-public sealed class TeamsTools // 不能是 static：WithTools<T> 要拿它當型別參數
+public sealed class TeamsTools
 {
     private const int DefaultLimit = 50;
     private const int DefaultChatLimit = 30;

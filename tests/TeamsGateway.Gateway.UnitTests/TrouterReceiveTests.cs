@@ -58,6 +58,23 @@ public class TrouterReceiveTests
         Assert.Equal(2, ws.Sent.Count(s => s.StartsWith("3:::", StringComparison.Ordinal))); // 兩則推播都有 ack
     }
 
+    // 只有第一筆註冊時收得到的只有自己帳號發的訊息，別人的不會推來
+    [Fact]
+    public async Task Connecting_registers_for_both_kinds_of_pushes()
+    {
+        using var db = new TestDb();
+        var registrar = new Registrar();
+        var trouter = new TrouterClient(
+            new SkypeTokenProvider(new SecureStore(db, new EphemeralDataProtectionProvider()), NullLogger<SkypeTokenProvider>.Instance),
+            registrar,
+            NullLogger<TrouterClient>.Instance);
+        var ws = FakeWebSocket.WithMessages("""5:1::{"name":"trouter.connected","args":[{"surl":"https://trouter.test/v4/f/x/"}]}""");
+
+        await trouter.ReceiveLoopAsync(ws, "token", "epid", (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["epid", "epid_GG"], registrar.Ids);
+    }
+
     private static string Push(long id, string content)
     {
         var body = JsonSerializer.Serialize(new
@@ -66,6 +83,21 @@ public class TrouterReceiveTests
             resource = new { id = $"17926400000{id:00}", to = "19:x@thread.v2", messagetype = "Text", content },
         });
         return "3:::" + JsonSerializer.Serialize(new { id, headers = new Dictionary<string, string> { ["trouter-request"] = $"r{id}" }, body });
+    }
+
+    /// <summary>記下每筆推播註冊的 registrationId，一律回 200。</summary>
+    private sealed class Registrar : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<string?> Ids { get; } = [];
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Ids.Add(body.RootElement.GetProperty("registrationId").GetString());
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }
     }
 
     private sealed class NoHttp : IHttpClientFactory

@@ -43,8 +43,7 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
     /// <summary>
     /// 對話裡帶這個 <paramref name="clientMessageId"/> 的那則的 Teams id；確定沒有回 null。
     /// 只翻到那則 Slack 訊息寫下之前（clientMessageId 就是 Slack ts，送出不可能比它早，見 <see cref="SendTracker.EarliestSend"/>），
-    /// 或翻到對話開頭（沒有下一頁、空頁）。gateway 不通、游標重複、翻了 <see cref="MaxSearchPages"/> 頁還沒到都丟例外：
-    /// 呼叫端要當成結果不明，不能當成確定沒送而重送（Teams 不會去重）。
+    /// 或翻到對話開頭（沒有下一頁、空頁）。gateway 不通、游標重複、翻了 <see cref="MaxSearchPages"/> 頁還沒到都丟例外（結果不明，不是沒送）。
     /// </summary>
     public async Task<string?> FindSentAsync(string chat, string clientMessageId, CancellationToken ct) =>
         (await FindSentMessageAsync(chat, clientMessageId, ct))?.Id;
@@ -94,7 +93,6 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
             if (resp.IsSuccessStatusCode)
                 return new ChangeOutcome(null, null);
             var body = await resp.Content.ReadAsStringAsync(ct);
-            // 404 要是 gateway 自己回的「沒有這則」（ApiError）才算 Teams 上沒有；其他的 404（路徑打錯、中間的 proxy 回的）不算
             var gone = resp.StatusCode == HttpStatusCode.Conflict || (resp.StatusCode == HttpStatusCode.NotFound && IsApiError(body));
             return new ChangeOutcome(resp.StatusCode, $"HTTP {(int)resp.StatusCode}{(body.Length > 0 ? $": {(body.Length > 200 ? body[..200] : body)}" : "")}", gone);
         }

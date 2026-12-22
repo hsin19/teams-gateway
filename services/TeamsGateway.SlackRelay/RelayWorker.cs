@@ -53,8 +53,7 @@ public sealed class RelayWorker(
         IReadOnlyCollection<string>? chats = routes.Count > 0 ? routes.Keys : null;
         logger.LogInformation("Relay starting: {Count} routes, default={Default}", routes.Count, opts.Slack.DefaultChannel ?? "(none)");
 
-        // 從 Slack 歷史回補近期的訊息對應（metadata 夾著 Teams id），重啟後才連得回舊訊息的回覆 / 編輯；
-        // SSE source 剛啟動時也靠它決定從哪則之後續接，所以要先做完
+        // 從 Slack 歷史回補近期的訊息對應（metadata 夾著 Teams id），重啟後才連得回舊訊息的回覆 / 編輯
         await WarmupLinksAsync(routes, opts.Slack.DefaultChannel, opts.Links.RetentionHours, ct);
 
         // 單則的失敗在 WithRetryAsync 裡吞掉，不會冒出來中斷串流
@@ -104,7 +103,6 @@ public sealed class RelayWorker(
     /// 轉一則；Slack / gateway 一時不通就退避重試，還是不行記 error 放棄這則、繼續下一則。
     /// 被 Slack 限流不算重試次數，照 Retry-After 等到能送為止：限流一定會過去，放棄就是掉訊息
     /// （睡眠醒來補的一批訊息很容易撞到每頻道約每秒一則的上限）。
-    /// 例外不能冒出去：外層會當成 SSE 斷線，重連後這則就默默消失、log 還寫成連線問題。
     /// （編輯在「舊版留證」成功、「原地更新」失敗時重試會多留一則證，可以接受。）
     /// </summary>
     internal Task RelayWithRetryAsync(MessageDto message, Dictionary<string, string> routes, string? defaultChannel, CancellationToken ct) =>
@@ -345,7 +343,7 @@ public sealed class RelayWorker(
         logger.LogInformation("Loaded {Count} message links from Slack (last {Hours}h)", links.Count, retentionHours);
     }
 
-    /// <summary>回補前要先知道自己是哪個 bot：一時查不到就退避重試，不能不分是誰貼的就讀（會把別的 bot 轉的當成自己的、續接點跑掉）。</summary>
+    /// <summary>回補前要先知道自己是哪個 bot：一時查不到就退避重試。</summary>
     private async Task<string?> BotIdForWarmupAsync(CancellationToken ct)
     {
         for (var delay = RetryDelays.FirstOrDefault(TimeSpan.FromSeconds(1)); ; delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, RateLimitFallback.Ticks)))
@@ -364,7 +362,6 @@ public sealed class RelayWorker(
 
     private static string Header(MessageDto message) => $"{Name(message)}:";
 
-    // 顯示名稱是對方自己取的，要跳脫，不然名稱裡的 <!channel> 之類會變成 Slack 語法
     private static string Name(MessageDto message) =>
         $"*{TeamsText.EscapeMrkdwn(string.IsNullOrWhiteSpace(message.FromName) ? message.From ?? "unknown" : message.FromName)}*";
 

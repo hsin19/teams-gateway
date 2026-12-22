@@ -30,6 +30,26 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
             return;
         }
 
+        await ReconnectAsync(token => ConnectAsync(appToken, token), Task.Delay, ct);
+    }
+
+    /// <summary>連一次、收到連線結束為止；回 true = Slack 要求換連線。拿不到網址回 false。</summary>
+    private async Task<bool> ConnectAsync(string appToken, CancellationToken ct)
+    {
+        if (await slack.OpenSocketAsync(appToken, ct) is not { } url)
+            return false;
+        using var ws = new ClientWebSocket();
+        // Slack 的連線偶爾半死不關：自己送 ping，等不到 pong 就斷，由外層重連
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+        ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
+        await ws.ConnectAsync(url, ct);
+        return await ReceiveAsync(ws, ct);
+    }
+
+    /// <summary>一直重連；<paramref name="wait"/> 是兩次之間的等待（測試換掉）。</summary>
+    internal async Task ReconnectAsync(
+        Func<CancellationToken, Task<bool>> connect, Func<TimeSpan, CancellationToken, Task> wait, CancellationToken ct)
+    {
         var backoff = MinBackoff;
         while (!ct.IsCancellationRequested)
         {
@@ -37,15 +57,7 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
             var greeted = false;
             try
             {
-                if (await slack.OpenSocketAsync(appToken, ct) is { } url)
-                {
-                    using var ws = new ClientWebSocket();
-                    // Slack 的連線偶爾半死不關：自己送 ping，等不到 pong 就斷，進下面重連
-                    ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
-                    ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
-                    await ws.ConnectAsync(url, ct);
-                    refresh = await ReceiveAsync(ws, ct);
-                }
+                refresh = await connect(ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -61,18 +73,17 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
                 _connected = false;
             }
 
-            // 連上過（收過 hello）就從短的等起：用了幾小時後斷一次，不該跟連不上一樣越等越久
             if (greeted)
                 backoff = MinBackoff;
             if (refresh)
                 continue;
-            await Task.Delay(backoff, ct);
+            await wait(backoff, ct);
             backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
         }
     }
 
     /// <summary>收到連線結束；回 true = Slack 要求換連線（馬上重連），false = 對方關掉。</summary>
-    private async Task<bool> ReceiveAsync(ClientWebSocket ws, CancellationToken ct)
+    internal async Task<bool> ReceiveAsync(WebSocket ws, CancellationToken ct)
     {
         var buffer = new ArrayBufferWriter<byte>(16 * 1024);
         while (ws.State == WebSocketState.Open)
@@ -104,7 +115,7 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
                 default:
                     if (envelope.EnvelopeId is { } id)
                         await ws.SendAsync(Ack(id), WebSocketMessageType.Text, endOfMessage: true, ct);
-                    // 處理會打 Slack / gateway，不能卡住收下一則（ack 有時限）；例外在 HandleAsync 裡吞掉記 log
+                    // 例外在 HandleAsync 裡吞掉記 log
                     _ = Task.Run(() => sender.HandleAsync(envelope, ct), ct);
                     break;
             }
@@ -126,7 +137,7 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
 
     internal static byte[] Ack(string envelopeId) => JsonSerializer.SerializeToUtf8Bytes(new SocketAck(envelopeId), SlackJsonContext.Default.SocketAck);
 
-    private static async Task CloseQuietlyAsync(ClientWebSocket ws)
+    private static async Task CloseQuietlyAsync(WebSocket ws)
     {
         try
         {

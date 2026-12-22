@@ -32,7 +32,7 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SkypeToken? _cached;
 
-    public SkypeToken? Current => _cached;
+    public SkypeToken? Current { get => _cached; internal init => _cached = value; }
 
     // Teams 認證健康：給 /v1/status，讓 relay 偵測 cookie 失效並告警
     public DateTimeOffset? LastSuccessAt { get; private set; }
