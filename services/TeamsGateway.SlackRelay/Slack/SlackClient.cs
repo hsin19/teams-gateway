@@ -360,7 +360,7 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     // Slack 那邊暫時性的錯誤（https://docs.slack.dev/apis/web-api/#errors）：重試會好，不能當成這則送不出去
-    private static readonly HashSet<string> TransientErrors = ["ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"];
+    private static readonly HashSet<string> TransientErrors = ["ratelimited", "internal_error", "fatal_error", SlackTransientException.ServiceUnavailable, "request_timeout"];
 
     /// <summary>
     /// 送一則訊息：有圖就帶 blocks（文字 section + image block），沒圖只帶 text。
@@ -378,6 +378,8 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
             using var resp = await http.PostAsJsonAsync(method, body(text, blocks), SlackJsonContext.Default.SlackMessageRequest, ct);
             if (resp.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new SlackTransientException(method, "ratelimited", resp.Headers.RetryAfter?.Delta);
+            if ((int)resp.StatusCode >= 500) // Slack 前面的 proxy 回的，body 常常不是 JSON：先看狀態碼，不能死在解析上
+                throw new SlackTransientException(method, SlackTransientException.ServiceUnavailable, resp.Headers.RetryAfter?.Delta);
             var result = await resp.Content.ReadFromJsonAsync(SlackJsonContext.Default.PostResponse, ct);
             if (result is { Ok: false, Error: { } error } && TransientErrors.Contains(error))
                 throw new SlackTransientException(method, error, resp.Headers.RetryAfter?.Delta);
@@ -412,4 +414,9 @@ public sealed class SlackTransientException(string method, string error, TimeSpa
     public TimeSpan? RetryAfter => retryAfter;
 
     public bool RateLimited => error == "ratelimited";
+
+    internal const string ServiceUnavailable = "service_unavailable";
+
+    /// <summary>Slack 收到、處理時出錯（<c>internal_error</c> 之類），不是整個不通：可能是這一則的內容造成的。</summary>
+    public bool Reported => !RateLimited && error != ServiceUnavailable;
 }
