@@ -10,7 +10,9 @@ public sealed class ApiKeyService(IDbContextFactory<GatewayDbContext> factory)
 {
     public const string Prefix = "tgw_";
 
-    public async Task<(ApiKey Key, string Raw)> CreateAsync(string name, CancellationToken ct = default)
+    /// <param name="readOnly">不能發、改、刪訊息。</param>
+    /// <param name="chats">只能碰這些對話；null = 全部。</param>
+    public async Task<(ApiKey Key, string Raw)> CreateAsync(string name, bool readOnly = false, IReadOnlyList<string>? chats = null, CancellationToken ct = default)
     {
         var raw = Prefix + Base64Url(RandomNumberGenerator.GetBytes(32));
         var key = new ApiKey
@@ -18,6 +20,8 @@ public sealed class ApiKeyService(IDbContextFactory<GatewayDbContext> factory)
             Id = Guid.NewGuid(),
             Name = name,
             KeyHash = Hash(raw),
+            ReadOnly = readOnly,
+            Chats = chats?.Distinct().ToList(),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         await using var db = await factory.CreateDbContextAsync(ct);

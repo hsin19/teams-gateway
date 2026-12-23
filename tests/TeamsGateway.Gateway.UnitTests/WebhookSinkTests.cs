@@ -25,8 +25,8 @@ public class WebhookSinkTests
         using var db = new TestDb();
         var ct = TestContext.Current.CancellationToken;
         var keys = new ApiKeyService(db);
-        var (kept, _) = await keys.CreateAsync("kept", ct);
-        var (revoked, _) = await keys.CreateAsync("revoked", ct);
+        var (kept, _) = await keys.CreateAsync("kept", ct: ct);
+        var (revoked, _) = await keys.CreateAsync("revoked", ct: ct);
         await using (var ctx = db.CreateDbContext())
         {
             ctx.WebhookSubscriptions.AddRange(
@@ -193,7 +193,7 @@ public class WebhookSinkTests
     private async Task<WebhookSubscription> AddHookAsync(TestDb db, string? conversationId = null, string? secret = null, string url = "https://hook.example/in")
     {
         var ct = TestContext.Current.CancellationToken;
-        var (key, _) = await new ApiKeyService(db).CreateAsync("hook", ct);
+        var (key, _) = await new ApiKeyService(db).CreateAsync("hook", ct: ct);
         var hook = Hook(key.Id, url, conversationId);
         hook.Secret = _secrets.Protect(secret);
         await using var ctx = db.CreateDbContext();

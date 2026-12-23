@@ -43,12 +43,15 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return result;
     }
 
-    /// <summary>把 thread id（19:...）直接放行；否則當群名比對（見 <see cref="MatchByName"/>）。找不到或對到不只一個就丟例外。</summary>
-    public async Task<string> ResolveChatAsync(string spec, CancellationToken ct = default)
+    /// <summary>
+    /// thread id（19:...）直接用；否則當群名比對（見 <see cref="MatchByName"/>）。找不到或對到不只一個就丟例外。
+    /// <paramref name="allowed"/> 是呼叫端能碰的對話：只在裡面比對，錯誤訊息的候選也不會洩漏別的群名。
+    /// </summary>
+    public async Task<string> ResolveChatAsync(string spec, Func<string, bool> allowed, CancellationToken ct = default)
     {
         if (IsThreadId(spec))
-            return spec;
-        var hits = MatchByName(await GetConversationsAsync(ct), spec);
+            return allowed(spec) ? spec : throw new InvalidOperationException($"No access to chat {spec}");
+        var hits = MatchByName((await GetConversationsAsync(ct)).Where(c => allowed(c.Id)).ToList(), spec);
         return hits.Count switch
         {
             1 => hits[0].Id,

@@ -43,16 +43,30 @@ curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" -d '
 
 ## 認證與角色
 
-端點只看角色（ADR 0011）：`/admin` 要 `admin`，`/v1`、`/mcp` 要 `api`；`/health`、`/alive`、`/version`、`/scalar`、`/openapi` 不用。
+端點只看角色（ADR 0011）：`/admin` 要 `admin`，`/v1`、`/mcp` 要 `api`，其中發、改、刪訊息另外要 `send`；`/health`、`/alive`、`/version`、`/scalar`、`/openapi` 不用。
 每種身分怎麼來、拿到什麼角色：
 
 | 身分                       | 怎麼帶                                                                                     | 角色                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| API key                    | `Authorization: Bearer tgw_…`（或 `X-Api-Key`）                                            | `api`                                       |
+| API key                    | `Authorization: Bearer tgw_…`（或 `X-Api-Key`）                                            | `api`，不是唯讀的再加 `send`                |
 | admin token                | `X-Admin-Token`，等於 `Gateway:AdminToken`（沒設就不認）                                   | `admin`                                     |
 | Cloudflare Access 登入的人 | Cloudflare 放行後附上的 `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess` 沒設就不認） | email 在 `Gateway:SuperAdmins` 就是 `admin` |
 
 沒有身分 401，有身分但沒有那個角色 403。admin token 與 Cloudflare Access 都沒設定的話，沒有人能用 `/admin`。
+
+### API key 的權限
+
+建 key 時可以收窄（ADR 0015），都不給就是全部對話、可讀可發：
+
+```
+curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" $BASE/admin/api-keys \
+  -d '{"name":"agent","readOnly":true,"chats":["19:…@thread.v2"]}'
+```
+
+- `readOnly`：不能發、改、刪訊息，MCP 也看不到 `send_message`。給 agent 的 key 建議設：agent 會讀到別人寫的訊息，可能被裡面的指示騙去發話。
+- `chats`：只能碰這些對話（thread id，用 `GET /v1/chats` 查）；別的對話讀、發、事件串流都不行，webhook 要指定 `conversationId`。
+- 建好不能改：建一把新的換上去，再 `DELETE /admin/api-keys/{id}` 撤銷舊的。`GET /admin/api-keys` 看得到每把的限制。
+- 每次發、改、刪都記一筆 log（`API key <名稱> (<id>) sent message <訊息 id> in <對話 id>`）：Teams 上都是同一個帳號，要靠它分出是誰發的。
 
 ### Cloudflare Access
 
@@ -72,7 +86,7 @@ Access 那邊建一個 self-hosted application 涵蓋要登入的路徑（例如
 
 image、副本數與必要設定見根目錄 README〈部署〉。
 
-- **對外只開 `/v1`、`/mcp`**：gateway 本身是明文 HTTP（容器裡聽 8080），admin token、API key、訊息內容都是明文，前面一定要有 TLS（反向代理或 tunnel）。`/admin` 不要直接對外，bootstrap、建 key 在部署環境內部打（用 Cloudflare Access 的話可以放在它後面，見〈認證與角色〉）。API key 沒有權限範圍，對外的路徑最好再加一層存取控制。
+- **對外只開 `/v1`、`/mcp`**：gateway 本身是明文 HTTP（容器裡聽 8080），admin token、API key、訊息內容都是明文，前面一定要有 TLS（反向代理或 tunnel）。`/admin` 不要直接對外，bootstrap、建 key 在部署環境內部打（用 Cloudflare Access 的話可以放在它後面，見〈認證與角色〉）。API key 給用得到的最小權限（見〈API key 的權限〉），對外的路徑最好再加一層存取控制。
 - **用 Cloudflare Access 時**：gateway 只驗 JWT 本身，除了經過 Cloudflare 之外不要有別的對外入口，不然拿到一張有效 JWT 的人可以繞過 Access 直接重放到它過期。
 - **`/data` 等於帳號本身**：登入 cookie、webhook secret 用 DataProtection 加密，但解密用的 key（`/data/keys`）就在同一個 volume、沒再加密：拿到 volume（用 Postgres 時再加上 DB）就拿得到 Teams 帳號。權限、備份要當密碼看待。
 - **對外連線**：要連得到 `login.live.com`、`teams.live.com`（chatsvc）、`*.trouter.skype.com`（WebSocket），受限網段要先開白名單。

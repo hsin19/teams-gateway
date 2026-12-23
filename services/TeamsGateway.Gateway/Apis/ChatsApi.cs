@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -29,13 +30,26 @@ public static class ChatsApi
             + "and the MRI of the account it signs in as (null until it has a token): a message from that MRI was sent through the gateway.")
         .WithTags("Status");
 
-        v1.MapGet("/chats", async (ChatsvcClient chatsvc, CancellationToken ct) =>
-            TypedResults.Ok(await chatsvc.GetConversationsAsync(ct)))
+        v1.MapGet("/chats", async (ClaimsPrincipal user, ChatsvcClient chatsvc, CancellationToken ct) =>
+        {
+            var access = ChatAccess.Of(user);
+            return TypedResults.Ok<IReadOnlyList<ConversationDto>>([.. (await chatsvc.GetConversationsAsync(ct)).Where(c => access.Allows(c.Id))]);
+        })
         .WithSummary("List chats")
-        .WithDescription("Lists every Teams chat of the account (group / 1:1).")
+        .WithDescription("Lists every Teams chat of the account (group / 1:1) that the API key can access.")
         .WithTags("Chats");
 
-        v1.MapGet("/chats/{id}/messages", async Task<Results<Ok<MessagePage>, BadRequest<ApiError>>> (
+        // 限定對話的 key（ADR 0015）在這裡一次擋：之後在底下加端點也不會漏
+        var chat = v1.MapGroup("/chats/{id}").AddEndpointFilter(async (context, next) =>
+        {
+            var id = (string)context.HttpContext.GetRouteValue("id")!;
+            return ChatAccess.Of(context.HttpContext.User).Allows(id)
+                ? await next(context)
+                : TypedResults.Json(new ApiError(ChatAccess.Denied(id)), statusCode: StatusCodes.Status403Forbidden);
+        })
+        .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status403Forbidden, typeof(ApiError), ["application/json"]));
+
+        chat.MapGet("/messages", async Task<Results<Ok<MessagePage>, BadRequest<ApiError>>> (
             string id, ChatsvcClient chatsvc, CancellationToken ct, int? limit = null, string? cursor = null) =>
         {
             cursor = string.IsNullOrEmpty(cursor) ? null : cursor;
@@ -48,9 +62,9 @@ public static class ChatsApi
         .WithDescription("Reads live from chatsvc. `limit` is 1-200 (default 30); pass the previous page's `nextCursor` as `cursor` to page back to older messages.")
         .WithTags("Chats");
 
-        v1.MapPost("/chats/{id}/messages", async Task<Results<Ok<SendMessageResult>, BadRequest<ApiError>>> (
-            string id, SendMessageRequest body, ChatsvcClient chatsvc, IDbContextFactory<GatewayDbContext> factory,
-            IOptions<GatewayOptions> options, CancellationToken ct) =>
+        chat.MapPost("/messages", async Task<Results<Ok<SendMessageResult>, BadRequest<ApiError>>> (
+            string id, SendMessageRequest body, ClaimsPrincipal user, ChatsvcClient chatsvc, IDbContextFactory<GatewayDbContext> factory,
+            IOptions<GatewayOptions> options, SendAudit audit, CancellationToken ct) =>
         {
             var html = !string.IsNullOrWhiteSpace(body.Html);
             if (html == !string.IsNullOrWhiteSpace(body.Text))
@@ -62,8 +76,11 @@ public static class ChatsApi
                 return TypedResults.BadRequest(quoteError);
 
             var message = new OutgoingMessage(html ? body.Html! : body.Text!, html, body.ClientMessageId, quote);
-            return TypedResults.Ok(await chatsvc.SendMessageAsync(id, message, options.Value.DisplayName, ct));
+            var sent = await chatsvc.SendMessageAsync(id, message, options.Value.DisplayName, ct);
+            audit.Sent(user, id, sent.MessageId);
+            return TypedResults.Ok(sent);
         })
+        .RequireAuthorization(GatewayRoles.Send)
         .WithSummary("Send a message to a chat")
         .WithDescription(
             "Sends as the bound account. Give `text` (plain) or `html` (sent as RichText/Html; escape it yourself). "
@@ -73,9 +90,9 @@ public static class ChatsApi
         .WithTags("Chats");
 
         // 改 / 刪綁定帳號自己發的訊息：重送安全（PUT 整則換掉、刪過的再刪也成功），結果照常推回來
-        v1.MapPut("/chats/{id}/messages/{messageId}", async Task<Results<NoContent, BadRequest<ApiError>, NotFound<ApiError>, Conflict<ApiError>>> (
-            string id, string messageId, EditMessageRequest body, ChatsvcClient chatsvc, IDbContextFactory<GatewayDbContext> factory,
-            IOptions<GatewayOptions> options, CancellationToken ct) =>
+        chat.MapPut("/messages/{messageId}", async Task<Results<NoContent, BadRequest<ApiError>, NotFound<ApiError>, Conflict<ApiError>>> (
+            string id, string messageId, EditMessageRequest body, ClaimsPrincipal user, ChatsvcClient chatsvc, IDbContextFactory<GatewayDbContext> factory,
+            IOptions<GatewayOptions> options, SendAudit audit, CancellationToken ct) =>
         {
             var html = !string.IsNullOrWhiteSpace(body.Html);
             if (html == !string.IsNullOrWhiteSpace(body.Text))
@@ -98,8 +115,10 @@ public static class ChatsApi
             {
                 return TypedResults.Conflict(new ApiError("The message was deleted in Teams, so it can't be edited"));
             }
+            audit.Edited(user, id, messageId);
             return TypedResults.NoContent();
         })
+        .RequireAuthorization(GatewayRoles.Send)
         .WithSummary("Edit a message the bound account sent")
         .WithDescription(
             "Replaces the whole message, like editing it in Teams. Give `text` or `html` as when sending; "
@@ -107,8 +126,8 @@ public static class ChatsApi
             + "404 if the chat has no such message, 409 if it was deleted. The edit comes back on the event stream like any other.")
         .WithTags("Chats");
 
-        v1.MapDelete("/chats/{id}/messages/{messageId}", async Task<Results<NoContent, BadRequest<ApiError>, NotFound<ApiError>>> (
-            string id, string messageId, ChatsvcClient chatsvc, CancellationToken ct) =>
+        chat.MapDelete("/messages/{messageId}", async Task<Results<NoContent, BadRequest<ApiError>, NotFound<ApiError>>> (
+            string id, string messageId, ClaimsPrincipal user, ChatsvcClient chatsvc, SendAudit audit, CancellationToken ct) =>
         {
             if (!IsDigits(messageId))
                 return TypedResults.BadRequest(new ApiError("messageId must be a Teams message id (digits)"));
@@ -120,19 +139,21 @@ public static class ChatsApi
             {
                 return TypedResults.NotFound(new ApiError("No such message in this chat"));
             }
+            audit.Deleted(user, id, messageId);
             return TypedResults.NoContent();
         })
+        .RequireAuthorization(GatewayRoles.Send)
         .WithSummary("Delete a message the bound account sent")
         .WithDescription("Deleting an already deleted message succeeds again. 404 if the chat has no such message. The deletion comes back on the event stream.")
         .WithTags("Chats");
 
         // 編輯歷史：目前版本 + 被取代的舊版本（只有訂閱對話、入庫後的訊息才有）
         v1.MapGet("/messages/{messageId}/revisions", async Task<Results<Ok<MessageRevisionsDto>, NotFound>> (
-            string messageId, IDbContextFactory<GatewayDbContext> factory, CancellationToken ct) =>
+            string messageId, ClaimsPrincipal user, IDbContextFactory<GatewayDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var current = await db.MessageEvents.FindAsync([messageId], ct);
-            if (current is null)
+            if (current is null || !ChatAccess.Of(user).Allows(current.ConversationId))
                 return TypedResults.NotFound();
             var revisions = await db.MessageRevisions
                 .Where(r => r.MessageId == messageId)

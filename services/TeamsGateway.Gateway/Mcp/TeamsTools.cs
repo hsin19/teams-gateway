@@ -1,9 +1,12 @@
 using System.ComponentModel;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using TeamsGateway.Contracts;
+using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Mcp;
@@ -32,6 +35,7 @@ public sealed class TeamsTools
     [McpServerTool(Name = "list_chats"), Description(
         "List Teams chats (groups and 1:1), most recent activity first, one per line: `<thread id> | <topic> | last <time>`. Each response lists at most `limit` chats; if more were left out, pass the offset from the last line (`# more: offset=...`) to continue. Pass the thread id as `chat` to the other tools.")]
     public static async Task<string> ListChats(
+        ClaimsPrincipal? user,
         ChatsvcClient chatsvc,
         IOptions<GatewayOptions> options,
         [Description("Keyword to filter topics by, case-insensitive (optional)")] string? query = null,
@@ -41,7 +45,8 @@ public sealed class TeamsTools
         CancellationToken ct = default)
     {
         var zone = McpText.ParseZone(timezone ?? options.Value.McpTimeZone);
-        var chats = await CallTeams(() => chatsvc.GetConversationsAsync(ct));
+        var access = ChatAccess.Of(user);
+        IReadOnlyList<ConversationDto> chats = [.. (await CallTeams(() => chatsvc.GetConversationsAsync(ct))).Where(c => access.Allows(c.Id))];
         if (!string.IsNullOrWhiteSpace(query))
             chats = chats.Where(c => c.Topic?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true).ToList();
         return McpText.Chats(chats, zone, Math.Clamp(limit, 1, MaxLimit), Math.Max(0, offset));
@@ -53,6 +58,7 @@ public sealed class TeamsTools
         Returns the newest `limit` messages sent in [since, until). If older messages in that range were left out, the last line is `# more: until=<time>`; call again with that `until` to keep going back.
         """)]
     public static async Task<string> ReadMessages(
+        ClaimsPrincipal? user,
         ChatsvcClient chatsvc,
         IPeopleDirectory people,
         IOptions<GatewayOptions> options,
@@ -66,7 +72,7 @@ public sealed class TeamsTools
         var zone = McpText.ParseZone(timezone ?? options.Value.McpTimeZone);
         var from = McpText.ParseTime(since, zone, nameof(since));
         var to = McpText.ParseTime(until, zone, nameof(until));
-        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ct));
+        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ChatAccess.Of(user).Allows, ct));
         var window = await CallTeams(() => chatsvc.GetWindowAsync(id, from, to, Math.Clamp(limit, 1, MaxLimit), ct));
         var mris = window.Messages.SelectMany(McpText.QuotedAuthorMris).Distinct().ToList();
         var names = mris.Count == 0 ? new Dictionary<string, string>() : await people.DisplayNamesAsync(mris, ct);
@@ -76,6 +82,7 @@ public sealed class TeamsTools
     [McpServerTool(Name = "get_attachments"), Description(
         "Open the images and files of one Teams message, by the message id from an `[image #<id>]` or `[file: <name> #<id>]` marker in read_messages. Images (inline or attached) come back as image content; downloading other files isn't implemented yet.")]
     public static async Task<CallToolResult> GetAttachments(
+        ClaimsPrincipal? user,
         ChatsvcClient chatsvc,
         MediaClient media,
         [Description(ChatHelp)] string chat,
@@ -83,7 +90,7 @@ public sealed class TeamsTools
         CancellationToken ct = default)
     {
         message = message.Trim().TrimStart('#');
-        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ct));
+        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ChatAccess.Of(user).Allows, ct));
         var found = await CallTeams(() => chatsvc.FindMessageAsync(id, message, ct))
             ?? throw new McpException($"No message {message} in {id}");
         return await AttachmentsAsync(found, (url, n) => FetchImageAsync(media, url, n, ct));
@@ -109,17 +116,22 @@ public sealed class TeamsTools
         return new CallToolResult { Content = blocks };
     }
 
+    [Authorize(Policy = GatewayRoles.Send)]
     [McpServerTool(Name = "send_message"), Description(
         "Send a message to a Teams chat as the gateway's account. It can't be taken back. A group name that matches several chats fails and lists the candidates instead of guessing.")]
     public static async Task<SendMessageResult> SendMessage(
+        ClaimsPrincipal user,
         ChatsvcClient chatsvc,
         IOptions<GatewayOptions> options,
+        SendAudit audit,
         [Description(ChatHelp)] string chat,
         [Description("Message text")] string text,
         CancellationToken ct = default)
     {
-        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ct));
-        return await CallTeams(() => chatsvc.SendMessageAsync(id, text, options.Value.DisplayName, ct));
+        var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ChatAccess.Of(user).Allows, ct));
+        var sent = await CallTeams(() => chatsvc.SendMessageAsync(id, text, options.Value.DisplayName, ct));
+        audit.Sent(user, id, sent.MessageId);
+        return sent;
     }
 
     private static async Task<T> CallTeams<T>(Func<Task<T>> call)

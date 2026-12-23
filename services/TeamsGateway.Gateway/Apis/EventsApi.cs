@@ -38,7 +38,15 @@ public static class EventsApi
             var filter = chats?
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet();
-            bool Wanted(string conversationId) => filter is not { Count: > 0 } || filter.Contains(conversationId);
+            var access = ChatAccess.Of(http.User);
+            // 指名要碰不到的對話就明講：默默濾掉的話，看起來只是那個對話一直沒人講話
+            if (filter?.FirstOrDefault(id => !access.Allows(id)) is { } denied)
+            {
+                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await http.Response.WriteAsJsonAsync(new ApiError(ChatAccess.Denied(denied)), ContractsJsonContext.Default.ApiError, cancellationToken: ct);
+                return;
+            }
+            bool Wanted(string conversationId) => access.Allows(conversationId) && (filter is not { Count: > 0 } || filter.Contains(conversationId));
 
             http.Response.Headers.ContentType = "text/event-stream";
             http.Response.Headers.CacheControl = "no-cache";

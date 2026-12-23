@@ -67,17 +67,23 @@ public static class AdminApi
         {
             if (string.IsNullOrWhiteSpace(body.Name))
                 return TypedResults.BadRequest(new ApiError("name is required"));
-            var (key, raw) = await keys.CreateAsync(body.Name, ct);
+            // 空清單看不出是「全部」還是「都不行」：不猜
+            if (body.Chats is { Count: 0 })
+                return TypedResults.BadRequest(new ApiError("chats is empty: list the chats this key may access, or omit it for all"));
+            if (body.Chats?.FirstOrDefault(c => !ChatsvcClient.IsThreadId(c)) is { } invalid)
+                return TypedResults.BadRequest(new ApiError($"chats takes chat ids (19:…), not names: '{invalid}'"));
+            var (key, raw) = await keys.CreateAsync(body.Name, body.ReadOnly, body.Chats, ct);
             // 明文只回這一次
-            return TypedResults.Ok(new CreatedApiKey(key.Id, key.Name, raw));
+            return TypedResults.Ok(new CreatedApiKey(key.Id, key.Name, raw, key.ReadOnly, key.Chats));
         })
         .WithSummary("Create an API key")
-        .WithDescription("For subscribers (relay / clients) to call /v1. The plaintext `apiKey` is returned only this once.");
+        .WithDescription("For subscribers (relay / clients) to call /v1 and /mcp. `readOnly` keys can't send, edit or delete messages; `chats` (chat ids) limits the key to those chats, omit it for all. "
+            + "The plaintext `apiKey` is returned only this once.");
 
         admin.MapGet("/api-keys", async (ApiKeyService keys, CancellationToken ct) =>
         {
             var all = await keys.ListAsync(ct);
-            return TypedResults.Ok<IReadOnlyList<ApiKeyInfo>>(all.Select(k => new ApiKeyInfo(k.Id, k.Name, k.CreatedAt, k.RevokedAt)).ToList());
+            return TypedResults.Ok<IReadOnlyList<ApiKeyInfo>>(all.Select(k => new ApiKeyInfo(k.Id, k.Name, k.CreatedAt, k.RevokedAt, k.ReadOnly, k.Chats)).ToList());
         })
         .WithSummary("List API keys");
 

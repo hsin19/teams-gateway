@@ -3,7 +3,7 @@
 gateway 原生在 `/mcp`（Streamable HTTP）開 MCP server，tool：`list_chats`、`read_messages`、`get_attachments`、`send_message`。
 任何 MCP client 都能接，帶 API key 即可。為什麼用 MCP 不用 skill 見 `docs/adr/0005`。
 
-API key 用 gateway 的 `POST /admin/api-keys` 建（見 gateway README）。
+API key 用 gateway 的 `POST /admin/api-keys` 建（見 gateway README〈API key 的權限〉）。agent 不用發話就建 `readOnly` 的：`send_message` 不會列出來，硬叫也會被拒。
 
 ## 接法
 

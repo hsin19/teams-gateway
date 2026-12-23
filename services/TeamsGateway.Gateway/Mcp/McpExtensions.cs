@@ -18,5 +18,6 @@ public static class McpExtensions
     /// 明確列出 tool 型別，不掃 assembly（WithToolsFromAssembly 靠 reflection，trim / AOT 下拿不到）。
     /// </summary>
     public static void AddGatewayMcp(this IHostApplicationBuilder builder) =>
-        builder.Services.AddMcpServer().WithHttpTransport().WithTools<TeamsTools>(McpToolJson);
+        // AddAuthorizationFilters：tool 上的 [Authorize] 才有作用，沒權限的 tool 連列都不列出來
+        builder.Services.AddMcpServer().WithHttpTransport().AddAuthorizationFilters().WithTools<TeamsTools>(McpToolJson);
 }

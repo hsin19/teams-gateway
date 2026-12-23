@@ -10,7 +10,7 @@ public class ApiKeyServiceTests
         using var db = new TestDb();
         var service = new ApiKeyService(db);
 
-        var (key, raw) = await service.CreateAsync("client", TestContext.Current.CancellationToken);
+        var (key, raw) = await service.CreateAsync("client", ct: TestContext.Current.CancellationToken);
 
         Assert.StartsWith("tgw_", raw);
         var validated = await service.ValidateAsync(raw, TestContext.Current.CancellationToken);
@@ -27,7 +27,7 @@ public class ApiKeyServiceTests
     {
         using var db = new TestDb();
         var service = new ApiKeyService(db);
-        await service.CreateAsync("client", TestContext.Current.CancellationToken);
+        await service.CreateAsync("client", ct: TestContext.Current.CancellationToken);
 
         Assert.Null(await service.ValidateAsync(raw, TestContext.Current.CancellationToken));
     }
@@ -37,7 +37,7 @@ public class ApiKeyServiceTests
     {
         using var db = new TestDb();
         var service = new ApiKeyService(db);
-        var (key, raw) = await service.CreateAsync("client", TestContext.Current.CancellationToken);
+        var (key, raw) = await service.CreateAsync("client", ct: TestContext.Current.CancellationToken);
 
         Assert.True(await service.RevokeAsync(key.Id, TestContext.Current.CancellationToken));
 
@@ -52,8 +52,8 @@ public class ApiKeyServiceTests
         // SQLite 不能對 DateTimeOffset 做 ORDER BY，converter 沒設好這裡會丟 500。
         using var db = new TestDb();
         var service = new ApiKeyService(db);
-        await service.CreateAsync("a", TestContext.Current.CancellationToken);
-        await service.CreateAsync("b", TestContext.Current.CancellationToken);
+        await service.CreateAsync("a", ct: TestContext.Current.CancellationToken);
+        await service.CreateAsync("b", ct: TestContext.Current.CancellationToken);
 
         var all = await service.ListAsync(TestContext.Current.CancellationToken);
 

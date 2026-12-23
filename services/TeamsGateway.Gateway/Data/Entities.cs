@@ -90,6 +90,10 @@ public sealed class ApiKey
     public Guid Id { get; set; }
     public required string Name { get; set; }
     public required string KeyHash { get; set; }
+    /// <summary>只能讀，不能用綁定的帳號發、改、刪訊息（ADR 0015）。</summary>
+    public bool ReadOnly { get; set; }
+    /// <summary>只能碰這些對話（thread id）；null = 全部。</summary>
+    public List<string>? Chats { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
 
