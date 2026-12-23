@@ -1,8 +1,12 @@
+using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Sync;
 
-/// <summary>常駐跑 Trouter 連線：收到「訂閱中對話」的新訊息就去重寫進 DB、publish 給 SSE / webhook。斷線重連，退避。</summary>
+/// <summary>
+/// 常駐跑 Trouter 連線：收到「訂閱中對話」的新訊息就去重寫進 DB、publish 給 SSE / webhook。斷線重連，退避。
+/// 不支援的類型不收，但要看得出漏了什麼：計數，每種第一次出現時記一筆 log。
+/// </summary>
 public sealed class TrouterBackgroundService(
     TrouterClient trouter,
     MessageIngestor ingestor,
@@ -12,6 +16,9 @@ public sealed class TrouterBackgroundService(
     private static readonly TimeSpan MinBackoff = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StableAfter = TimeSpan.FromMinutes(1);
+
+    // 推播是一則一則處理的，不用 concurrent
+    private readonly HashSet<string> _loggedTypes = [];
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         ReconnectAsync(ct => trouter.RunAsync(OnMessageAsync, ct), Task.Delay, stoppingToken);
@@ -62,9 +69,24 @@ public sealed class TrouterBackgroundService(
 
     internal async Task OnMessageAsync(IncomingMessage incoming, CancellationToken ct)
     {
-        if (!await ingestor.IsSubscribedAsync(incoming.Message.ConversationId, ct))
+        if (MessageTypes.IsControl(incoming.Message.Type) || !await ingestor.IsSubscribedAsync(incoming.Message.ConversationId, ct))
             return;
+        if (!MessageTypes.IsSupported(incoming.Message.Type))
+        {
+            Skip(incoming.Message);
+            return;
+        }
         var result = await ingestor.UpsertAsync(incoming.Message, incoming.RawJson, publish: true, ct);
         metrics.Delivered(IngestSource.Trouter, result, incoming.Message);
+    }
+
+    private void Skip(MessageDto message)
+    {
+        var type = message.Type ?? "unknown";
+        metrics.Skipped(type);
+        // 加人、改群名本來就不轉，不算漏。log 只記類型與 id，不記內容
+        if (!MessageTypes.IsThreadActivity(type) && _loggedTypes.Add(type))
+            logger.LogWarning("Skipping a message of unsupported type {Type}: {Conversation} message {MessageId} (logged once per type; see teams_gateway.messages.skipped)",
+                type, message.ConversationId, message.Id);
     }
 }

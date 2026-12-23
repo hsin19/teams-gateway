@@ -126,7 +126,7 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             {
                 if (item.Dto.Time is { } t && t < cutoff)
                     break pages;
-                if (item.Dto.Type is "Text" or "RichText/Html")
+                if (MessageTypes.IsSupported(item.Dto.Type))
                     result.Add(item);
             }
             if (next is null)

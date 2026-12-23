@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -98,6 +99,36 @@ public sealed class SyncServicesTests : IDisposable
 
         await trouter.OnMessageAsync(new IncomingMessage(message, null, "{}"), Ct);
 
+        Assert.Empty(await PublishedAsync());
+        await using var db = _db.CreateDbContext();
+        Assert.Equal(0, await db.MessageEvents.CountAsync(Ct));
+    }
+
+    // 不支援的類型不能默默消失：訂閱中的對話要計數（加人之類也算，正在輸入不是訊息、不算），沒訂閱的不關 gateway 的事
+    [Theory]
+    [InlineData("RichText/Media_Card", true, 1)]
+    [InlineData("ThreadActivity/AddMember", true, 1)]
+    [InlineData("Control/Typing", true, 0)]
+    [InlineData("RichText/Media_Card", false, 0)]
+    public async Task Unsupported_types_are_counted_but_not_stored(string type, bool subscribed, int counted)
+    {
+        await AddConversationAsync(Conv, syncedMinutesAgo: 10, subscribed: subscribed);
+        var meters = _services.GetRequiredService<IMeterFactory>();
+        var skipped = new List<string?>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (ReferenceEquals(instrument.Meter.Scope, meters) && instrument.Name == "teams_gateway.messages.skipped")
+                l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => skipped.Add((string?)tags[0].Value));
+        listener.Start();
+        var trouter = new TrouterBackgroundService(null!, _services.GetRequiredService<MessageIngestor>(), _services.GetRequiredService<GatewayMetrics>(), NullLogger<TrouterBackgroundService>.Instance);
+
+        await trouter.OnMessageAsync(
+            new IncomingMessage(new MessageDto("1792640000000", Conv, "8:bob", "Bob", type, "x", 1, DateTimeOffset.UtcNow, 1792640000000), null, "{}"), Ct);
+
+        Assert.Equal(Enumerable.Repeat(type, counted), skipped);
         Assert.Empty(await PublishedAsync());
         await using var db = _db.CreateDbContext();
         Assert.Equal(0, await db.MessageEvents.CountAsync(Ct));

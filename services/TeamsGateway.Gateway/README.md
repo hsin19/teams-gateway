@@ -98,10 +98,11 @@ curl -X DELETE -H "X-Admin-Token: $T"  $BASE/admin/subscriptions/<id>           
 
 **Metrics**（meter `TeamsGateway.Gateway`，隨 ServiceDefaults 的 OpenTelemetry 匯出；設了 `OTEL_EXPORTER_OTLP_ENDPOINT` 才會送出去）：
 
-| 指標                               | 說明                                                                                                                         |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `teams_gateway.messages.delivered` | 發給訂閱者的訊息數，tag `source`（trouter / poll / reconcile / backfill）、`change`（new / edit）、`sender`（self / others） |
-| `teams_gateway.push.latency`       | Trouter 推到的新訊息從發送到收到的秒數，tag `sender`                                                                         |
+| 指標                               | 說明                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teams_gateway.messages.delivered` | 發給訂閱者的訊息數，tag `source`（trouter / poll / reconcile / backfill）、`change`（new / edit）、`sender`（self / others）                                                                                        |
+| `teams_gateway.messages.skipped`   | 訂閱中的對話推來、但類型不支援所以沒收的訊息數，tag `type`（Teams 的 `messagetype`）。只收 `Text` 與 `RichText/Html`；`ThreadActivity/*` 是加人、改群名，其他的（語音、卡片之類）每種第一次出現時另外記一筆 warning |
+| `teams_gateway.push.latency`       | Trouter 推到的新訊息從發送到收到的秒數，tag `sender`                                                                                                                                                                |
 
 推播健不健康看 `sender=others` 的 `source` 分布：正常幾乎都是 `trouter`，`poll` 變多（扣掉睡眠醒來補的）就是推播壞了（自己帳號的訊息不管怎樣都會推來，不能拿來判斷）。開發時 dashboard 的 Metrics 頁就看得到。沒有後端時直接看行程內的值（`dnx dotnet-counters ps` 找 PID；counter 顯示的是每秒增量）：
 
