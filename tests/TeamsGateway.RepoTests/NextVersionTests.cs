@@ -122,8 +122,23 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, expected), Next());
     }
 
+    // squash 的標題是 PR 的標題，原本的 commit 在內文
+    [Theory]
+    [InlineData("feat: a (#1)", "* fix(gateway): b\n\nwhy\n\n* feat: c", "1.4.0", "1.4.0")]
+    [InlineData("test: a (#1)", "* test: b\n\n* chore: c", "", "1.3.1")]
+    [InlineData("test: a (#1)", "* test: b\n\n* docs: c", "", "")]
+    [InlineData("docs: a", "* plain list item\n- fix: b", "", "")]
+    public void Squash_merges_count_as_the_commits_they_bring_in(string title, string body, string now, string all)
+    {
+        Commit(title, body);
+
+        Assert.Equal((0, now), Next());
+        Assert.Equal((0, all), Next("--all"));
+    }
+
     [Theory]
     [InlineData("feat!: a", "")]
+    [InlineData("feat: a (#1)", "* test: b\n\n* feat(gateway)!: c")]
     [InlineData("fix(gateway)!: a", "")]
     [InlineData("fix: a", "BREAKING CHANGE: b")]
     [InlineData("fix: a", "why\n\nBREAKING-CHANGE: b")]
