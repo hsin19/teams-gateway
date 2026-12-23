@@ -219,8 +219,6 @@ public static class ChatsApi
         return v1;
     }
 
-    private const int QuotePreviewChars = 120;
-
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
@@ -235,16 +233,7 @@ public static class ChatsApi
         await using var db = await factory.CreateDbContextAsync(ct);
         var quoted = IsDigits(replyToId) ? await db.MessageEvents.FindAsync([replyToId], ct) : null;
         return quoted is { SenderMri: { } senderMri } && quoted.ConversationId == chat
-            ? (new QuotedMessage(quoted.Id, senderMri, quoted.SenderName, QuotePreview(quoted)), null)
+            ? (new QuotedMessage(quoted.Id, senderMri, quoted.SenderName, TeamsMessageText.QuotePreview(StoredMessages.ToDto(quoted))), null)
             : (null, new ApiError("replyToId must be a message in this chat that the gateway has received"));
-    }
-
-    /// <summary>引用裡的預覽：跟 MCP 讀到的一樣是純文字，太長截斷。</summary>
-    private static string QuotePreview(MessageEvent quoted)
-    {
-        var text = TeamsMessageText.Body(new MessageDto(
-            quoted.Id, quoted.ConversationId, quoted.SenderMri, quoted.SenderName, quoted.MessageType, quoted.Content,
-            quoted.SequenceId, quoted.ComposeTime));
-        return text.Length > QuotePreviewChars ? $"{text[..QuotePreviewChars]}…" : text;
     }
 }

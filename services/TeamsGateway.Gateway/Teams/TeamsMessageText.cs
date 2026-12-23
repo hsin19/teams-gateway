@@ -38,6 +38,26 @@ internal static partial class TeamsMessageText
         return string.Join(' ', parts);
     }
 
+    private const int SentQuotePreviewLength = 120;
+
+    /// <summary>引用這則時附的預覽：跟 MCP 讀到的一樣是純文字，太長截斷。</summary>
+    internal static string QuotePreview(MessageDto quoted)
+    {
+        var text = Body(quoted);
+        return text.Length > SentQuotePreviewLength ? $"{text[..SentQuotePreviewLength]}…" : text;
+    }
+
+    /// <summary>這則是引用回覆的話，它引用的是哪一則；編輯時要原樣帶回去，不然會變成普通訊息。</summary>
+    internal static QuotedMessage? QuoteOf(MessageDto m)
+    {
+        if (!IsHtml(m) || ReplyRegex().Match(m.Content ?? "") is not { Success: true } reply)
+            return null;
+        var inner = reply.Groups[2].Value;
+        return QuotedAuthorMri(inner) is { } mri
+            ? new QuotedMessage(reply.Groups[1].Value, mri, QuotedAuthor(inner), QuotedText(inner) ?? "")
+            : null;
+    }
+
     /// <summary>這則自己寫的純文字：不含引用、圖片與附件標記。</summary>
     internal static string OwnText(MessageDto m)
     {
@@ -138,6 +158,9 @@ internal static partial class TeamsMessageText
 
     [GeneratedRegex(@"<blockquote\b[^>]*>(.*?)</blockquote>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex BlockquoteRegex();
+
+    [GeneratedRegex(@"<blockquote\b[^>]*\bitemtype=""http://schema\.skype\.com/Reply""[^>]*\bitemid=""(\d+)""[^>]*>(.*?)</blockquote>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex ReplyRegex();
 
     [GeneratedRegex(@"<img\b[^>]*\bsrc=""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ImgSrcRegex();

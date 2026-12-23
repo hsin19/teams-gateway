@@ -63,7 +63,7 @@ curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" $BAS
   -d '{"name":"agent","readOnly":true,"chats":["19:…@thread.v2"]}'
 ```
 
-- `readOnly`：不能發、改、刪訊息，MCP 也看不到 `send_message`。給 agent 的 key 建議設：agent 會讀到別人寫的訊息，可能被裡面的指示騙去發話。
+- `readOnly`：不能發、改、刪訊息，MCP 也看不到會寫的 tool。給 agent 的 key 建議設：agent 會讀到別人寫的訊息，可能被裡面的指示騙去發話。
 - `chats`：只能碰這些對話（thread id，用 `GET /v1/chats` 查）；別的對話讀、發、事件串流都不行，webhook 要指定 `conversationId`。
 - 建好不能改：建一把新的換上去，再 `DELETE /admin/api-keys/{id}` 撤銷舊的。`GET /admin/api-keys` 看得到每把的限制。
 - 每次發、改、刪都記一筆 log（`API key <名稱> (<id>) sent message <訊息 id> in <對話 id>`）：Teams 上都是同一個帳號，要靠它分出是誰發的。

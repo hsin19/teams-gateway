@@ -136,7 +136,11 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
     {
         await using var mcp = await McpAsync(new { name = "ro", readOnly = true });
 
-        Assert.DoesNotContain("send_message", (await mcp.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name));
+        // 剩下的都標了唯讀：之後加會寫的 tool 忘了要求 send，會在這裡失敗
+        var tools = await mcp.ListToolsAsync(cancellationToken: Ct);
+        Assert.NotEmpty(tools);
+        Assert.All(tools, tool => Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint, $"{tool.Name} is listed for a read-only key but isn't marked ReadOnly"));
+        Assert.DoesNotContain("send_message", tools.Select(t => t.Name));
         // 沒列出來也擋：client 可能記著以前的清單
         await Assert.ThrowsAsync<McpProtocolException>(async () =>
             await mcp.CallToolAsync("send_message", new Dictionary<string, object?> { ["chat"] = Mine, ["text"] = "hi" }, cancellationToken: Ct));

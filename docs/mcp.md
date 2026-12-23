@@ -1,9 +1,9 @@
 # MCP
 
-gateway 原生在 `/mcp`（Streamable HTTP）開 MCP server，tool：`list_chats`、`read_messages`、`search_messages`、`get_attachments`、`send_message`。
+gateway 原生在 `/mcp`（Streamable HTTP）開 MCP server，tool：`list_chats`、`read_messages`、`search_messages`、`get_attachments`、`send_message`、`edit_message`、`delete_message`。
 任何 MCP client 都能接，帶 API key 即可。為什麼用 MCP 不用 skill 見 `docs/adr/0005`。
 
-API key 用 gateway 的 `POST /admin/api-keys` 建（見 gateway README〈API key 的權限〉）。agent 不用發話就建 `readOnly` 的：`send_message` 不會列出來，硬叫也會被拒。
+API key 用 gateway 的 `POST /admin/api-keys` 建（見 gateway README〈API key 的權限〉）。agent 不用發話就建 `readOnly` 的：會寫的三個 tool（`send_message`、`edit_message`、`delete_message`）不會列出來，硬叫也會被拒。靠 client 自己的禁用清單擋的話，三個都要列。
 
 ## 接法
 
@@ -32,13 +32,15 @@ Claude Desktop / Cursor（MCP 設定檔）：
 
 `chat` 參數給 thread id 或群名都可以；群名對到不只一個會報錯並列出候選。
 
-| tool              | 做什麼                                                                                                                                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_chats`      | 列對話，一行一個：`<thread id> \| <topic> \| last <時間>`，最近有動靜的在前，每次最多 `limit` 個（1–200，預設 30）；有下一頁時最後一行會給 `offset`，傳回 `offset` 參數繼續。`query` 篩群名                |
-| `read_messages`   | 讀一段時間的訊息，log 格式（見下）。`since` / `until`（前閉後開）、`limit`（1–200，預設 50，留最新的）                                                                                                     |
-| `search_messages` | 在 gateway 存下來的訊息裡找字，新的在前，一行一則、帶訊息 id。可限定對話、發話者、時間；有更舊的會給 `before`，傳回去繼續。只涵蓋訂閱中的對話、訂閱之後的訊息                                              |
-| `get_attachments` | 開一則訊息的圖片與附件，訊息 id 取自 `[image #<id>]` / `[file: … #<id>]`。圖片（內嵌 + 附加，含只放在 OneDrive、沒有預覽圖的）回 image content，一次最多 10 張；其他檔案不下載、只列檔名，只有檔案時回錯誤 |
-| `send_message`    | 以 gateway 綁定的帳號發一則文字訊息，不可撤回                                                                                                                                                              |
+| tool              | 做什麼                                                                                                                                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_chats`      | 列對話，一行一個：`<thread id> \| <topic> \| last <時間>`，最近有動靜的在前，每次最多 `limit` 個（1–200，預設 30）；有下一頁時最後一行會給 `offset`，傳回 `offset` 參數繼續。`query` 篩群名                                                                                          |
+| `read_messages`   | 讀一段時間的訊息，log 格式（見下）。`since` / `until`（前閉後開）、`limit`（1–200，預設 50，留最新的）。`ids` 開了會在發話者後面帶 `#<訊息 id>`，回覆、編輯、刪除要用                                                                                                                |
+| `search_messages` | 在 gateway 存下來的訊息裡找字，新的在前，一行一則、帶訊息 id。可限定對話、發話者、時間；有更舊的會給 `before`，傳回去繼續。只涵蓋訂閱中的對話、訂閱之後的訊息                                                                                                                        |
+| `get_attachments` | 開一則訊息的圖片與附件，訊息 id 取自 `[image #<id>]` / `[file: … #<id>]`。圖片（內嵌 + 附加，含只放在 OneDrive、沒有預覽圖的）回 image content，一次最多 10 張；文字檔（txt、csv、json、程式碼等，UTF-8）回內容，最多 5 個、每個前 20,000 字；其他檔案只列檔名，沒有開得了的時回錯誤 |
+| `send_message`    | 以 gateway 綁定的帳號發一則文字訊息；`reply_to` 給訊息 id 就是引用回覆                                                                                                                                                                                                               |
+| `edit_message`    | 換掉綁定帳號自己發的那則的文字；原本是引用回覆的會留著引用，粗體之類的格式不留                                                                                                                                                                                                       |
+| `delete_message`  | 刪掉綁定帳號自己發的那則，對話裡每個人都看不到                                                                                                                                                                                                                                       |
 
 `read_messages` 的輸出（給 LLM 讀，不是穩定的契約；程式要資料走 `/v1`）：
 

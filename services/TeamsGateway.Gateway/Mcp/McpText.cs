@@ -17,12 +17,12 @@ internal static partial class McpText
     // 給 until 用：帶毫秒，同一秒內的訊息才不會被跳過
     private const string CursorFormat = "yyyy-MM-dd'T'HH:mm:ss.fffzzz";
 
-    public static string Transcript(string chatId, MessageWindow window, TimeZoneInfo zone, Func<string, string?>? nameOf = null)
+    public static string Transcript(string chatId, MessageWindow window, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"# {chatId} | {window.Messages.Count} messages | times in {ZoneLabel(zone)}\n");
         foreach (var m in window.Messages)
-            text.Append(Line(m, zone, nameOf)).Append('\n');
+            text.Append(Line(m, zone, nameOf, ids)).Append('\n');
         if (window.More)
             text.Append(window.Messages.Count > 0
                 ? $"# more: until={Format(window.Messages[0].Time, zone, CursorFormat)}\n"
@@ -86,9 +86,9 @@ internal static partial class McpText
     }
 
     /// <summary>一則一行；內容有多行時後續行縮排兩格，所以新的一則一定從時間開頭。</summary>
-    internal static string Line(MessageDto m, TimeZoneInfo zone, Func<string, string?>? nameOf = null)
+    internal static string Line(MessageDto m, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
     {
-        var head = $"{Format(m.Time, zone, TimeFormat)} {Sender(m)}";
+        var head = $"{Format(m.Time, zone, TimeFormat)} {Sender(m)}{(ids ? $" #{m.Id}" : "")}";
         if (m.Deleted)
             return $"{head}: (deleted)";
         if (m.Edited)
