@@ -23,7 +23,6 @@ public partial class SourceConventionTests
             + string.Join('\n', errors));
     }
 
-    // log、例外、API 回應、OpenAPI / MCP 的描述、發到 Slack 的文字都會被看到：一律英文；中文只放註解與文件
     [Fact]
     public void Runtime_strings_are_english()
     {
@@ -69,7 +68,6 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), "Wire DTOs in TeamsGateway.Contracts are records (sealed record Foo(...)) or unions of them:\n" + string.Join('\n', offenders));
     }
 
-    // gateway 是 JIT，漏註冊的型別會默默退回 reflection，只有 AOT 的 relay 用到時才會壞：在這裡就擋下來
     [Fact]
     public void Contract_types_are_known_to_the_json_context()
     {
@@ -83,7 +81,6 @@ public partial class SourceConventionTests
             + string.Join('\n', missing));
     }
 
-    // 事件序號要等於 commit 順序：寫 PublishedEvents 只能在 MessageIngestor 的寫入鎖裡（ADR 0006、0008）
     [Fact]
     public void Published_events_are_only_written_by_the_ingestor()
     {
@@ -105,7 +102,6 @@ public partial class SourceConventionTests
             + "(a reader would otherwise skip a row that commits late). Route new events through MessageIngestor:\n" + string.Join('\n', offenders));
     }
 
-    // 測試名稱是英文、底線分隔的句子，失敗清單直接讀得懂
     [Fact]
     public void Test_names_are_underscore_separated_sentences()
     {
@@ -118,7 +114,6 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), "Test names are English sentences separated by underscores, e.g. Upsert_inserts_then_dedupes_same_version:\n" + string.Join('\n', offenders));
     }
 
-    // 測試的 DB 一律經 TestDb（unit）/ TestDatabase（functional）：schema 照正式 migration 建，Postgres 版也從同一處切換
     [Fact]
     public void Tests_get_databases_from_the_test_helpers()
     {
@@ -133,11 +128,6 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), $"Tests get their database from {string.Join(" / ", helpers)}, which migrate the schema and switch providers:\n" + string.Join('\n', offenders));
     }
 
-    // 服務內資料夾的單向分層（全 repo 同一套規則，跨模組組裝另外收在服務根目錄）：
-    // - Data：最底層，不依賴任何其他資料夾
-    // - 其他資料夾（Teams / Events / Auth / ApiDocs / Gateway / Slack / Formatting…）：只能依賴 Data（沒 Data 的服務就是 0 互指）
-    // - Sync：編排層，不能碰入口（Apis / Mcp）
-    // - Apis / Mcp：平行入口，不能互指
     [Fact]
     public void Service_folders_respect_layer_boundaries()
     {

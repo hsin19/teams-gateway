@@ -21,5 +21,5 @@
   - 背景執行緒上的未處理例外不經過 Main，接不到，部署端還是要開 init（compose 的 `init: true`）。
   - 2026-10-24 用 `/data` 寫不進去的情況驗證過：包之前沒有 init 會一直卡著、`--init` 時以 134 結束；包之後沒有 init 也在 1 秒內以 1 結束。
 - **沒有 shell**：`docker exec` 進不去。要查問題看 log 與 OTel，DB 從掛出來的 `/data` 或 Postgres 看。
-- **SDK 的 bug**：SDK 10.0 出多架構 image 時，會把值裡有 `:` 的 label 與環境變數截斷（`org.opencontainers.image.source` 變成 `https`，GHCR 就連不到 repo）。`services/Directory.Build.targets` 補了一個重拆的 target。label 的部分 upstream 修了（dotnet/sdk#55414），等 SDK 帶了修正、環境變數也修好就拿掉。
+- **SDK 的 bug**：SDK 10.0 出多架構 image 時，會把值裡有 `:` 的 label 與環境變數截斷（`org.opencontainers.image.source` 變成 `https`，GHCR 就連不到 repo）。`services/Directory.Build.targets` 補了一個重拆的 target。label 的部分 upstream 修了（dotnet/sdk#55414），等 SDK 帶了修正、環境變數也修好就拿掉。（2026-12 用 SDK 11.0.101 拿掉：label 修好了；環境變數還會截斷，但我們設的值沒有 `:`，有沒有這個 target 出的 image，label 與環境變數都一樣。之後要設帶 `:` 的環境變數，本機不指定架構出的 image 會被截斷，release 分架構出、不受影響。）
 - 之後需要 `RUN`、系統套件或非 .NET 的東西時，再回頭寫 Dockerfile。

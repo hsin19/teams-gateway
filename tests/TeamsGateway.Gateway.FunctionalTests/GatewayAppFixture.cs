@@ -39,7 +39,7 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            // 這三個會在啟動時連 Teams（Trouter 連線、歷史回補、慢更新）——functional test 不要
+            // 這些會在背景連 Teams（Trouter 連線、歷史回補、慢更新、輪詢）——functional test 不要
             RemoveHostedService<TrouterBackgroundService>(services);
             RemoveHostedService<StartupBackfillService>(services);
             RemoveHostedService<ReconcileService>(services);
