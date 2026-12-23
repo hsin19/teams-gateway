@@ -21,7 +21,7 @@ dashboard 不留歷史：要查更早「什麼時候發生」看 DB 的時間欄
 
 AppHost 把 `Gateway:DataDir` 指到 repo 根目錄的 `.data/`（cookie / DataProtection key / SQLite，gitignored），admin token 從 `tools/TeamsGateway.AppHost/appsettings.Local.json` 的 `Gateway__AdminToken` 帶進來。單獨 `dotnet run --project services/TeamsGateway.Gateway` 也能跑，但這兩個要自己用 env 給，不然資料會落在專案目錄底下的 `.data/`。
 
-`Microsoft.*` / `System.*` / `Polly` 只記 warning 以上（`appsettings.json` 的 `Logging:LogLevel`）；要看 HTTP / EF 細節時，暫時把 `appsettings.Development.json` 的等級調成 `Information` 再重啟。
+`Microsoft.*` / `System.*` / `Polly` 只記 warning 以上（`appsettings.json` 的 `Logging:LogLevel`），其中單次嘗試逾時是 warning、整個請求逾時才是 error；要看 HTTP / EF 細節時，暫時把 `appsettings.Development.json` 的等級調成 `Information` 再重啟。
 
 DB 用 `Gateway:Database:Provider` 切換（`docs/adr/0008`）：`Sqlite`（預設，`Gateway:DataDir` 裡的 `gateway.db`）或 `Postgres`（要給 `ConnectionStrings:gateway`，而且要 gateway 專用的資料庫）。本機要試 Postgres，就在 AppHost 的 `appsettings.Local.json` 設 `Gateway__Database__Provider=Postgres`，AppHost 會起一個 Postgres container。
 

@@ -10,6 +10,7 @@ using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Polly.Telemetry;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -20,6 +21,9 @@ public static class Extensions
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
     private const string VersionEndpointPath = "/version";
+
+    /// <summary>AddStandardResilienceHandler 裡單次嘗試逾時那一層的名字（log 的 Source 最後一段）。</summary>
+    private const string AttemptTimeoutStrategy = "Standard-AttemptTimeout";
 
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
@@ -35,6 +39,13 @@ public static class Extensions
 
             http.AddServiceDiscovery();
         });
+
+        // Polly 把每次逾時都記成 error。單次嘗試逾時通常還會重試，降成 warning；整個請求逾時（重試也救不回來）維持 error。
+        // POST 這類不重試的，逾時會直接丟給呼叫端，由它決定要記多重
+        builder.Services.Configure<TelemetryOptions>(options => options.SeverityProvider = args =>
+            args.Source.StrategyName == AttemptTimeoutStrategy && args.Event.Severity > ResilienceEventSeverity.Warning
+                ? ResilienceEventSeverity.Warning
+                : args.Event.Severity);
 
         return builder;
     }
