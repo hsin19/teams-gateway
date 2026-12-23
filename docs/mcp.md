@@ -53,4 +53,4 @@ Claude Desktop / Cursor（MCP 設定檔）：
 
 - 照發話時間由舊到新；多行內容的後續行縮排兩格，所以新的一則一定從時間開頭。引用只留前 60 字。
 - 範圍內還有更舊的沒回時才有最後那行 `# more:`，帶它的 `until` 再呼叫就往回翻。
-- 時間照 `timezone` 參數，未給時用 gateway 的時區設定（見 [gateway README](../../services/TeamsGateway.Gateway/README.md)）。建議給 UTC offset（如 `+08:00`）；`since` / `until` 沒帶 offset 時也依這個時區解讀。
+- 時間照 `timezone` 參數，未給時用 gateway 的時區設定（見 [gateway README](../services/TeamsGateway.Gateway/README.md)）。建議給 UTC offset（如 `+08:00`）；`since` / `until` 沒帶 offset 時也依這個時區解讀。

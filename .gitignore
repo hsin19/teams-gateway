@@ -14,9 +14,6 @@ obj/
 *.db-shm
 *.db-wal
 .data/
-# python client build
-dist/
-*.egg-info/
 
 # 本機 / 部署專屬設定（relay 的 Routes、AppHost 的 secret 等），不進 repo
 appsettings.Local.json

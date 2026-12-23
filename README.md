@@ -1,7 +1,7 @@
 # teams-gateway
 
 把個人版 Microsoft Teams（teams.live.com）包成給 CLI、app、其他服務用的介面。個人版沒有 bot API / webhook / 官方 API，
-這個 monorepo 用一個專用帳號登入，對外提供 REST + 即時事件串流，並在其上長出轉送、client 等元件。
+這個 monorepo 用一個專用帳號登入，對外提供 REST + 即時事件串流，並在其上長出轉送等元件。
 目標是掛在一台機器（或雲端）上，其他人要做 Teams 機器人只要打 HTTP。
 
 ## 元件
@@ -13,12 +13,10 @@
 | `services/TeamsGateway.Gateway`    | Teams → HTTP/SSE gateway（列群組/讀/發/事件串流）                                    |
 | `services/TeamsGateway.SlackRelay` | 訂閱 gateway、把訊息轉進 Slack，也能從 Slack 回到 Teams（只看 Slack 就能接收與回覆） |
 
-**Client**（接 gateway 的）
+**怎麼接**（沒有包好的 client）
 
-| 路徑             | 是什麼                                        |
-| ---------------- | --------------------------------------------- |
-| `clients/python` | Python client（程式 / 常駐訂閱用，含 SSE）    |
-| `clients/mcp`    | agent 接法：gateway 原生 MCP server（`/mcp`） |
+- agent：gateway 原生的 MCP server（`/mcp`），接法與 tool 見 [`docs/mcp.md`](docs/mcp.md)。
+- 程式、常駐訂閱：直接打 `/v1`（REST）與 `/v1/events`（SSE），重連、心跳與去重怎麼處理見 [gateway README](services/TeamsGateway.Gateway/README.md)〈對外 API〉。
 
 **共用 / 編排**（不是服務，不單獨部署）
 
