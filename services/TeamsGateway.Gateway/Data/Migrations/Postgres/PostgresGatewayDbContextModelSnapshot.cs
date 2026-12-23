@@ -17,7 +17,7 @@ partial class PostgresGatewayDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223171015_AddApiKeyScopes";
+    public override string LastMigrationId => "20261223171405_AddSearchText";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -120,6 +120,9 @@ partial class PostgresGatewayDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("ReceivedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("SearchText")
+                    .HasColumnType("text");
 
                 b.Property<string>("SenderMri")
                     .HasColumnType("text");

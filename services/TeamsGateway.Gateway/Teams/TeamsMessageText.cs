@@ -32,10 +32,17 @@ internal static partial class TeamsMessageText
             parts.Add(images == 1 ? $"[image #{m.Id}]" : $"[{images} images #{m.Id}]");
         foreach (var file in Files(m))
             parts.Add($"[file: {file.Name} #{m.Id}]");
-        var text = html ? PlainText(BlockquoteRegex().Replace(content, "")) : content.Trim();
+        var text = OwnText(m);
         if (text.Length > 0)
             parts.Add(text);
         return string.Join(' ', parts);
+    }
+
+    /// <summary>這則自己寫的純文字：不含引用、圖片與附件標記。</summary>
+    internal static string OwnText(MessageDto m)
+    {
+        var content = (m.Content ?? "").ReplaceLineEndings("\n");
+        return IsHtml(m) ? PlainText(BlockquoteRegex().Replace(content, "")) : content.Trim();
     }
 
     /// <summary>

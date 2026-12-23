@@ -96,6 +96,7 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
                 ReceivedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 RawJson = rawJson,
+                SearchText = StoredMessages.SearchTextOf(dto),
             });
             if (publish)
             {
@@ -146,6 +147,7 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
                 existing.Deleted = dto.Deleted;
                 existing.UpdatedAt = DateTimeOffset.UtcNow;
                 existing.RawJson = rawJson;
+                existing.SearchText = StoredMessages.SearchTextOf(dto);
                 if (publish)
                     outgoing.Add(Record(db, new GatewayEvent(dto), rawJson));
                 result = IngestResult.Updated;

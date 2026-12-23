@@ -147,6 +147,35 @@ public static class ChatsApi
         .WithDescription("Deleting an already deleted message succeeds again. 404 if the chat has no such message. The deletion comes back on the event stream.")
         .WithTags("Chats");
 
+        // 只找存下來的（訂閱中的對話、訂閱之後加上回補的那段）；翻 Teams 上的歷史用上面的 messages
+        v1.MapGet("/messages/search", async Task<Results<Ok<MessagePage>, BadRequest<ApiError>, JsonHttpResult<ApiError>>> (
+            ClaimsPrincipal user, IDbContextFactory<GatewayDbContext> factory, CancellationToken ct,
+            string? q = null, string? chats = null, string? sender = null, DateTimeOffset? since = null, DateTimeOffset? until = null,
+            int? limit = null, string? cursor = null) =>
+        {
+            var terms = SearchText.Terms(q ?? "");
+            if (terms.Count == 0)
+                return TypedResults.BadRequest(new ApiError("q is required"));
+            if (!string.IsNullOrEmpty(cursor) && !IsDigits(cursor))
+                return TypedResults.BadRequest(new ApiError("cursor must be the nextCursor of the previous page"));
+            var access = ChatAccess.Of(user);
+            var requested = chats?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (requested?.FirstOrDefault(id => !access.Allows(id)) is { } denied)
+                return TypedResults.Json(new ApiError(ChatAccess.Denied(denied)), statusCode: StatusCodes.Status403Forbidden);
+
+            var (found, more) = await MessageSearch.FindAsync(factory, new MessageQuery(
+                terms, Math.Clamp(limit ?? 30, 1, 200), access.Narrow(requested), NullIfBlank(sender), since, until, NullIfBlank(cursor)), ct);
+            return TypedResults.Ok(new MessagePage(found.Select(StoredMessages.ToDto).ToList(), more ? found[^1].Id : null));
+        })
+        .WithSummary("Search stored messages")
+        .WithDescription(
+            "Finds messages containing every word of `q` (space separated; case- and width-insensitive substrings of the text and attachment names, quotes excluded), newest first. "
+            + "Only covers what the gateway has stored: subscribed chats, from the backfill at subscription on; deleted messages are left out. "
+            + "Narrow with `chats` (comma separated ids), `sender` (part of the name, or the MRI), `since` / `until`; `limit` is 1-200 (default 30); "
+            + "pass `nextCursor` as `cursor` for older matches.")
+        .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status403Forbidden, typeof(ApiError), ["application/json"]))
+        .WithTags("Messages");
+
         // 編輯歷史：目前版本 + 被取代的舊版本（只有訂閱對話、入庫後的訊息才有）
         v1.MapGet("/messages/{messageId}/revisions", async Task<Results<Ok<MessageRevisionsDto>, NotFound>> (
             string messageId, ClaimsPrincipal user, IDbContextFactory<GatewayDbContext> factory, CancellationToken ct) =>
@@ -191,6 +220,8 @@ public static class ChatsApi
     }
 
     private const int QuotePreviewChars = 120;
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
     internal static bool IsDigits(string s) => s.Length is > 0 and <= 19 && s.All(char.IsAsciiDigit);

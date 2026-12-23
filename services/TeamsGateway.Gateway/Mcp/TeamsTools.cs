@@ -1,12 +1,14 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Auth;
+using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Mcp;
@@ -22,6 +24,7 @@ public sealed class TeamsTools
 {
     private const int DefaultLimit = 50;
     private const int DefaultChatLimit = 30;
+    private const int DefaultSearchLimit = 30;
     // 一則（一個對話）一行大約幾十 token；壓在 client 對單次 tool 輸出的限制（Claude Code 預設 25k token）以下
     private const int MaxLimit = 200;
     private const int MaxImages = 10;
@@ -77,6 +80,39 @@ public sealed class TeamsTools
         var mris = window.Messages.SelectMany(McpText.QuotedAuthorMris).Distinct().ToList();
         var names = mris.Count == 0 ? new Dictionary<string, string>() : await people.DisplayNamesAsync(mris, ct);
         return McpText.Transcript(id, window, zone, mri => names.GetValueOrDefault(mri));
+    }
+
+    [McpServerTool(Name = "search_messages"), Description("""
+        Find messages containing all the given words, newest first, one per line: `<time> [<chat>] <sender> #<message id>: <text>` (long messages are cut around the match).
+        Matches substrings of the text and file names, ignoring case; Chinese needs no word breaks, so prefer one short distinctive term. Only covers what the gateway has stored: subscribed chats, since they were subscribed. For anything else page with read_messages.
+        If older matches were left out, the last line is `# more: before=<id>`; call again with that `before`. To see the conversation around a match, call read_messages with `since` / `until`.
+        """)]
+    public static async Task<string> SearchMessages(
+        ClaimsPrincipal? user,
+        ChatsvcClient chatsvc,
+        IDbContextFactory<GatewayDbContext> factory,
+        IOptions<GatewayOptions> options,
+        [Description("Words that must all appear, separated by spaces")] string query,
+        [Description(ChatHelp + "; omit to search every chat")] string? chat = null,
+        [Description("Only from this sender: part of the display name (optional)")] string? sender = null,
+        [Description("Only messages sent at or after this time, same formats as read_messages (optional)")] string? since = null,
+        [Description("Only messages sent before this time (optional)")] string? until = null,
+        [Description("Max messages, 1-200 (default 30); the newest ones are kept")] int limit = DefaultSearchLimit,
+        [Description("Continue from the `# more:` line of the previous result (optional)")] string? before = null,
+        [Description(TimezoneHelp)] string? timezone = null,
+        CancellationToken ct = default)
+    {
+        var zone = McpText.ParseZone(timezone ?? options.Value.McpTimeZone);
+        var terms = SearchText.Terms(query);
+        if (terms.Count == 0)
+            throw new McpException("query is empty");
+        var access = ChatAccess.Of(user);
+        string[]? chats = string.IsNullOrWhiteSpace(chat) ? null : [await CallTeams(() => chatsvc.ResolveChatAsync(chat, access.Allows, ct))];
+        var (found, more) = await MessageSearch.FindAsync(factory, new MessageQuery(
+            terms, Math.Clamp(limit, 1, MaxLimit), access.Narrow(chats), string.IsNullOrWhiteSpace(sender) ? null : sender.Trim(),
+            McpText.ParseTime(since, zone, nameof(since)), McpText.ParseTime(until, zone, nameof(until)),
+            string.IsNullOrWhiteSpace(before) ? null : before.Trim().TrimStart('#')), ct);
+        return McpText.SearchResults(found.Select(m => (m.Conversation?.Topic, StoredMessages.ToDto(m))).ToList(), more, terms, zone);
     }
 
     [McpServerTool(Name = "get_attachments"), Description(
