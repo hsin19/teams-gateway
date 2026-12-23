@@ -46,7 +46,6 @@ public sealed class AuthMonitor(
         logger.LogWarning("Teams auth failed; posting a sync-interrupted alert to {Count} channel(s)", channels.Count);
         foreach (var channel in channels)
         {
-            // 例外不能冒出去：BackgroundService 的未處理例外會讓整個 relay 停掉；一個頻道發不出去也要照發其他的
             try
             {
                 await slack.PostMessageAsync(channel, text, teamsId: null, version: null, images: [], ct);

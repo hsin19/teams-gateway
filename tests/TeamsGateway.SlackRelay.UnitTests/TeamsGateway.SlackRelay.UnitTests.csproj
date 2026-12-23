@@ -4,12 +4,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <!-- xunit v3 的測試專案要是可執行檔 -->
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\TeamsGateway.Gateway.UnitTests\FakeWebSocket.cs" Link="FakeWebSocket.cs" />
   </ItemGroup>
 
   <ItemGroup>

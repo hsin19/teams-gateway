@@ -4,7 +4,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <!-- xunit v3 的測試專案要是可執行檔 -->
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 

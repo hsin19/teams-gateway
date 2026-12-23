@@ -32,7 +32,7 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SkypeToken? _cached;
 
-    public SkypeToken? Current => _cached;
+    public SkypeToken? Current { get => _cached; internal set => _cached = value; }
 
     // Teams 認證健康：給 /v1/status，讓 relay 偵測 cookie 失效並告警
     public DateTimeOffset? LastSuccessAt { get; private set; }
@@ -97,7 +97,7 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
             LastError = null;
             return token;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested) // 呼叫端自己取消（斷線 / 關機）不算認證失敗
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             LastFailureAt = DateTimeOffset.UtcNow;
             LastError = ex.Message;

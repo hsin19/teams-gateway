@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
 using TeamsGateway.SlackRelay;
 using TeamsGateway.SlackRelay.Gateway;
+using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
@@ -125,6 +126,40 @@ public class RelayImageTests
         var text = post.GetProperty("text").GetString()!;
         Assert.Contains("_(1 image could not be forwarded)_", text);
         Assert.DoesNotContain("Attachment", text);
+    }
+
+    // 一則最多帶 10 張：超過的要講，不能默默不見
+    [Fact]
+    public async Task Images_over_the_limit_are_reported()
+    {
+        var gateway = new MediaGateway();
+        var attachments = Enumerable.Range(0, 12).Select(i => new AttachmentDto($"{i}.png", "png", $"{Preview}{i}", Share)).ToList();
+        foreach (var attachment in attachments)
+            gateway[attachment.PreviewUrl!] = (HttpStatusCode.OK, "image/png");
+
+        var post = await PostAsync(gateway, "<p>look</p>", attachments);
+
+        Assert.Contains("_(2 images could not be forwarded)_", post.GetProperty("text").GetString());
+    }
+
+    // 剛上傳的圖 Slack 可能還沒處理完（invalid_blocks）：等一下再試，一直不行就改送純文字，不能整則不見
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(int.MaxValue, false)]
+    public async Task Images_slack_is_not_ready_for_do_not_lose_the_message(int refusals, bool withImage)
+    {
+        var slack = new RecordingSlack
+        {
+            RespondToBody = (method, body) => method == "chat.postMessage" && body.TryGetProperty("blocks", out _) && refusals-- > 0
+                ? """{"ok":false,"error":"invalid_blocks"}""" : null,
+        };
+        var client = new SlackClient(new HttpClient(slack) { BaseAddress = new Uri("https://slack.com/api/") }, NullLogger<SlackClient>.Instance) { FileNotReadyDelays = [TimeSpan.Zero] };
+
+        Assert.NotNull(await client.PostMessageAsync("C1", "hi", teamsId: null, version: null, images: ["F1"], TestContext.Current.CancellationToken));
+
+        var sent = slack.Requests[^1].Body;
+        Assert.Equal(withImage, sent.TryGetProperty("blocks", out _));
+        Assert.Equal(!withImage, sent.GetProperty("text").GetString()!.Contains("could not be displayed", StringComparison.Ordinal));
     }
 
     /// <summary>轉一則 Bob 的訊息，回傳貼到 Slack 那則訊息裡 image block 引用的 Slack file id。</summary>

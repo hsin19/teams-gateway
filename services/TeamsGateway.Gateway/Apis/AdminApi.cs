@@ -50,7 +50,6 @@ public static class AdminApi
 
         admin.MapPost("/auth/refresh", async Task<Results<Ok<TokenInfo>, ProblemHttpResult>> (SkypeTokenProvider tokens, CancellationToken ct) =>
         {
-            // 一定要真的重換：GetAsync 會回快取，cookie 已經死了也照樣回 ok
             try
             {
                 var token = await tokens.RefreshAsync(ct: ct);
@@ -121,7 +120,6 @@ public static class AdminApi
                     db.Conversations.Add(new Conversation { Id = hit.Id, Topic = hit.Topic, Subscribed = true, UpdatedAt = DateTimeOffset.UtcNow });
                 else
                 {
-                    // 重新訂閱：沒追的那段期間不該當成「漏接」發給訂閱者，水位線歸零 → 回補只存不發
                     if (!conv.Subscribed)
                         conv.SyncedThrough = null;
                     conv.Subscribed = true;

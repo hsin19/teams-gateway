@@ -24,8 +24,9 @@ public sealed class TrouterClient(
     internal static readonly string ClientInfo = JsonSerializer.Serialize(
         new TrouterClientInfo("2026.39.01.1", "TeamsCDL", "", TeamsAuthConstants.ClientVersion), TeamsJsonContext.Default.TrouterClientInfo);
 
-    // 推播註冊的 ttl 是 3600s：不續約一小時後 Teams 就不再推，而連線本身還活著，keepalive 抓不到
-    private static readonly TimeSpan RenewInterval = TimeSpan.FromMinutes(40);
+    // 過期沒續約 Teams 就不再推，而連線本身還活著，keepalive 抓不到
+    private static readonly TimeSpan RegistrationTtl = TimeSpan.FromHours(1);
+    private static readonly TimeSpan RenewInterval = RegistrationTtl * 2 / 3;
 
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private int _seq;
@@ -116,7 +117,6 @@ public sealed class TrouterClient(
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
             {
-                // 格式認不得的 frame 跳過就好，不要拖垮整條連線（漏掉的訊息輪詢會補）
                 logger.LogWarning(ex, "Could not parse a Trouter frame; skipping it: {Frame}", frame.Length <= 300 ? frame : frame[..300]);
             }
         }
@@ -124,7 +124,6 @@ public sealed class TrouterClient(
 
     /// <summary>
     /// 收完一則完整的 WebSocket 訊息（可能分好幾段）再一次做 UTF-8 解碼；對方關閉回 null。
-    /// 不能每段各自解碼：ReceiveAsync 可能在任意 byte 邊界切開，中文字（3 bytes）被切到就會變成 U+FFFD 存進 DB。
     /// </summary>
     internal static async Task<string?> ReceiveTextAsync(WebSocket ws, byte[] buffer, ArrayBufferWriter<byte> message, CancellationToken ct)
     {
@@ -187,11 +186,9 @@ public sealed class TrouterClient(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // 一則推播處理失敗（內容格式不認得、DB 一時寫不進去）不能拖垮整條連線；照樣 ack，漏掉的輪詢會補
             logger.LogWarning(ex, "Handling a Trouter push failed; skipping it (polling will catch up)");
         }
 
-        // 一定要 ack，否則 Trouter 會重送
         await SendAsync(ws, "3:::" + PushAckJson(id, trouterRequest ?? ""), ct);
     }
 
@@ -212,7 +209,6 @@ public sealed class TrouterClient(
             return;
         using var envelope = JsonDocument.Parse(body);
         var env = envelope.RootElement;
-        // NewMessage 是新訊息；編輯 / 刪除可能走別的 resourceType（MessageUpdate 等），一併收，靠 version upsert 決定更新
         var resourceType = env.TryGetProperty("resourceType", out var rt) ? rt.GetString() : null;
         if (resourceType is "NewMessage" or "MessageUpdate" or "EditMessage" && env.TryGetProperty("resource", out var resource))
         {
@@ -245,10 +241,9 @@ public sealed class TrouterClient(
     /// <summary>
     /// 跟網頁版 worker 一樣註冊兩筆：一般的 <c>TeamsCDLWebWorker_2.7</c>，再加 GoldenGate 雙重註冊
     /// （<c>_2.3</c>、registrationId 加 <c>_GG</c>、productContext 空、path 無結尾斜線）。
-    /// 只有前者時只收得到自己帳號發的訊息（跨裝置同步），別人的訊息不會推來。
     /// 回傳兩筆中較差的 HTTP 狀態（都 2xx 才算成功）。
     /// </summary>
-    private async Task<int> RegisterAsync(string skypeToken, string epid, string surl, CancellationToken ct)
+    internal async Task<int> RegisterAsync(string skypeToken, string epid, string surl, CancellationToken ct)
     {
         var main = await PostRegistrationAsync(skypeToken, MainRegistration(epid, surl), ct);
         var goldenGate = await PostRegistrationAsync(skypeToken, GoldenGateRegistration(epid, surl), ct);
@@ -264,7 +259,7 @@ public sealed class TrouterClient(
         $"{epid}_GG", surl.TrimEnd('/'));
 
     private static RegistrationRequest Registration(TrouterClientDescription client, string registrationId, string path) =>
-        new(client, registrationId, NodeId: "", new RegistrationTransports([new TrouterTransport(Context: "", path, Ttl: 3600)]));
+        new(client, registrationId, NodeId: "", new RegistrationTransports([new TrouterTransport(Context: "", path, Ttl: (int)RegistrationTtl.TotalSeconds)]));
 
     private async Task<int> PostRegistrationAsync(string skypeToken, RegistrationRequest body, CancellationToken ct)
     {

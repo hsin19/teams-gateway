@@ -39,7 +39,7 @@ public sealed class ReconcileService(
         }
     }
 
-    private async Task ReconcileAllAsync(CancellationToken ct)
+    internal async Task ReconcileAllAsync(CancellationToken ct)
     {
         await using var scope = services.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<GatewayDbContext>>();
@@ -54,7 +54,6 @@ public sealed class ReconcileService(
 
         foreach (var id in ids)
         {
-            // 一個對話壞掉（例如帳號被踢出群 → 403）不能讓排在後面的對話都沒輪到
             try
             {
                 await ReconcileOneAsync(id, window, chatsvc, ingestor, metrics, ct);
@@ -71,7 +70,6 @@ public sealed class ReconcileService(
     {
         var history = await chatsvc.GetHistoryAsync(id, window, maxMessages: 1000, ct);
         var changed = 0;
-        // GetHistoryAsync 是新→舊；補回 / 重發要照時間由舊到新，Slack 才不會順序顛倒
         foreach (var item in history.OrderBy(h => h.Dto.Time))
         {
             var result = await ingestor.UpsertAsync(item.Dto, item.Raw, publish: true, ct);

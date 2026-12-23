@@ -20,7 +20,7 @@ public sealed class PollService(
     private static readonly TimeSpan Lookback = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(10);
     private const int PageSize = 30;
-    private const int MaxMessages = 100;
+    internal int MaxMessages { get; init; } = 100;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -56,7 +56,7 @@ public sealed class PollService(
     internal static bool NeedsBackfill(DateTimeOffset? syncedThrough, DateTimeOffset now) =>
         syncedThrough is not { } synced || synced < now - Lookback;
 
-    private async Task PollAllAsync(CancellationToken ct)
+    internal async Task PollAllAsync(CancellationToken ct)
     {
         await using var scope = services.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<GatewayDbContext>>();
@@ -73,7 +73,6 @@ public sealed class PollService(
         var now = DateTimeOffset.UtcNow;
         foreach (var (id, syncedThrough) in convs)
         {
-            // 一個對話壞掉（例如帳號被踢出群 → 403）不能讓排在後面的對話整輪都沒輪到
             try
             {
                 await PollOneAsync(id, syncedThrough, now, factory, chatsvc, ingestor, backfiller, metrics, ct);
@@ -106,7 +105,6 @@ public sealed class PollService(
                     id, item.Dto.Id, item.Dto.Time, item.Dto.FromName);
         }
 
-        // 抓滿上限 = 回看範圍裡最舊那段可能沒抓到，水位線不動（落後超過回看時下一輪會整段回補）
         if (recent.Count < MaxMessages)
             await Backfiller.MarkSyncedAsync(factory, id, now - Grace, ct);
     }

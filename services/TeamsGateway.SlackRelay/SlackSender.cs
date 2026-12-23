@@ -34,7 +34,7 @@ public sealed partial class SlackSender(
     private static readonly TimeSpan TopicsTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SeenEventsTtl = TimeSpan.FromMinutes(10);
 
-    // 正在送的那幾則（頻道/ts）：擋幾乎同時的兩次點擊，只看表情擋不住
+    // 正在送的那幾則（頻道/ts），擋連點
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
     // Socket Mode 沒及時 ack 會重送同一個事件
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenEvents = new();
@@ -97,7 +97,6 @@ public sealed partial class SlackSender(
             return;
         }
 
-        // 只是預覽：讀不到就用事件裡的文字，按 Send 時本來就會再讀一次
         HistoryMessage? message = null;
         try
         {
@@ -161,7 +160,7 @@ public sealed partial class SlackSender(
         {
             var bot = await tracker.BotUserIdAsync(ct) ?? throw new InvalidOperationException("Slack auth.test failed; can't tell which reactions are the bot's");
 
-            // 按 Send 時才讀內容：確認前改過的錯字照改過的送。核對作者：只能送自己寫的
+            // 按 Send 時才讀內容：確認前改過的錯字照改過的送
             HistoryMessage? message;
             try
             {
@@ -234,7 +233,6 @@ public sealed partial class SlackSender(
                 }
             }
 
-            // 先登記再送：推回來可能比 API 回應早到
             var pending = tracker.Register(clientMessageId, r.Channel, r.Ts, inThread: r.ThreadTs is not null);
             try
             {
@@ -386,10 +384,8 @@ public sealed partial class SlackSender(
         var parent = threadTs is null ? null : await slack.GetMessageAsync(channel, threadTs, null, ct);
         if (parent is { Metadata: { EventType: SlackClient.MetaEventType, EventPayload: { TeamsId: { } teamsId } payload } })
         {
-            // 別的 app（例如本機開發用的 bot）轉的：它的 metadata 不採信，也不能退回頻道的規則亂猜，使用者在 thread 裡就是要回那一則
             if (!SlackClient.IsFrom(parent, (await bot.RequireAsync(ct)).BotId))
                 return SendTarget.Fail("This thread's Teams message was relayed by another Slack app, so it can't be answered from here. Reply in Teams directly.");
-            // 對話 id 夾在 metadata 裡；缺了一樣不能照頻道的規則猜
             return payload.Chat is { } chat
                 ? new SendTarget(chat, teamsId, null)
                 : SendTarget.Fail("This thread's Teams message doesn't say which chat it came from, so it can't be answered from here. Reply in Teams directly.");

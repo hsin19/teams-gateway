@@ -18,9 +18,6 @@ public static class EventsExtensions
             builder.Services.AddHostedService(sp => sp.GetRequiredService<WebhookSink>());
         }
         builder.Services.AddSingleton<WebhookSecretProtector>();
-        // webhook 目標是訂閱者自己填的：連線時檢查 IP（擋內網 / metadata）、不走 proxy（不然檢查到的是 proxy）、不跟 redirect。
-        // 失敗重送由 WebhookSink 自己管：拿掉預設的 resilience——它的 circuit breaker 是整個 named client 共用，
-        // 一個掛掉的目標會連累其他目標
         var webhookHttp = builder.Services.AddHttpClient(WebhookSink.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30));
 #pragma warning disable EXTEXP0001 // 實驗性 API；要拿掉 ConfigureHttpClientDefaults 加的 handler 只有它
         webhookHttp.RemoveAllResilienceHandlers();

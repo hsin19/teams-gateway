@@ -8,7 +8,6 @@ namespace TeamsGateway.Gateway.Auth;
 /// 這個請求的使用者（scoped）：認證完由 <see cref="AuthExtensions.UseGatewayAuth"/> 填進來，授權與端點注入它用（ADR 0011）。
 /// 角色需要時才查：scheme 直接給的（API key、admin token）不用查；只有 email 這種「知道是誰、不知道能做什麼」的身分，
 /// 端點要求的角色它還沒有時才問 <see cref="IRoleDirectory"/>，同一個請求只問一次。
-/// 所以只要 api 的請求不會為了 admin 去查名單（之後名單放 DB 也一樣）。
 /// </summary>
 public sealed class CurrentUser(IRoleDirectory directory)
 {

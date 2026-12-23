@@ -33,7 +33,6 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             if (id is null)
                 continue;
             var tp = c.TryGetProperty("threadProperties", out var p) ? p : default;
-            // topic 是 HTML 跳脫過的（& → &amp;），不還原的話群名帶 & 的對話用名字找不到
             var topic = GetString(tp, "topic");
             result.Add(new ConversationDto(
                 id,
@@ -159,8 +158,7 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     }
 
     /// <summary>
-    /// 找一則訊息（給 MCP 看圖）。訊息 id 就是發話時間（Unix 毫秒），翻到 version 比它舊就表示不在了；
-    /// 留一分鐘餘裕，不賭 id 跟 version 用的是同一個時鐘。
+    /// 找一則訊息（給 MCP 看圖）。訊息 id 就是發話時間（Unix 毫秒），翻到 version 比它舊就表示不在了。
     /// </summary>
     public async Task<MessageDto?> FindMessageAsync(string threadId, string messageId, CancellationToken ct = default)
     {
@@ -205,7 +203,6 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
 
     public async Task<SendMessageResult> SendMessageAsync(string threadId, OutgoingMessage message, string displayName, CancellationToken ct = default)
     {
-        // 亂數而不是時間戳：同一毫秒的兩個發話不能撞號（網頁版把同一個 id 的訊息畫成一則）
         var clientMessageId = message.ClientMessageId
                               ?? Random.Shared.NextInt64(1_000_000_000_000_000_000, long.MaxValue).ToString(CultureInfo.InvariantCulture);
         var body = SendBody(message, clientMessageId, displayName);

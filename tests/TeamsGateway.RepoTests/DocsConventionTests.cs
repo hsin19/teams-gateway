@@ -24,7 +24,6 @@ public partial class DocsConventionTests
         Assert.True(unlisted.Count == 0, "Add these ADRs to the list in the root README.md (\"0001 選型、…\"): " + string.Join(", ", unlisted));
     }
 
-    // 文件裡寫的 repo 路徑要真的存在：搬檔、改名時文件跟著改，不然就是在教讀者走錯路
     [Fact]
     public void Paths_in_docs_exist()
     {
@@ -32,13 +31,15 @@ public partial class DocsConventionTests
         foreach (var doc in Repo.Files.Where(f => f.EndsWith(".md", StringComparison.Ordinal)))
         {
             var dir = Path.GetDirectoryName(doc)!;
+            // ADR 記的是當時的檔案，之後刪掉了原文也不能改（check-adr-append-only.sh）；連結還是要點得開
+            var isAdr = doc.StartsWith("docs/adr/", StringComparison.Ordinal);
             var lines = Repo.Read(doc).Split('\n');
             for (var i = 0; i < lines.Length; i++)
             {
                 foreach (Match m in CodeSpan().Matches(lines[i]))
                 {
                     var path = m.Groups[1].Value.TrimEnd('/');
-                    if (RepoPath().IsMatch(path) && !Resolves(path))
+                    if (!isAdr && RepoPath().IsMatch(path) && !Resolves(path))
                         broken.Add($"{doc}:{i + 1}: `{m.Groups[1].Value}`");
                 }
                 foreach (Match m in LinkTarget().Matches(lines[i]))
@@ -56,7 +57,6 @@ public partial class DocsConventionTests
         Assert.True(broken.Count == 0, "These paths in docs do not exist; update the doc with the file it now refers to:\n" + string.Join('\n', broken));
     }
 
-    // workflow 的 job / step 名稱、腳本印出來的字、task --list 的說明會出現在 GitHub 與終端機上：英文。註解可以用中文
     [Fact]
     public void Workflows_and_scripts_print_english()
     {

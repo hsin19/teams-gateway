@@ -126,6 +126,41 @@ public class RelayResumeTests
         Assert.Equal("T1", links.NewestTeamsId());
     }
 
+    // 來源剛啟動時靠回補的對應決定從哪則續接：先讀的話就會漏掉停機那段
+    [Fact]
+    public async Task Events_are_read_only_after_the_warmup()
+    {
+        var slack = new RecordingSlack { BeforeRespondAsync = (_, _, ct) => Task.Delay(50, ct) };
+        slack.Responses["conversations.history"] = """
+            {"ok":true,"messages":[{"ts":"1792000000.000100","text":"*Bob*:\nhi","metadata":{"event_type":"teams_relay","event_payload":{"teams_id":"T1","version":1,"chat":"19:x@thread.v2"}}}]}
+            """;
+        var links = new MessageLinks();
+        var source = new ResumePointSource(links);
+        var worker = new RelayWorker(source, RelayFakes.Slack(slack), new GatewayMediaClient(new HttpClient(), NullLogger<GatewayMediaClient>.Instance),
+            links, RelayFakes.Sends(slack, links), RelayFakes.Bot(slack), RelayFakes.Account(),
+            Options.Create(new RelayOptions { Slack = { BotToken = "xoxb-1", DefaultChannel = "C1" } }), NullLogger<RelayWorker>.Instance);
+
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Equal("T1", source.ResumedAfter);
+    }
+
+    /// <summary>沒有事件的來源：記下開始讀的那一刻會從哪則續接。</summary>
+    private sealed class ResumePointSource(MessageLinks links) : IEventSource
+    {
+        public string? ResumedAfter { get; private set; }
+
+        public bool Connected => true;
+
+        public async IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            ResumedAfter = links.NewestTeamsId();
+            await Task.CompletedTask;
+            yield break;
+        }
+    }
+
     private static Dictionary<string, string> Routes => new() { ["19:x@thread.v2"] = "C1" };
 
     private static (RelayWorker Worker, MessageLinks Links, RecordingSlack Slack) Worker()

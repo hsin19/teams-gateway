@@ -104,6 +104,18 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.NotEqual(etag, fresh.Headers.ETag);
     }
 
+    // * 是「有任何版本就好」：回 304 的話，從沒拿過內容的人會拿到空的
+    [Fact]
+    public async Task Wildcard_if_none_match_still_gets_the_document()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/openapi/v1.json");
+        request.Headers.TryAddWithoutValidation("If-None-Match", "*");
+
+        using var response = await fx.CreateClient().SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     // Scalar 內建的 JS 自己已經帶 no-cache + ETag，不該被覆寫；非文件端點不該帶 public 快取
     [Fact]
     public async Task Cache_control_preserves_scalar_assets_and_skips_non_doc_endpoints()

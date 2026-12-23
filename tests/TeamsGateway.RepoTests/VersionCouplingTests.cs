@@ -11,7 +11,6 @@ public partial class VersionCouplingTests
 {
     private const string ReleaseWorkflow = ".github/workflows/release.yml";
 
-    // 目標 framework、SDK、relay 的 AOT 編譯 image 是同一個 .NET
     [Fact]
     public void Dotnet_version_is_the_same_everywhere()
     {
@@ -21,7 +20,6 @@ public partial class VersionCouplingTests
             [("Directory.Build.props TargetFramework", framework), ("global.json sdk", MajorMinor(Sdk())), .. AotImages().Select(i => ($"{i.Where} sdk image", i.Dotnet))]);
     }
 
-    // TFM 只寫在 Directory.Build.props：專案自己再寫一次，升級時就會漏
     [Fact]
     public void Projects_inherit_the_target_framework()
     {

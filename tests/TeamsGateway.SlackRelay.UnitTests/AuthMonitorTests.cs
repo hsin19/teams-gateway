@@ -27,6 +27,16 @@ public class AuthMonitorTests
         Assert.Equal(2, slack.Calls);
     }
 
+    // gateway 連不上是另一種問題：當成認證失效的話，重啟 gateway 就會誤發「Teams 同步中斷」
+    [Fact]
+    public async Task Unreachable_gateway_is_unknown_not_failed()
+    {
+        var gateway = new FakeGateway { RespondAsync = (_, _) => throw new HttpRequestException("gateway unreachable") };
+        var status = new GatewayStatusClient(RelayFakes.Gateway(gateway), NullLogger<GatewayStatusClient>.Instance);
+
+        Assert.Null(await status.IsTeamsAuthOkAsync(TestContext.Current.CancellationToken));
+    }
+
     /// <summary>第一個請求丟網路錯誤，之後回成功。</summary>
     private sealed class FailFirstSlack : HttpMessageHandler
     {

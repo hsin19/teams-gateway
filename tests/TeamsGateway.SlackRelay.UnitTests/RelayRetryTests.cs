@@ -53,6 +53,19 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
+    // 429 的 body 不一定是 JSON：先看狀態碼，不能死在解析上、被當成一般錯誤耗掉重試次數
+    [Fact]
+    public async Task Rate_limit_without_a_json_body_does_not_use_up_retries()
+    {
+        var html = (HttpStatusCode.TooManyRequests, "<html>slow down</html>");
+        var slack = new ScriptedSlack(html, html, html, Ok);
+        var (worker, links) = Worker(slack);
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
+    }
+
     // 限流一定會過去：等多久照 Slack 說的，不算重試次數（一般錯誤只重試兩次，限流連來三次也要撐過去）
     [Fact]
     public async Task Rate_limit_does_not_use_up_retries()

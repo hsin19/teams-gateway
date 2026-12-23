@@ -56,6 +56,31 @@ public class RelayFromSelfTests
         Assert.False(Payload(slack, "chat.postMessage", 1).TryGetProperty("from_self", out _));
     }
 
+    // 顯示名稱是對方自己取的：不跳脫的話，取名叫 <!channel> 就能通知整個頻道
+    [Fact]
+    public async Task Sender_names_cannot_inject_slack_syntax()
+    {
+        var (worker, slack, _) = Build(GatewayKnowing(Account));
+
+        await worker.RelayWithRetryAsync(Message("1792640000000", "8:live:bob", "<!channel>"), Routes, null, TestContext.Current.CancellationToken);
+
+        var text = slack.Requests.Single(r => r.Method == "chat.postMessage").Body.GetProperty("text").GetString();
+        Assert.StartsWith("*&lt;!channel&gt;*:", text);
+    }
+
+    // chat.update 沒帶 blocks 時 Slack 會留著舊的：沒圖的新版要明確送空陣列，不然舊圖一直在
+    [Fact]
+    public async Task Edits_without_images_clear_the_old_ones()
+    {
+        var (worker, slack, _) = Build(GatewayKnowing(Account));
+        var ct = TestContext.Current.CancellationToken;
+
+        await worker.RelayWithRetryAsync(Message("1792640000000", "8:live:bob", "Bob"), Routes, null, ct);
+        await worker.RelayWithRetryAsync(Message("1792640000000", "8:live:bob", "Bob", version: 1792640009000, edited: true) with { Content = "bye" }, Routes, null, ct);
+
+        Assert.Equal(0, slack.Requests.Single(r => r.Method == "chat.update").Body.GetProperty("blocks").GetArrayLength());
+    }
+
     // 原地更新時 metadata 整份重寫，不帶的話標記就掉了
     [Fact]
     public async Task Edits_of_the_gateway_account_messages_stay_marked()

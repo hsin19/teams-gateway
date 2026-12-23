@@ -239,6 +239,30 @@ public partial class SlackSenderTests
         Assert.Contains("gone", Responses(s)[^1].GetProperty("text").GetString());
     }
 
+    // thread 整個不在了也是被刪掉，跟「Slack 一時讀不到」不一樣：後者才該叫人重試
+    [Fact]
+    public async Task Message_in_a_deleted_thread_is_reported_as_gone()
+    {
+        var s = Create();
+        s.Slack.Respond = uri => uri.AbsolutePath.EndsWith("conversations.replies", StringComparison.Ordinal) ? """{"ok":false,"error":"thread_not_found"}""" : null;
+
+        await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|{ThreadTs}"), Ct);
+
+        Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
+        Assert.Contains("gone", Responses(s)[^1].GetProperty("text").GetString());
+    }
+
+    // 白名單裡的人按的，但那則是別人寫的：不能用他的名義送出去
+    [Fact]
+    public async Task Message_written_by_someone_else_is_not_sent()
+    {
+        var s = Create(message: Message().Replace("\"user\":\"UME\"", "\"user\":\"UOTHER\"", StringComparison.Ordinal));
+
+        await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|"), Ct);
+
+        Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
+    }
+
     // 已經有 bot 的已送出表情（連點、重送事件）：不再送
     [Fact]
     public async Task Already_sent_message_is_not_sent_again()
@@ -448,6 +472,42 @@ public partial class SlackSenderTests
         var sending = Responses(s).Single(r => r.TryGetProperty("text", out var text) && text.GetString() == "Sending to Teams…");
         var button = sending.GetProperty("blocks")[1].GetProperty("elements")[0];
         Assert.Equal(("retry", "Check again"), (button.GetProperty("action_id").GetString(), button.GetProperty("text").GetProperty("text").GetString()));
+    }
+
+    // 推回來可能比 API 回應早到：那時就要認得是自己發的，不然 Slack 上會多貼一則
+    [Fact]
+    public async Task Echo_that_arrives_before_the_response_is_not_reposted()
+    {
+        var s = Create();
+        s.Gateway.RespondAsync = async (request, ct) =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return null;
+            await s.Worker.RelayWithRetryAsync(
+                new MessageDto(TeamsId, Chat, "8:me", "Me", "RichText/Html", "<p>hello</p>", 1,
+                    DateTimeOffset.FromUnixTimeSeconds(1729834597), long.Parse(TeamsId), ClientMessageId: ClientMessageId),
+                new Dictionary<string, string> { [Chat] = "C1" }, null, ct);
+            return null;
+        };
+
+        await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|"), Ct);
+
+        Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postMessage");
+    }
+
+    // 連點 Send：兩次都在按上 ⏳ 之前讀到那則，只看表情擋不住，Teams 上就變兩則
+    [Fact]
+    public async Task Double_click_sends_once()
+    {
+        var s = Create();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Slack.BeforeRespondAsync = (method, _, ct) => method == "conversations.history" ? release.Task.WaitAsync(ct) : Task.CompletedTask;
+
+        var clicks = Enumerable.Range(0, 2).Select(_ => s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|"), Ct)).ToList();
+        release.SetResult();
+        await Task.WhenAll(clicks);
+
+        Assert.Single(s.Gateway.Requests, r => r.Method == "POST");
     }
 
     // thread 裡發的：推回來（送到了）但換表情失敗，發話那邊的查詢又查不到：不能標失敗、說可以重送

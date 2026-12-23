@@ -100,7 +100,7 @@ jobs:
           -p:ContainerImageTag=smoke
           -p:Version=${{ needs.meta.outputs.version }}
 
-      # Native AOT 在 AOT 版的 SDK image 裡編（clang 等工具鏈都在裡面），跟本機出 image 的做法一樣（見 AGENTS.md）
+      # Native AOT 在 AOT 版的 SDK image 裡編（clang 等工具鏈都在裡面），跟本機出 image 的做法一樣（見 services/TeamsGateway.SlackRelay/README.md〈Native AOT〉）
       - name: Build AOT image into local Docker
         if: ${{ matrix.app.aot }}
         run: |

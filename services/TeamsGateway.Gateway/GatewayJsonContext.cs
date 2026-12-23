@@ -6,7 +6,6 @@ namespace TeamsGateway.Gateway;
 
 /// <summary>
 /// gateway 自己（非 wire contract）的 API 型別的 source-gen context，排在 <c>ContractsJsonContext</c> 後面。
-/// 新增端點的 request / response 型別要加進來；functional test 關掉了 reflection 序列化，漏加會直接失敗。
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(CreateApiKeyRequest))]

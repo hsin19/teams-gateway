@@ -10,6 +10,18 @@ public class SendTrackerTests
     private const string ClientMessageId = "1729834567123456";
     private static readonly DateTimeOffset SentAt = DateTimeOffset.FromUnixTimeSeconds(1729834567);
 
+    // 先按新的再拿掉舊的：中間失敗時至少還帶著一個狀態，重啟後才認得出這則送過
+    [Fact]
+    public async Task Failing_a_send_adds_the_warning_before_removing_the_hourglass()
+    {
+        var (tracker, slack, _) = Tracker();
+        var send = tracker.Register(ClientMessageId, "C1", Ts, inThread: false);
+
+        await tracker.TryMarkFailedAsync(send, ClientMessageId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["reactions.add", "reactions.remove"], slack.Requests.Select(r => r.Method));
+    }
+
     private const string AuthTest = """{"ok":true,"user_id":"UBOT"}""";
 
     [Fact]

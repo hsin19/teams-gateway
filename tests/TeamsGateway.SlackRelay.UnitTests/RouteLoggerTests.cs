@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
@@ -68,4 +70,19 @@ public class RouteLoggerTests
 
     private static SlackClient Client(RecordingSlack slack) =>
         new(new HttpClient(slack) { BaseAddress = new Uri("https://slack.com/api/") }, NullLogger<SlackClient>.Instance);
+
+    // 只是印 log：查名稱失敗的例外冒出去，BackgroundService 掛掉會把整個 relay 停掉
+    [Fact]
+    public async Task Failing_lookup_does_not_fault_the_service()
+    {
+        var slack = new RecordingSlack { Respond = _ => throw new HttpRequestException("Slack unreachable") };
+        var logger = new RouteLogger(
+            new GatewayStatusClient(RelayFakes.Gateway(new FakeGateway()), NullLogger<GatewayStatusClient>.Instance), Client(slack),
+            Options.Create(new RelayOptions { Slack = { DefaultChannel = "C1" } }), NullLogger<RouteLogger>.Instance);
+
+        await logger.StartAsync(TestContext.Current.CancellationToken);
+        await logger.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(slack.Requests);
+    }
 }

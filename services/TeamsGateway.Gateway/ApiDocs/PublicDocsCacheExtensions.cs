@@ -68,7 +68,6 @@ public static class PublicDocsCacheExtensions
             return false;
         foreach (var tag in request.GetTypedHeaders().IfNoneMatch)
         {
-            // 不處理萬用字元 *（避免在進 endpoint 前把 404 誤判成 304）；只比對本 build 曾發過的具體 ETag
             if (!tag.Equals(EntityTagHeaderValue.Any) && tag.Compare(etag, useStrongComparison: false))
                 return true;
         }
