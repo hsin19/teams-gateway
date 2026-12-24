@@ -59,6 +59,32 @@ public class AuthTests
         Assert.Equal(0, directory.Calls);
     }
 
+    // 之後加新的認證方式忘了講能碰哪些對話：要用不了，不能變成全部看得到
+    [Fact]
+    public void Identity_that_does_not_say_which_chats_can_access_none()
+    {
+        var access = ChatAccess.Of(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, GatewayRoles.Api)], "test")));
+
+        Assert.True(access.Restricted);
+        Assert.False(access.Allows("19:a@thread.v2"));
+        Assert.Empty(access.Narrow(null)!);
+    }
+
+    [Fact]
+    public void Chat_access_follows_the_list_the_key_was_created_with()
+    {
+        var (all, one, none) = (Access(null), Access(["19:a@thread.v2"]), Access([]));
+
+        Assert.False(all.Restricted);
+        Assert.Null(all.Narrow(null));
+        Assert.Equal(["19:b@thread.v2"], all.Narrow(["19:b@thread.v2"])!);
+        Assert.Equal(["19:a@thread.v2"], one.Narrow(null)!);
+        Assert.Equal(["19:a@thread.v2"], one.Narrow(["19:a@thread.v2", "19:b@thread.v2"])!);
+        Assert.False(none.Allows("19:a@thread.v2"));
+    }
+
+    private static ChatAccess Access(string[]? chats) => ChatAccess.Of(new ClaimsPrincipal(new ClaimsIdentity(ChatAccess.ClaimsFor(chats), "test")));
+
     private static CurrentUser User(IRoleDirectory directory, params Claim[] claims)
     {
         var user = new CurrentUser(directory);
