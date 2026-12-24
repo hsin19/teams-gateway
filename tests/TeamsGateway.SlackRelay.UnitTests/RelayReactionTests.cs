@@ -212,7 +212,7 @@ public class RelayReactionTests
         links.Remember(MessageId, "C1", "111.222", "*Bob*:\nhello", long.Parse(MessageId), byBot: byBot);
         var options = new RelayOptions { Slack = { SentEmoji = sentEmoji } };
         var worker = new RelayWorker(
-            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), new MessageLinks(), NullLogger<SseEventSource>.Instance),
+            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), NullLogger<SseEventSource>.Instance),
             new SlackClient(new HttpClient(slack) { BaseAddress = new Uri("https://slack.com/api/") }, NullLogger<SlackClient>.Instance),
             new GatewayMediaClient(new HttpClient(), NullLogger<GatewayMediaClient>.Instance),
             links,

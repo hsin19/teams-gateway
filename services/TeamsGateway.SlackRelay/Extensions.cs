@@ -55,7 +55,7 @@ public static class Extensions
         builder.Services.AddHostedService<RelayWorker>();
 
         // Slack → Teams 發話（ADR 0012）：沒設 Relay:Slack:AppToken 時 Socket Mode 不連，其他照常
-        builder.Services.AddSingleton<SlackSender>();
+        builder.Services.AddSingleton<ISlackEnvelopeHandler, SlackSender>();
         builder.Services.AddSingleton<SlackSocketMode>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<SlackSocketMode>());
         builder.Services.AddSingleton<ISlackSocket>(sp => sp.GetRequiredService<SlackSocketMode>());

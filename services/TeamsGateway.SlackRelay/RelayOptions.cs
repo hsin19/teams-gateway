@@ -3,7 +3,7 @@ namespace TeamsGateway.SlackRelay;
 /// <summary>綁 <c>Relay</c> 設定區。secret（gateway API key、Slack bot token）走 env / user-secrets，不進 appsettings。</summary>
 public sealed class RelayOptions
 {
-    /// <summary>收事件的來源（ADR 0006，<see cref="IEventSource"/>）：目前只有 <c>Sse</c>（gateway 的 <c>/v1/events</c>）。</summary>
+    /// <summary>收事件的來源（ADR 0006，<c>IEventSource</c>）：目前只有 <c>Sse</c>（gateway 的 <c>/v1/events</c>）。</summary>
     public string Source { get; set; } = "Sse";
 
     public GatewaySettings Gateway { get; set; } = new();
@@ -42,11 +42,13 @@ public sealed class RelayOptions
         /// <summary>能用 gateway 綁的 Teams 帳號說話的 Slack user id。空的 = 誰都不能發。</summary>
         public List<string> Senders { get; set; } = [];
 
+        public const string DefaultSentEmoji = "outbox_tray";
+
         /// <summary>
         /// 送到 Teams 後 bot 在那則另外按的顯示用表情（不含冒號）。不管設什麼，固定的 <c>outbox_tray</c> 都會按上（防重送靠它）；
         /// 自訂表情要先手動上傳，Slack 不認得這個名稱時只留 <c>outbox_tray</c>。
         /// </summary>
-        public string SentEmoji { get; set; } = SendTracker.DefaultSentEmoji;
+        public string SentEmoji { get; set; } = DefaultSentEmoji;
     }
 
     public sealed class ChannelRoute
@@ -55,7 +57,7 @@ public sealed class RelayOptions
         public string Chat { get; set; } = "";
         /// <summary>
         /// Slack 頻道 id（<c>C…</c>）。只能用 id：除了發新訊息，原地更新、按表情、讀歷史都只認 id；
-        /// 頻道改名 id 也不變。對應的名稱看啟動時 <see cref="RouteLogger"/> 印的 log。
+        /// 頻道改名 id 也不變。對應的名稱看啟動時 <c>RouteLogger</c> 印的 log。
         /// </summary>
         public string Channel { get; set; } = "";
     }

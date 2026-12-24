@@ -13,6 +13,7 @@ public class GatewaySendClientTests
 {
     // clientMessageId = Slack ts 1729834567.123456；送出不可能早於這個時間減掉時鐘誤差
     private const string ClientMessageId = "1729834567123456";
+    private static readonly DateTimeOffset? NotBefore = SendTracker.EarliestSend(ClientMessageId);
     private const long Recent = 1729834600000;  // Slack 訊息之後
     private const long Older = 1729000000000;   // Slack 訊息之前好幾天
 
@@ -26,7 +27,7 @@ public class GatewaySendClientTests
             Page([Message("m1", Recent)], "https://teams.microsoft.com/page?token=a%2Bb"),
             Page([Message("teams-id", Recent, ClientMessageId)]));
 
-        Assert.Equal("teams-id", await Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        Assert.Equal("teams-id", (await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct))?.Id);
         Assert.Equal(2, gateway.Requests.Count);
         Assert.Contains("limit=200", gateway.Requests[0]);
         Assert.Contains("cursor=https%3A%2F%2Fteams.microsoft.com%2Fpage%3Ftoken%3Da%252Bb", gateway.Requests[1]);
@@ -40,7 +41,7 @@ public class GatewaySendClientTests
             Page([Message("m1", Recent), Message("m0", Older)], "c1"),
             Page([Message("teams-id", Older, ClientMessageId)]));
 
-        Assert.Null(await Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        Assert.Null(await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct));
         Assert.Single(gateway.Requests);
     }
 
@@ -52,7 +53,7 @@ public class GatewaySendClientTests
     {
         var gateway = new PagedGateway(Page([Message("m1", version)], "c1"), Page([Message("teams-id", version, ClientMessageId)]));
 
-        Assert.Equal("teams-id", await Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        Assert.Equal("teams-id", (await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct))?.Id);
         Assert.Equal(2, gateway.Requests.Count);
     }
 
@@ -62,7 +63,7 @@ public class GatewaySendClientTests
     {
         var gateway = new PagedGateway(Page([Message("m1", 0)], "c1"), Page([Message("teams-id", Recent, ClientMessageId)]));
 
-        Assert.Equal("teams-id", await Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        Assert.Equal("teams-id", (await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct))?.Id);
     }
 
     // 空頁就是對話開頭（跟 gateway 自己翻頁的規則一樣），就算還帶著游標
@@ -71,7 +72,7 @@ public class GatewaySendClientTests
     {
         var gateway = new PagedGateway(Page([], "c1"), Page([Message("teams-id", Recent, ClientMessageId)]));
 
-        Assert.Null(await Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        Assert.Null(await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct));
         Assert.Single(gateway.Requests);
     }
 
@@ -81,7 +82,7 @@ public class GatewaySendClientTests
     {
         var gateway = new PagedGateway(Page([Message("m1", Recent)], "same"), Page([Message("m2", Recent)], "same"));
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct));
     }
 
     // 翻到上限還沒到 Slack 訊息寫下的時間：一樣是查不完
@@ -90,7 +91,7 @@ public class GatewaySendClientTests
     {
         var gateway = new PagedGateway(index => Page([Message($"m{index}", Recent)], $"c{index}"));
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => Client(gateway).FindSentAsync("chat", ClientMessageId, Ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct));
         Assert.Equal(GatewaySendClient.MaxSearchPages, gateway.Requests.Count);
     }
 

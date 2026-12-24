@@ -10,16 +10,14 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 /// <summary>SSE source（ADR 0006）：游標、續接、重連都在這裡，worker 拿到的是一條不會斷的串流。</summary>
 public class SseEventSourceTests
 {
-    // 剛啟動沒有序號：從 Slack 上最後一則轉過的訊息之後續接
+    // 剛啟動沒有序號：從呼叫端給的那則之後續接
     [Fact]
-    public async Task First_connect_resumes_after_the_newest_relayed_message()
+    public async Task First_connect_resumes_after_the_given_message()
     {
         var gateway = new ScriptedGateway(Event("7", "100"));
-        var links = new MessageLinks();
-        links.Remember("T1", "C1", "1792000000.000100", "*Bob*:\nhi", 1);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-        await foreach (var _ in Source(gateway, links).ReadAsync(["19:x@thread.v2"], cts.Token))
+        await foreach (var _ in Source(gateway).ReadAsync(["19:x@thread.v2"], "T1", cts.Token))
             break;
 
         var first = gateway.Requests.Single();
@@ -36,7 +34,7 @@ public class SseEventSourceTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
         var ids = new List<string?>();
-        await foreach (var evt in Source(gateway, new MessageLinks()).ReadAsync(null, cts.Token))
+        await foreach (var evt in Source(gateway).ReadAsync(null, "T1", cts.Token))
         {
             ids.Add(evt.Id);
             if (ids.Count == 3)
@@ -49,9 +47,9 @@ public class SseEventSourceTests
         Assert.Null(reconnect.AfterMessage); // 有序號就不再用 afterMessage
     }
 
-    private static SseEventSource Source(ScriptedGateway gateway, MessageLinks links) =>
+    private static SseEventSource Source(ScriptedGateway gateway) =>
         new(new GatewayEventStream(new HttpClient(gateway) { BaseAddress = new Uri("http://localhost") }, NullLogger<GatewayEventStream>.Instance),
-            links, NullLogger<SseEventSource>.Instance)
+            NullLogger<SseEventSource>.Instance)
         {
             FirstBackoff = TimeSpan.FromMilliseconds(10),
         };

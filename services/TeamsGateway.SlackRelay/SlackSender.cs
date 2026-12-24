@@ -22,7 +22,7 @@ public sealed partial class SlackSender(
     SendTracker tracker,
     SlackBotIdentity bot,
     IOptions<RelayOptions> options,
-    ILogger<SlackSender> logger)
+    ILogger<SlackSender> logger) : ISlackEnvelopeHandler
 {
     internal const string SendAction = "send";
     internal const string CancelAction = "cancel";
@@ -40,7 +40,7 @@ public sealed partial class SlackSender(
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenEvents = new();
     private (IReadOnlyDictionary<string, string?> Topics, DateTimeOffset At)? _topics;
 
-    internal async Task HandleAsync(SocketEnvelope envelope, CancellationToken ct)
+    public async Task HandleAsync(SocketEnvelope envelope, CancellationToken ct)
     {
         try
         {
@@ -226,7 +226,7 @@ public sealed partial class SlackSender(
                 string? earlier;
                 try
                 {
-                    earlier = await gateway.FindSentAsync(target.Chat!, clientMessageId, ct);
+                    earlier = (await FindSentAsync(target.Chat!, r.Ts, ct))?.Id;
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -264,8 +264,8 @@ public sealed partial class SlackSender(
                 await Task.Delay(VerifyDelay, ct);
                 try
                 {
-                    if (await gateway.FindSentAsync(target.Chat!, clientMessageId, ct) is { } found)
-                        outcome = new SendOutcome(SendStatus.Sent, found, null);
+                    if (await FindSentAsync(target.Chat!, r.Ts, ct) is { } found)
+                        outcome = new SendOutcome(SendStatus.Sent, found.Id, null);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -404,8 +404,8 @@ public sealed partial class SlackSender(
         if (parent is { BotId: null, Ts: { } parentTs } && routed is [var sentTo]
             && tracker.IsSent(parent, (await bot.RequireAsync(ct)).UserId))
         {
-            return await gateway.FindSentAsync(sentTo, SendTracker.ClientMessageId(parentTs), ct) is { } sentId
-                ? new SendTarget(sentTo, sentId, null)
+            return await FindSentAsync(sentTo, parentTs, ct) is { } sent
+                ? new SendTarget(sentTo, sent.Id, null)
                 : SendTarget.Fail("Couldn't find this thread's message in Teams (deleted there?), so it can't be quoted. Reply in Teams directly.");
         }
         return routed switch
@@ -416,6 +416,13 @@ public sealed partial class SlackSender(
         };
     }
 
+    /// <summary>從這則 Slack 訊息（<paramref name="ts"/>）送出去、在 Teams 上的那則；確定沒有回 null，查不完丟例外。只翻到它寫下的時間，不翻完整個對話。</summary>
+    private Task<MessageDto?> FindSentAsync(string chat, string ts, CancellationToken ct)
+    {
+        var clientMessageId = SendTracker.ClientMessageId(ts);
+        return gateway.FindSentAsync(chat, clientMessageId, SendTracker.EarliestSend(clientMessageId), ct);
+    }
+
     /// <summary>
     /// 這個頻道收哪些 Teams 對話。有 Routes 時只看 Routes（DefaultChannel 用不到）；
     /// 沒有 Routes 而這是 DefaultChannel 時所有對話都進來，回 null（= 不知道送哪個）。
@@ -423,7 +430,7 @@ public sealed partial class SlackSender(
     private IReadOnlyList<string>? ChatsFor(string channel)
     {
         var slackOptions = options.Value.Slack;
-        var routes = RelayWorker.BuildRoutes(slackOptions.Routes, NullLogger.Instance);
+        var routes = RouteTable.Build(slackOptions.Routes, NullLogger.Instance);
         if (routes.Count > 0)
             return routes.Where(r => r.Value == channel).Select(r => r.Key).ToList();
         return channel == slackOptions.DefaultChannel ? null : [];

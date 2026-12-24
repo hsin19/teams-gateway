@@ -14,7 +14,7 @@ namespace TeamsGateway.SlackRelay;
 /// </summary>
 public sealed class SendTracker(SlackClient slack, SlackBotIdentity bot, MessageLinks links, IOptions<RelayOptions> options, ILogger<SendTracker> logger)
 {
-    public const string DefaultSentEmoji = "outbox_tray";
+    private const string DefaultSentEmoji = RelayOptions.SlackSettings.DefaultSentEmoji;
     internal const string SendingEmoji = "hourglass_flowing_sand";
     internal const string FailedEmoji = "warning";
 

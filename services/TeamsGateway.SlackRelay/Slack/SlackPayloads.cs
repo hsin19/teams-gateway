@@ -126,7 +126,7 @@ internal sealed record ConnectionsOpenResponse(bool Ok, string? Url, string? Err
 /// Socket Mode 收到的一則：<c>hello</c>、<c>disconnect</c>（<c>Reason</c>），或要 ack 的 <c>events_api</c> / <c>interactive</c>
 /// （<c>Payload</c> 分別是 <see cref="EventCallback"/> / <see cref="BlockActionsPayload"/>）。
 /// </summary>
-internal sealed record SocketEnvelope(string? Type, string? EnvelopeId = null, JsonElement? Payload = null, string? Reason = null, int? RetryAttempt = null);
+public sealed record SocketEnvelope(string? Type, string? EnvelopeId = null, JsonElement? Payload = null, string? Reason = null, int? RetryAttempt = null);
 
 internal sealed record SocketAck(string EnvelopeId);
 

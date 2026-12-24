@@ -19,7 +19,7 @@ public sealed class RouteLogger(
     {
         var opts = options.Value;
         // 路由不完整 / 重複的警告 RelayWorker 會記，這裡不重複
-        var routes = RelayWorker.BuildRoutes(opts.Slack.Routes, NullLogger.Instance);
+        var routes = RouteTable.Build(opts.Slack.Routes, NullLogger.Instance);
         if (routes.Count == 0 && opts.Slack.DefaultChannel is null)
             return; // RelayWorker 會記 error、不啟動
 

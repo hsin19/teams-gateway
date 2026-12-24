@@ -217,9 +217,7 @@ public sealed partial class SlackSender
     private async Task<(SendTarget Target, MessageDto? Sent)> FindSentFromSlackAsync(MessageRef r, CancellationToken ct)
     {
         var target = await ResolveTargetAsync(r.Channel, r.ThreadTs, ct);
-        return target.Error is not null
-            ? (target, null)
-            : (target, await gateway.FindSentMessageAsync(target.Chat!, SendTracker.ClientMessageId(r.Ts), ct));
+        return target.Error is not null ? (target, null) : (target, await FindSentAsync(target.Chat!, r.Ts, ct));
     }
 
     private async Task<string?> FindInTeamsQuietlyAsync(MessageRef r, CancellationToken ct)

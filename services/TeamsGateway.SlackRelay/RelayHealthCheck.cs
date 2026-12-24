@@ -18,8 +18,8 @@ public sealed class RelayHealthCheck(IEventSource source, ISlackSocket socket, I
     {
         var slack = options.Value.Slack;
         // 路由不完整的警告 worker 啟動時記過了，這裡每次探測都算一次，不再記
-        var routes = RelayWorker.BuildRoutes(slack.Routes, NullLogger.Instance);
-        var result = !RelayWorker.HasDestination(slack, routes)
+        var routes = RouteTable.Build(slack.Routes, NullLogger.Instance);
+        var result = !RouteTable.HasDestination(slack, routes)
             ? HealthCheckResult.Unhealthy("Relay:Slack:BotToken or a channel is not configured; the relay is not relaying")
             : !source.Connected
                 ? HealthCheckResult.Unhealthy("Not connected to the event source (gateway)")

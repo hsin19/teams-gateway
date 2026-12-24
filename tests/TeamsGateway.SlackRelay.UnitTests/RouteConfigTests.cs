@@ -11,7 +11,7 @@ public class RouteConfigTests
     [Fact]
     public void Duplicate_chat_uses_the_last_route()
     {
-        var routes = RelayWorker.BuildRoutes([Route("19:a", "C1"), Route("19:b", "C2"), Route("19:a", "C3")], NullLogger.Instance);
+        var routes = RouteTable.Build([Route("19:a", "C1"), Route("19:b", "C2"), Route("19:a", "C3")], NullLogger.Instance);
 
         Assert.Equal(new Dictionary<string, string> { ["19:a"] = "C3", ["19:b"] = "C2" }, routes);
     }
@@ -19,7 +19,7 @@ public class RouteConfigTests
     [Fact]
     public void Incomplete_routes_are_skipped()
     {
-        var routes = RelayWorker.BuildRoutes([Route("", "C1"), Route("19:a", " "), Route("19:b", "C2")], NullLogger.Instance);
+        var routes = RouteTable.Build([Route("", "C1"), Route("19:a", " "), Route("19:b", "C2")], NullLogger.Instance);
 
         Assert.Equal(new Dictionary<string, string> { ["19:b"] = "C2" }, routes);
     }

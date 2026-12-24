@@ -181,7 +181,7 @@ public class RelayImageTests
         slack.Responses["files.getUploadURLExternal"] = """{"ok":true,"upload_url":"https://files.slack.test/upload/F1","file_id":"F1"}""";
         var links = new MessageLinks();
         var worker = new RelayWorker(
-            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), new MessageLinks(), NullLogger<SseEventSource>.Instance),
+            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), NullLogger<SseEventSource>.Instance),
             RelayFakes.Slack(slack),
             new GatewayMediaClient(new HttpClient(gateway) { BaseAddress = new Uri("http://gateway.test") }, NullLogger<GatewayMediaClient>.Instance),
             links,

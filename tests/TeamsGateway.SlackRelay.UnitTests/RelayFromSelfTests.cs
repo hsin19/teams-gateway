@@ -22,7 +22,7 @@ public class RelayFromSelfTests
         var slack = new RecordingSlack();
         var links = new MessageLinks();
         var worker = new RelayWorker(
-            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), new MessageLinks(), NullLogger<SseEventSource>.Instance),
+            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), NullLogger<SseEventSource>.Instance),
             RelayFakes.Slack(slack),
             new GatewayMediaClient(new HttpClient(), NullLogger<GatewayMediaClient>.Instance),
             links,

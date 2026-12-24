@@ -68,7 +68,7 @@ public class RelayHealthCheckTests
     {
         public bool Connected => connected;
 
-        public IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, CancellationToken ct) =>
+        public IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, string? resumeAfter, CancellationToken ct) =>
             throw new NotSupportedException();
     }
 
