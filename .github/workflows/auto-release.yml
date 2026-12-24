@@ -2,8 +2,7 @@ name: Auto Release
 
 # 每天看 main 上一版之後有什麼：有 fix 當天就發，其他的等離上次發版滿 7 天再一起發（規則在 tools/next-version.sh）。
 # 檢查和 build 都過了 release.yml 才打 tag、再推正式版本號：打 tag 前失敗，隔天會再試一次；打 tag 後失敗，重跑失敗的 job。
-# 台北 14:17（cron 是 UTC）：失敗時有人在、可以馬上重跑，也避開美國的上班時間；
-# 離部署端 02:00（台北）開升版 PR 還有半天，發現有問題來得及處理。
+# 台北 14:17（cron 是 UTC），錯開尖峰。
 on:
   schedule:
     - cron: '17 6 * * *'

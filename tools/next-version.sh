@@ -5,6 +5,7 @@
 #   有 fix                         馬上發
 #   其他（feat、chore、refactor…） 離上次發版滿 7 天才發，加 --all 就不等
 #   只有 docs、test、ci、style     不發：image 不會變
+# squash merge 的標題是 PR 的標題，原本的 commit 列在內文（「* fix: …」），兩邊都看。
 # 要發就是全部一起發：裡面有 feat 升 minor，否則升 patch。
 # 有 breaking change 就失敗：major 由人決定，自己打 tag（要用 git tag -a，見下面）。
 #
@@ -47,23 +48,32 @@ fix=0 feat=0 other=0 breaking=0
 commits=$(git log --no-merges --format='%H%x1f%ae%x1f%s' "refs/tags/$last..HEAD")
 while IFS=$'\x1f' read -r sha author subject; do
   [[ -n $sha ]] || continue
-  type='' bang=''
-  if [[ $subject =~ $TYPE_RE ]]; then
-    type=${BASH_REMATCH[1]} bang=${BASH_REMATCH[3]}
-  elif [[ $author == *dependabot* ]]; then
-    # Dependabot 沒有前綴的是沒對到 dependabot.yml 設定的安全性更新；一般更新都有 chore
-    type=fix
-  fi
-  if [[ -n $bang ]] || git log -1 --format=%b "$sha" | grep -E '^BREAKING[ -]CHANGE: ' >/dev/null; then
+  body=$(git log -1 --format=%b "$sha")
+  if grep -qE '^BREAKING[ -]CHANGE: ' <<<"$body"; then
     echo "breaking change since $last: ${sha:0:7} $subject" >&2
     breaking=1
   fi
-  case "$type" in
-    fix) fix=1 ;;
-    feat) feat=1 ;;
-    docs | test | ci | style) ;;
-    *) other=1 ;;
-  esac
+  # Dependabot 沒有前綴的是沒對到 dependabot.yml 設定的安全性更新；一般更新都有 chore
+  if [[ $author == *dependabot* && ! $subject =~ $TYPE_RE ]]; then
+    subject="fix: $subject"
+  fi
+  subjects=$(printf '%s\n' "$subject"; sed -nE 's/^\* ([a-z]+(\([^)]*\))?!?: )/\1/p' <<<"$body")
+  while IFS= read -r line; do
+    type='' bang=''
+    if [[ $line =~ $TYPE_RE ]]; then
+      type=${BASH_REMATCH[1]} bang=${BASH_REMATCH[3]}
+    fi
+    if [[ -n $bang ]]; then
+      echo "breaking change since $last: ${sha:0:7} $line" >&2
+      breaking=1
+    fi
+    case "$type" in
+      fix) fix=1 ;;
+      feat) feat=1 ;;
+      docs | test | ci | style) ;;
+      *) other=1 ;;
+    esac
+  done <<<"$subjects"
 done <<<"$commits"
 
 if (( breaking )); then

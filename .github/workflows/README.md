@@ -43,6 +43,7 @@ workflow 用觸發它的事件命名，不叫 `ci.yml`：它們跑的是同一�
 | 只有 `docs`、`test`、`ci`、`style`                        | 不發                            |
 | breaking change（`!` 或 `BREAKING CHANGE:`）              | 不發，workflow 失敗：自己打 tag |
 
+squash 合併的 PR 除了標題，也看內文列出的每個 commit（`* fix: …`）。
 自己打 tag 也算一次發版，7 天重新起算。有 `feat` 升 minor，否則升 patch。檢查、build 都過了才打 tag，打完 tag 才推正式版本號，
 所以一個版本號只會對到一個 commit。打 tag 前失敗，隔天會自己再試；打 tag 後失敗，隔天不會再試，到那次 run 按 Re-run failed jobs。
 不想等就手動觸發 `auto-release.yml`，還沒發的會全部發出去。

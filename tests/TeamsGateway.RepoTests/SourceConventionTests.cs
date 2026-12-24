@@ -1,8 +1,11 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TeamsGateway.Contracts;
+using TeamsGateway.Gateway.Data;
+using TeamsGateway.Gateway.Sync;
 
 namespace TeamsGateway.RepoTests;
 
@@ -81,25 +84,18 @@ public partial class SourceConventionTests
             + string.Join('\n', missing));
     }
 
+    // 看編譯出來的 IL：PublishedEvent e = new() 這類寫法，光看語法樹不知道建的是什麼
     [Fact]
-    public void Published_events_are_only_written_by_the_ingestor()
+    public void Published_events_are_only_created_by_the_ingestor()
     {
-        const string ingestor = "services/TeamsGateway.Gateway/Sync/MessageIngestor.cs";
-        var offenders = Repo.ProductionSources
-            .Where(t => t.FilePath != ingestor)
-            .SelectMany(t => t.GetRoot().DescendantNodes())
-            .Where(n => n switch
-            {
-                ObjectCreationExpressionSyntax o => SimpleName(o.Type) == "PublishedEvent",
-                ImplicitObjectCreationExpressionSyntax i => i.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax inv } && WritesPublishedEvents(inv),
-                InvocationExpressionSyntax inv => WritesPublishedEvents(inv),
-                _ => false,
-            })
-            .Select(n => $"{Repo.Where(n)}: {n}");
+        var creators = MethodsCreating(typeof(PublishedEvent)).ToLookup(m => Outermost(m.DeclaringType!) == typeof(MessageIngestor));
 
-        Assert.True(!offenders.Any(),
-            $"PublishedEvents rows are inserted only in {ingestor}, under its write lock, so that sequence numbers follow commit order "
-            + "(a reader would otherwise skip a row that commits late). Route new events through MessageIngestor:\n" + string.Join('\n', offenders));
+        // 連 ingestor 自己都沒抓到，就是這條檢查壞了，不能算通過
+        Assert.True(creators[true].Any(), $"Found no code in {nameof(MessageIngestor)} that creates a {nameof(PublishedEvent)}; update this test if that moved");
+        Assert.True(!creators[false].Any(),
+            $"{nameof(PublishedEvent)} rows are created only in {nameof(MessageIngestor)}, under its write lock, so that sequence numbers follow commit order "
+            + $"(a reader would otherwise skip a row that commits late). Route new events through {nameof(MessageIngestor)}:\n"
+            + string.Join('\n', creators[false].Select(m => $"{m.DeclaringType!.FullName}.{m.Name}")));
     }
 
     [Fact]
@@ -215,13 +211,18 @@ public partial class SourceConventionTests
         return siblings.Contains(segment) ? segment : null;
     }
 
-    private static bool WritesPublishedEvents(InvocationExpressionSyntax inv) =>
-        inv.Expression is MemberAccessExpressionSyntax
-        {
-            Name.Identifier.Text: "Add" or "AddRange" or "AddAsync" or "AddRangeAsync" or "Attach" or "Update",
-            Expression: var target,
-        }
-        && target.ToString().EndsWith("PublishedEvents", StringComparison.Ordinal);
+    private static IEnumerable<MethodBase> MethodsCreating(Type type)
+    {
+        const BindingFlags declared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        const byte newobj = 0x73; // 後面接 constructor 的 token
+        var calls = type.GetConstructors(declared).Select(c => (byte[])[newobj, .. BitConverter.GetBytes(c.MetadataToken)]).ToList();
+        return type.Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods(declared).Concat<MethodBase>(t.GetConstructors(declared)))
+            .Where(m => m.GetMethodBody()?.GetILAsByteArray() is { } il && calls.Any(c => il.AsSpan().IndexOf(c) >= 0));
+    }
+
+    // async 方法與 lambda 會編成巢狀的類別
+    private static Type Outermost(Type type) => type.DeclaringType is { } outer ? Outermost(outer) : type;
 
     private static bool IsStringContent(SyntaxToken t) => t.Kind() is SyntaxKind.StringLiteralToken
         or SyntaxKind.Utf8StringLiteralToken
