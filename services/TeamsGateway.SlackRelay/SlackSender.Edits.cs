@@ -121,7 +121,17 @@ public sealed partial class SlackSender
                 await Respond(responseUrl, "It isn't in Teams anymore (deleted there?), so there's nothing to update.", ct);
                 return;
             }
-            var html = await tracker.ToHtmlAsync(message, bot, ct);
+            string html;
+            try
+            {
+                html = await tracker.ToHtmlAsync(message, bot, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Looking up the names mentioned in Slack message {Channel}/{Ts} failed", r.Channel, r.Ts);
+                await RespondWithRetryAsync(responseUrl, r, "Not updated in Teams", $"Reading the message from Slack failed ({ex.Message}), so nothing was changed.", ct, UpdateAction);
+                return;
+            }
             if (SlackRichText.IsBlank(html))
             {
                 await Respond(responseUrl, "There's nothing left after the @mention. To take it off Teams, delete the message here instead.", ct);

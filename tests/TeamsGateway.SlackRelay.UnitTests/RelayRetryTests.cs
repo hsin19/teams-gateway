@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -104,6 +105,148 @@ public class RelayRetryTests
         Assert.Equal(1, slack.Posts);
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
         Assert.Equal(Message.Version, links.Lookup(Message.Id)?.Version);
+    }
+
+    // Slack 整個掛掉時，重試前查頻道的那幾個呼叫也一樣拿到 proxy 的 HTML：不能死在那裡、把訊息放棄掉
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task Message_survives_every_slack_endpoint_answering_with_html(HttpStatusCode status)
+    {
+        var calls = 0;
+        var slack = new RememberingSlack { Fail = (_, _) => ++calls <= 12 ? Fault.Answer(status, "<html>down</html>") : null };
+        var (worker, links) = Worker(slack);
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.Single(slack.Messages);
+        Assert.NotNull(links.Lookup(Message.Id));
+    }
+
+    // 斷線等掉的時間不算 Slack 出錯的耐心：不然恢復時剛好碰到一次 internal_error 就放棄了
+    [Fact]
+    public async Task One_error_right_after_an_outage_is_retried()
+    {
+        var slack = new RememberingSlack
+        {
+            Fail = (method, nth) => method != "chat.postMessage" ? null : nth <= 5 ? Fault.Unreachable : nth == 6 ? Fault.Error("internal_error") : null,
+        };
+        var (worker, links) = Worker(slack, slackErrorPatience: TimeSpan.Zero);
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(links.Lookup(Message.Id));
+    }
+
+    [Fact]
+    public async Task Errors_reported_by_slack_stop_being_retried_after_the_patience()
+    {
+        var slack = new RememberingSlack { Fail = (method, _) => method == "chat.postMessage" ? Fault.Error("internal_error") : null };
+        var (worker, links) = Worker(slack, slackErrorPatience: TimeSpan.FromMilliseconds(300));
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.True(slack.Calls["chat.postMessage"] > 3, "gave up before the patience ran out");
+        Assert.Null(links.Lookup(Message.Id));
+    }
+
+    // 查不到跟「沒貼過」是兩回事：當成沒貼過就會多貼一則
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "ratelimited")]
+    [InlineData(HttpStatusCode.OK, "ratelimited")]
+    [InlineData(HttpStatusCode.OK, "internal_error")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    public async Task Failed_lookup_after_a_timeout_does_not_post_again(HttpStatusCode status, string error)
+    {
+        var slack = new RememberingSlack
+        {
+            Fail = (method, nth) => (method, nth) switch
+            {
+                ("chat.postMessage", 1) => Fault.ResponseLost,
+                ("conversations.history", 1) => Fault.Answer(status, $$"""{"ok":false,"error":"{{error}}"}"""),
+                _ => null,
+            },
+        };
+        var (worker, links) = Worker(slack);
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.Single(slack.Messages);
+        Assert.Equal(slack.Messages[0].Ts, links.Lookup(Message.Id)?.Ts);
+    }
+
+    // app 沒有讀歷史的權限時永遠查不到：寧可可能多一則，也不能因此不貼
+    [Fact]
+    public async Task Lookup_without_permission_does_not_block_the_message()
+    {
+        var slack = new RememberingSlack
+        {
+            Fail = (method, nth) => (method, nth) switch
+            {
+                ("chat.postMessage", 1) => Fault.Unreachable,
+                ("conversations.history", _) => Fault.Error("missing_scope"),
+                _ => null,
+            },
+        };
+        var (worker, links) = Worker(slack);
+
+        await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(links.Lookup(Message.Id));
+    }
+
+    [Fact]
+    public async Task Reaction_note_is_not_posted_again_when_reading_the_thread_fails()
+    {
+        var slack = new RememberingSlack
+        {
+            Fail = (method, nth) => (method, nth) switch
+            {
+                ("chat.postMessage", 1) => Fault.ResponseLost,
+                ("conversations.replies", 2) => Fault.Answer(HttpStatusCode.TooManyRequests, "<html>slow down</html>"),
+                _ => null,
+            },
+        };
+        var (worker, links) = Worker(slack);
+        links.Remember(Message.Id, "C1", "111.222", "*Me*:\nhi", Message.Version);
+
+        await worker.RelayReactionWithRetryAsync(
+            new ReactionDto(Message.Id, Conv, "heart", "8:alice", "Alice", true, DateTimeOffset.UtcNow, 1), 42, TestContext.Current.CancellationToken);
+
+        Assert.Single(slack.Messages);
+        Assert.Equal(1, slack.Calls["reactions.add"]);
+    }
+
+    // 編輯：留證其實貼成了、只是回應沒等到
+    [Fact]
+    public async Task Archived_version_is_not_posted_again_after_a_timeout()
+    {
+        var slack = new RememberingSlack { Fail = (method, nth) => (method, nth) is ("chat.postMessage", 1) ? Fault.ResponseLost : null };
+        var (worker, links) = Worker(slack);
+        links.Remember(Message.Id, "C1", "111.222", "*Me*:\nhi", Message.Version);
+        var edited = Message with { Content = "hi (edited)", Version = Message.Version + 1000, Edited = true };
+
+        await worker.RelayWithRetryAsync(edited, Routes, null, TestContext.Current.CancellationToken);
+        await worker.RelayWithRetryAsync(edited with { Version = edited.Version + 1000 }, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, slack.Messages.Count); // 兩次編輯各留一則，第一次的沒有重複
+        Assert.Equal(edited.Version + 1000, links.Lookup(Message.Id)?.Version);
+    }
+
+    // 人從 Slack 發的那則在 Teams 上改第二次：對應表已經記了版本，逾時重試時一樣要先看 thread
+    [Fact]
+    public async Task Edit_note_on_a_human_message_is_not_posted_again_after_a_timeout()
+    {
+        var slack = new RememberingSlack { Fail = (method, nth) => (method, nth) is ("chat.postMessage", 1) ? Fault.ResponseLost : null };
+        slack.Messages.Add(new("111.222", null, "<@UBOT> hi", default));
+        var (worker, links) = Worker(slack);
+        links.Remember(Message.Id, "C1", "111.222", "", Message.Version, chat: Conv, byBot: false);
+        var edited = Message with { Content = "changed", Version = Message.Version + 1000, Edited = true };
+
+        await worker.RelayWithRetryAsync(edited, Routes, null, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("_Edited in Teams_", Assert.Single(slack.Messages, m => m.ThreadTs is not null).Text);
+        Assert.Equal(edited.Version, links.Lookup(Message.Id)?.Version);
     }
 
     // 編輯：留證貼成了、原地更新一直失敗，重試時不能每次都再留一則
@@ -236,6 +379,7 @@ public class RelayRetryTests
         {
             RetryDelays = retryDelays ?? [TimeSpan.Zero, TimeSpan.Zero],
             SlackErrorPatience = slackErrorPatience ?? TimeSpan.FromMinutes(10),
+            RateLimitFallback = TimeSpan.Zero,
         };
         return (worker, links);
     }
@@ -263,6 +407,74 @@ public class RelayRetryTests
             event_payload = new { teams_id = message.Id, version = message.Version, chat = message.ConversationId },
         },
     };
+
+    /// <summary>
+    /// 記得貼過什麼的假 Slack：查頻道、thread 讀得到前面貼的那幾則（連同 metadata）。
+    /// <see cref="Fail"/> 依 method 與第幾次呼叫決定這次出什麼錯，回 null 就正常回應。
+    /// </summary>
+    private sealed class RememberingSlack : HttpMessageHandler
+    {
+        public Func<string, int, Fault?> Fail { get; init; } = (_, _) => null;
+
+        public Dictionary<string, int> Calls { get; } = [];
+
+        public List<StoredMessage> Messages { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var method = request.RequestUri!.Segments[^1];
+            var nth = Calls[method] = Calls.GetValueOrDefault(method) + 1;
+            var fault = Fail(method, nth);
+            if (fault == Fault.Unreachable)
+                throw new HttpRequestException("Slack is temporarily unreachable");
+            if (fault is { Body: { } body })
+                return Json(fault.Status, body);
+
+            var answer = method switch
+            {
+                "auth.test" => """{"ok":true,"user_id":"UBOT","bot_id":"BBOT"}""",
+                "conversations.history" => Listing(Messages.Where(m => m.ThreadTs is null)),
+                "conversations.replies" => Listing(Messages.Where(m => m.ThreadTs is not null)),
+                "chat.postMessage" => Post(await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken)),
+                _ => """{"ok":true}""",
+            };
+            return fault == Fault.ResponseLost ? throw new TaskCanceledException("The request timed out", new TimeoutException()) : Json(HttpStatusCode.OK, answer);
+        }
+
+        private string Post(JsonElement body)
+        {
+            var ts = $"200.{Messages.Count}";
+            Messages.Add(new(ts,
+                body.TryGetProperty("thread_ts", out var thread) ? thread.GetString() : null,
+                body.GetProperty("text").GetString()!,
+                body.TryGetProperty("metadata", out var metadata) ? metadata : null));
+            return JsonSerializer.Serialize(new { ok = true, ts });
+        }
+
+        private static string Listing(IEnumerable<StoredMessage> messages) => JsonSerializer.Serialize(new
+        {
+            ok = true,
+            messages = messages.Select(m => new { ts = m.Ts, thread_ts = m.ThreadTs, text = m.Text, bot_id = "BBOT", metadata = m.Metadata }),
+        });
+
+        private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
+            new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed record StoredMessage(string Ts, string? ThreadTs, string Text, JsonElement? Metadata);
+
+    private sealed record Fault(HttpStatusCode Status, string? Body, string Kind = "answer")
+    {
+        /// <summary>連不上：什麼都沒做。</summary>
+        public static readonly Fault Unreachable = new(default, null, "unreachable");
+
+        /// <summary>做成了，但回應沒等到（逾時）。</summary>
+        public static readonly Fault ResponseLost = new(default, null, "lost");
+
+        public static Fault Answer(HttpStatusCode status, string body) => new(status, body);
+
+        public static Fault Error(string error) => new(HttpStatusCode.OK, $$"""{"ok":false,"error":"{{error}}"}""");
+    }
 
     /// <summary>第一次貼成了、但回應沒等到（逾時）；再貼就是第二則。</summary>
     private sealed class TimesOutAfterPosting : HttpMessageHandler

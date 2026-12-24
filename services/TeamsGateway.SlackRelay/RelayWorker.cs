@@ -64,7 +64,7 @@ public sealed class RelayWorker(
             var task = evt.Payload switch
             {
                 MessageDto message => RelayWithRetryAsync(message, routes, opts.Slack.DefaultChannel, ct),
-                ReactionDto reaction => WithRetryAsync($"reaction {reaction.Emoji} (message {reaction.MessageId})", attempt => RelayReactionAsync(reaction, Seq(evt.Id), ct, attempt), ct),
+                ReactionDto reaction => RelayReactionWithRetryAsync(reaction, Seq(evt.Id), ct),
             };
             await task;
         }
@@ -105,7 +105,7 @@ public sealed class RelayWorker(
     internal TimeSpan OutageMaxDelay { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Slack 有回應、但說自己出錯（<c>internal_error</c> 之類）時最多試這麼久。跟連不上不同：可能是這一則的內容讓它出錯，
+    /// Slack 有回應、但一直說自己出錯（<c>internal_error</c> 之類）時最多試這麼久，從第一次出錯算起。跟連不上不同：可能是這一則的內容讓它出錯，
     /// 一直等下去會把後面所有對話的訊息都卡住。
     /// </summary>
     internal TimeSpan SlackErrorPatience { get; init; } = TimeSpan.FromMinutes(10);
@@ -116,18 +116,22 @@ public sealed class RelayWorker(
     /// <list type="bullet">
     /// <item>限流：照 Retry-After 等到能送（睡眠醒來補的一批訊息很容易撞到每頻道約每秒一則的上限）。</item>
     /// <item>連不上、逾時、5xx：退避重試，不限次數。</item>
-    /// <item>Slack 回 <c>internal_error</c> 之類：最多試 <see cref="SlackErrorPatience"/>。</item>
+    /// <item>Slack 回 <c>internal_error</c> 之類：最多連續試 <see cref="SlackErrorPatience"/>；前面斷線等掉的時間不算。</item>
     /// <item>其他（程式錯誤、看不懂的回應）：重試也不會好，試完 <see cref="RetryDelays"/> 就記 error 放棄這則。</item>
     /// </list>
     /// </summary>
     internal Task RelayWithRetryAsync(MessageDto message, Dictionary<string, string> routes, string? defaultChannel, CancellationToken ct) =>
         WithRetryAsync($"message {message.Id} ({message.ConversationId})", attempt => RelayAsync(message, routes, defaultChannel, attempt, ct), ct);
 
+    internal Task RelayReactionWithRetryAsync(ReactionDto reaction, long? seq, CancellationToken ct) =>
+        WithRetryAsync($"reaction {reaction.Emoji} (message {reaction.MessageId})", attempt => RelayReactionAsync(reaction, seq, ct, attempt), ct);
+
     private async Task WithRetryAsync(string what, Func<RelayAttempt, Task> relay, CancellationToken ct)
     {
         var attempt = new RelayAttempt();
-        var started = Stopwatch.GetTimestamp();
         var outages = 0;
+        var reported = 0;
+        var reportedSince = 0L;
         var failures = 0;
         while (true)
         {
@@ -142,14 +146,23 @@ public sealed class RelayWorker(
                 delay = ex.RetryAfter ?? RateLimitFallback;
                 logger.LogWarning("Slack rate limited while relaying {What}; retrying in {Delay}", what, delay);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested && IsOutage(ex)
-                                       && (ex is not SlackTransientException { Reported: true } || outages < RetryDelays.Length || Stopwatch.GetElapsedTime(started) < SlackErrorPatience))
+            catch (SlackTransientException ex) when (ex.Reported && !ct.IsCancellationRequested
+                                                     && (reported < RetryDelays.Length || Stopwatch.GetElapsedTime(reportedSince) < SlackErrorPatience))
+            {
+                attempt.MaybePosted = true;
+                if (reported == 0)
+                    reportedSince = Stopwatch.GetTimestamp();
+                delay = OutageDelay(reported++);
+                logger.LogWarning(ex, "Slack failed while relaying {What} (attempt {Attempt}); retrying in {Delay}", what, reported, delay);
+            }
+            catch (Exception ex) when (IsOutage(ex) && !ct.IsCancellationRequested)
             {
                 attempt.MaybePosted = true; // 逾時、回應斷掉時可能其實貼成了
+                reported = 0; // 整個不通，就不是這一則的內容造成的：恢復後重新算
                 delay = OutageDelay(outages++);
                 logger.LogWarning(ex, "Slack is unavailable while relaying {What} (attempt {Attempt}); retrying in {Delay}", what, outages, delay);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested && !IsOutage(ex) && failures < RetryDelays.Length)
+            catch (Exception ex) when (ex is not SlackTransientException && !ct.IsCancellationRequested && failures < RetryDelays.Length)
             {
                 attempt.MaybePosted = true;
                 delay = RetryDelays[failures++];
@@ -157,7 +170,7 @@ public sealed class RelayWorker(
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                logger.LogError(ex, "Relaying {What} still failed after {Attempts} retries; giving up", what, failures + outages);
+                logger.LogError(ex, "Relaying {What} still failed after {Attempts} retries; giving up", what, failures + reported + outages);
                 return;
             }
             await Task.Delay(delay, ct);
@@ -166,10 +179,10 @@ public sealed class RelayWorker(
 
     /// <summary>
     /// 不是這一則的問題、等一下就會好：連不上（<see cref="HttpRequestException"/>、讀到一半斷線）、逾時、
-    /// resilience 擋下的（逾時、斷路器打開）、Slack 自己出錯。
+    /// resilience 擋下的（逾時、斷路器打開）、5xx。Slack 有回應但說自己出錯的不算（<see cref="SlackTransientException.Reported"/>）。
     /// </summary>
     private static bool IsOutage(Exception ex) =>
-        ex is HttpRequestException or IOException or OperationCanceledException or ExecutionRejectedException or SlackTransientException;
+        ex is HttpRequestException or IOException or OperationCanceledException or ExecutionRejectedException or SlackTransientException { Reported: false };
 
     /// <summary>第 <paramref name="failures"/> 次（從 0 起）失敗後等多久：先照 <see cref="RetryDelays"/>，用完從最後一個加倍，到 <see cref="OutageMaxDelay"/> 為止。</summary>
     internal TimeSpan OutageDelay(int failures)
@@ -256,12 +269,16 @@ public sealed class RelayWorker(
             }
             if (!prior.ByBot)
             {
-                await RelayHumanSendEditAsync(message, prior, version, ct);
+                await RelayHumanSendEditAsync(message, prior, version, attempt, ct);
                 return;
             }
             // bot 轉的那則一定記了版本（新貼的帶 message.Version，重啟回補只認帶版本的 metadata）
+            var shown = prior.Version!.Value;
+            if (!attempt.Archived && attempt.MaybePosted
+                && await slack.ReadArchivedVersionAsync(prior.Channel, prior.Ts, message.Id, (await bot.RequireAsync(ct)).BotId, ct) >= shown)
+                attempt.Archived = true;
             if (!attempt.Archived)
-                await slack.PostReplyAsync(prior.Channel, prior.Ts, $"{VersionLabel(message.Id, prior.Version!.Value)}\n{prior.Text}", prior.Images, ct);
+                await slack.PostArchiveAsync(prior.Channel, prior.Ts, $"{VersionLabel(message.Id, shown)}\n{prior.Text}", prior.Images, message.Id, shown, ct);
             attempt.Archived = true;
             var updated = message.Deleted
                 ? new SlackContent("_(message deleted)_", []) // 誰說的、原本寫什麼，在上面那則 thread 留證裡
@@ -280,7 +297,7 @@ public sealed class RelayWorker(
                 await sends.ConfirmAsync(sent, message.Id, message.ConversationId, ct);
                 // 重啟後第一個收到的可能是 Teams 上的編輯 / 刪除，不是原本那則
                 if (links.Lookup(message.Id) is { ByBot: false } recovered && IsNewer(message, recovered.Version))
-                    await RelayHumanSendEditAsync(message, recovered, version, ct);
+                    await RelayHumanSendEditAsync(message, recovered, version, attempt, ct);
                 return;
             }
             await TryConfirmAsync(sent, message, ct);
@@ -306,7 +323,7 @@ public sealed class RelayWorker(
     private async Task<SlackClient.RelayedMessage?> FindPostedAsync(string channel, string teamsId, DateTimeOffset since, CancellationToken ct)
     {
         var oldest = (since - SendTracker.ClockSkew).ToUnixTimeSeconds();
-        foreach (var relayed in await slack.ReadRelayedAsync(channel, oldest, (await bot.RequireAsync(ct)).BotId, ct))
+        foreach (var relayed in await slack.ReadRelayedAsync(channel, oldest, (await bot.RequireAsync(ct)).BotId, ct, throwIfTransient: true))
             if (relayed.TeamsId == teamsId)
                 return relayed;
         return null;
@@ -330,13 +347,14 @@ public sealed class RelayWorker(
 
     /// <summary>
     /// 人在 Slack 頂層發、送到 Teams 的那則（ADR 0012）在 Teams 上被改了：bot 改不了人發的訊息，新版貼在它的 thread。
-    /// 對應表沒記版本（剛送出、或重啟後從表情補回來的）時先看 thread 裡貼過哪一版：重啟後 gateway 會重送之前的編輯，不要每次重啟都再貼。
+    /// 對應表沒記版本（剛送出、或重啟後從表情補回來的）、或上次試的時候可能貼成了，先看 thread 裡貼過哪一版：
+    /// 重啟後 gateway 會重送之前的編輯，不要每次重啟都再貼。
     /// Slack 上本來就是這個樣子（從 Slack 同步過去的，ADR 0013）也不貼。貼成了才記版本，沒貼成的下次重送還會再試。
     /// </summary>
-    private async Task RelayHumanSendEditAsync(MessageDto message, MessageLinks.SlackRef prior, long version, CancellationToken ct)
+    private async Task RelayHumanSendEditAsync(MessageDto message, MessageLinks.SlackRef prior, long version, RelayAttempt attempt, CancellationToken ct)
     {
         var chat = prior.Chat ?? message.ConversationId;
-        if (prior.Version is null
+        if ((prior.Version is null || attempt.MaybePosted)
             && await slack.ReadEditNoteVersionAsync(prior.Channel, prior.Ts, message.Id, (await bot.RequireAsync(ct)).BotId, ct) is { } noted && noted >= version)
         {
             links.Remember(message.Id, prior.Channel, prior.Ts, prior.Text, noted, prior.Images, chat, byBot: false);
