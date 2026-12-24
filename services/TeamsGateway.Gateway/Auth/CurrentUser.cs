@@ -65,8 +65,7 @@ public sealed class RoleRequirementHandler(CurrentUser user, ILogger<RoleRequire
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, RoleRequirement requirement)
     {
-        // MCP 的授權跑在 SDK 自己開的 scope 裡，CurrentUser 是空的：先看交來的 principal 直接帶的角色
-        if (!context.User.IsInRole(requirement.Role) && !await user.IsInRoleAsync(requirement.Role))
+        if (!await user.IsInRoleAsync(requirement.Role))
             return;
 
         context.Succeed(requirement);

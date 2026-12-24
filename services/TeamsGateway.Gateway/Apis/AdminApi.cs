@@ -70,7 +70,7 @@ public static class AdminApi
             // 空清單看不出是「全部」還是「都不行」：不猜
             if (body.Chats is { Count: 0 })
                 return TypedResults.BadRequest(new ApiError("chats is empty: list the chats this key may access, or omit it for all"));
-            if (body.Chats?.FirstOrDefault(c => !ChatsvcClient.IsThreadId(c)) is { } invalid)
+            if (body.Chats?.Where(c => c is null || !ChatsvcClient.IsThreadId(c)).ToList() is [var invalid, ..])
                 return TypedResults.BadRequest(new ApiError($"chats takes chat ids (19:…), not names: '{invalid}'"));
             var (key, raw) = await keys.CreateAsync(body.Name, body.ReadOnly, body.Chats, ct);
             // 明文只回這一次

@@ -36,7 +36,8 @@ public sealed class ApiKeyAuthenticationHandler(
             Scheme.Name);
         if (!key.ReadOnly)
             identity.AddClaim(new Claim(ClaimTypes.Role, GatewayRoles.Send));
-        identity.AddClaims((key.Chats ?? []).Select(chat => new Claim(ChatAccess.ChatClaim, chat)));
+        // 沒有 chat claim = 不限。清單是空的（建 key 時會擋，DB 裡不該有）就給一個誰都對不上的，不能變成全部都能碰
+        identity.AddClaims((key.Chats?.DefaultIfEmpty("") ?? []).Select(chat => new Claim(ChatAccess.ChatClaim, chat)));
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 

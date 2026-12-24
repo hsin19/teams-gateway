@@ -7,6 +7,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using TeamsGateway.Contracts;
+using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
@@ -16,6 +17,7 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
 {
     private const string Mine = "19:scope-mine@thread.v2";
     private const string Other = "19:scope-other@thread.v2";
+    private const string MineMessage = "1792640009000";
     private const string OtherMessage = "1792640009001";
 
     private readonly FakeTeamsFixture _fx;
@@ -75,6 +77,17 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
         Assert.Equal([Mine], chats!.Select(c => c.Id));
     }
 
+    // 建 key 的 API 會擋空清單；真的存進去了也不能變成「不限」
+    [Fact]
+    public async Task Key_stored_with_an_empty_chat_list_can_access_nothing()
+    {
+        var (_, raw) = await _fx.Services.GetRequiredService<ApiKeyService>().CreateAsync("empty", chats: [], ct: Ct);
+        var client = _fx.ApiClient(raw);
+
+        Assert.Empty((await client.GetFromJsonAsync<List<ConversationDto>>("/v1/chats", Ct))!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Messages(Mine), Ct)).StatusCode);
+    }
+
     [Fact]
     public async Task Limited_key_cannot_read_the_edit_history_of_other_chats()
     {
@@ -92,17 +105,24 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
     {
         await AddEventsAsync();
         var client = await ClientAsync(new { name = "mine", chats = new[] { Mine } });
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/events") { Headers = { { "Last-Event-ID", "0" } } };
 
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
-        var received = new List<string>();
-        while (await reader.ReadLineAsync(Ct) is { } line && line != ": ping") // 補完存著的事件才會送心跳
-            if (line.StartsWith("data: ", StringComparison.Ordinal))
-                received.Add(line);
+        var received = await ReplayAsync(client, lastEventId: "0");
 
         Assert.NotEmpty(received);
         Assert.All(received, data => Assert.Contains(Mine, data));
+    }
+
+    // 從那則之後補的話，補了多少就透露了別的對話有沒有這則、大約什麼時候：碰不到的要跟不存在一樣
+    [Fact]
+    public async Task Event_stream_does_not_reveal_whether_a_message_exists_in_other_chats()
+    {
+        await AddEventsAsync();
+        var limited = await ClientAsync(new { name = "mine", chats = new[] { Mine } });
+        var full = await ClientAsync(new { name = "full" });
+
+        Assert.Empty(await ReplayAsync(limited, $"?afterMessage={OtherMessage}"));
+        Assert.NotEmpty(await ReplayAsync(full, $"?afterMessage={OtherMessage}"));
+        Assert.NotEmpty(await ReplayAsync(limited, $"?afterMessage={MineMessage}"));
     }
 
     // 默默濾掉的話，看起來只是那個對話沒人講話
@@ -141,9 +161,79 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
         Assert.NotEmpty(tools);
         Assert.All(tools, tool => Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint, $"{tool.Name} is listed for a read-only key but isn't marked ReadOnly"));
         Assert.DoesNotContain("send_message", tools.Select(t => t.Name));
-        // 沒列出來也擋：client 可能記著以前的清單
-        await Assert.ThrowsAsync<McpProtocolException>(async () =>
-            await mcp.CallToolAsync("send_message", new Dictionary<string, object?> { ["chat"] = Mine, ["text"] = "hi" }, cancellationToken: Ct));
+    }
+
+    // 沒列出來也擋：client 可能記著以前的清單
+    [Theory]
+    [InlineData("send_message")]
+    [InlineData("edit_message")]
+    [InlineData("delete_message")]
+    public async Task Mcp_refuses_writing_with_a_read_only_key(string tool)
+    {
+        await using var mcp = await McpAsync(new { name = "ro", readOnly = true });
+
+        await Assert.ThrowsAsync<McpProtocolException>(async () => await mcp.CallToolAsync(tool, Arguments(tool, Mine), cancellationToken: Ct));
+    }
+
+    // 每個 tool 都試一次：之後加的 tool 忘了檢查，會在 Arguments 或這裡失敗
+    [Fact]
+    public async Task Mcp_limited_key_is_kept_out_of_other_chats_by_every_tool()
+    {
+        await using var mcp = await McpAsync(new { name = "mine", chats = new[] { Mine } });
+
+        foreach (var tool in (await mcp.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name).Where(name => name != "list_chats"))
+        {
+            var result = await mcp.CallToolAsync(tool, Arguments(tool, Other), cancellationToken: Ct);
+
+            Assert.True(result.IsError, tool);
+            Assert.Contains("No access to chat", Text(result));
+        }
+    }
+
+    [Fact]
+    public async Task Mcp_search_covers_only_the_chats_the_key_can_access()
+    {
+        await AddEventsAsync();
+        await using var limited = await McpAsync(new { name = "mine", chats = new[] { Mine } });
+        await using var full = await McpAsync(new { name = "full" });
+        var arguments = new Dictionary<string, object?> { ["query"] = "scoped" };
+
+        var mine = Text(await limited.CallToolAsync("search_messages", arguments, cancellationToken: Ct));
+        var all = Text(await full.CallToolAsync("search_messages", arguments, cancellationToken: Ct));
+
+        Assert.Contains($"#{MineMessage}", mine);
+        Assert.DoesNotContain($"#{OtherMessage}", mine);
+        Assert.Contains($"#{OtherMessage}", all);
+    }
+
+    [Fact]
+    public async Task Mcp_search_pages_with_before()
+    {
+        await AddEventsAsync();
+        await using var mcp = await McpAsync(new { name = "full" });
+
+        var first = Text(await mcp.CallToolAsync("search_messages", new Dictionary<string, object?> { ["query"] = "scoped", ["limit"] = 1 }, cancellationToken: Ct));
+        var second = Text(await mcp.CallToolAsync("search_messages", new Dictionary<string, object?> { ["query"] = "scoped", ["before"] = OtherMessage }, cancellationToken: Ct));
+
+        Assert.Contains($"# more: before={OtherMessage}", first);
+        Assert.Contains($"#{MineMessage}", second);
+        Assert.DoesNotContain($"#{OtherMessage}", second);
+    }
+
+    [Theory]
+    [InlineData("before", "2026-12-01", "message id")] // 當成字串比的話會默默回到第一頁
+    [InlineData("query", " ", "at least one word")]
+    [InlineData("query", null, "at most 20")]
+    public async Task Mcp_search_explains_bad_input(string argument, string? value, string reason)
+    {
+        await using var mcp = await McpAsync(new { name = "full" });
+        var arguments = new Dictionary<string, object?> { ["query"] = "x" };
+        arguments[argument] = value ?? string.Join(' ', Enumerable.Range(0, 1000));
+
+        var result = await mcp.CallToolAsync("search_messages", arguments, cancellationToken: Ct);
+
+        Assert.True(result.IsError);
+        Assert.Contains(reason, Text(result));
     }
 
     [Fact]
@@ -186,6 +276,32 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
         Assert.Equal([Mine], listed.GetProperty("chats").EnumerateArray().Select(c => c.GetString()));
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = Array.Empty<string>() }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = new[] { "family" } }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = new[] { Mine, null } }, Ct)).StatusCode);
+    }
+
+    private static Dictionary<string, object?> Arguments(string tool, string chat) => tool switch
+    {
+        "read_messages" => new() { ["chat"] = chat },
+        "search_messages" => new() { ["chat"] = chat, ["query"] = "hi" },
+        "get_attachments" or "delete_message" => new() { ["chat"] = chat, ["message"] = OtherMessage },
+        "send_message" => new() { ["chat"] = chat, ["text"] = "hi" },
+        "edit_message" => new() { ["chat"] = chat, ["message"] = OtherMessage, ["text"] = "hi" },
+        _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, "New MCP tool: say how to call it here, so that the permission tests cover it"),
+    };
+
+    /// <summary>連上事件串流，收補送的事件，到第一次心跳為止（補完才會送心跳）。</summary>
+    private static async Task<IReadOnlyList<string>> ReplayAsync(HttpClient client, string query = "", string? lastEventId = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/events" + query);
+        if (lastEventId is not null)
+            request.Headers.Add("Last-Event-ID", lastEventId);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
+        var received = new List<string>();
+        while (await reader.ReadLineAsync(Ct) is { } line && line != ": ping")
+            if (line.StartsWith("data: ", StringComparison.Ordinal))
+                received.Add(line);
+        return received;
     }
 
     private static string Messages(string chat) => $"/v1/chats/{Uri.EscapeDataString(chat)}/messages";
@@ -218,22 +334,24 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
 
     private static string Text(CallToolResult result) => string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
-    /// <summary>兩個對話各一則訊息與事件（同一個 fixture 只加一次）。</summary>
+    /// <summary>兩個對話各一則訊息與事件，之後 <see cref="Mine"/> 再有一個事件（同一個 fixture 只加一次）。</summary>
     private async Task AddEventsAsync()
     {
         await using var db = await _fx.Services.GetRequiredService<IDbContextFactory<GatewayDbContext>>().CreateDbContextAsync(Ct);
         if (await db.Conversations.AnyAsync(c => c.Id == Other, Ct))
             return;
-        foreach (var (chat, id) in new[] { (Mine, "1792640009000"), (Other, OtherMessage) })
+        foreach (var (chat, id) in new[] { (Mine, MineMessage), (Other, OtherMessage) })
         {
             db.Conversations.Add(new Conversation { Id = chat, Subscribed = true, UpdatedAt = DateTimeOffset.UtcNow });
             db.MessageEvents.Add(new MessageEvent
             {
-                Id = id, ConversationId = chat, SenderMri = "8:bob", SenderName = "Bob", MessageType = "Text", Content = "hi",
+                Id = id, ConversationId = chat, SenderMri = "8:bob", SenderName = "Bob", MessageType = "Text", Content = "scoped", SearchText = "scoped",
                 ComposeTime = DateTimeOffset.UtcNow, ReceivedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow, RawJson = "{}",
             });
             db.PublishedEvents.Add(new PublishedEvent { MessageId = id, ConversationId = chat, Payload = $$"""{"conversationId":"{{chat}}"}""", PublishedAt = DateTimeOffset.UtcNow });
         }
+        await db.SaveChangesAsync(Ct);
+        db.PublishedEvents.Add(new PublishedEvent { MessageId = MineMessage, ConversationId = Mine, Payload = $$"""{"conversationId":"{{Mine}}"}""", PublishedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(Ct);
     }
 }
