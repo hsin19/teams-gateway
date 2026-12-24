@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
@@ -35,6 +37,60 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
             { Method.Method: "GET" } => (HttpStatusCode.OK, """{"messages":[]}"""),
             _ => (HttpStatusCode.Created, """{"OriginalArrivalTime":1792640000000}"""),
         };
+    }
+
+    // 忘了 RequireAuthorization 的端點誰都能打：不用登入的要列在這裡，會改 Teams 訊息的還要 send
+    [Fact]
+    public void Every_endpoint_requires_the_role_for_its_path()
+    {
+        string[] open = ["/", "/health", "/alive", "/version"];
+        var wrong = Endpoints().Where(e =>
+        {
+            var path = e.Endpoint.RoutePattern.RawText!;
+            string[] expected = path.StartsWith("/admin/", StringComparison.Ordinal) ? [GatewayRoles.Admin]
+                : path.StartsWith("/v1/chats/", StringComparison.Ordinal) && e.Method != "GET" ? [GatewayRoles.Api, GatewayRoles.Send]
+                : path.StartsWith("/v1/", StringComparison.Ordinal) || path.StartsWith("/mcp", StringComparison.Ordinal) ? [GatewayRoles.Api]
+                : [];
+            var anonymous = e.Endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+            var isOpen = open.Contains(path) || path.StartsWith("/openapi/", StringComparison.Ordinal) || path.StartsWith("/scalar", StringComparison.Ordinal);
+            var roles = e.Endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(a => a.Policy);
+            return expected.Length == 0 ? !isOpen : anonymous || !roles.Order().SequenceEqual(expected);
+        }).Select(e => e.Name).ToList();
+
+        Assert.True(wrong.Count == 0, "Wrong or missing RequireAuthorization:\n" + string.Join('\n', wrong));
+    }
+
+    // 每個 REST 端點都用「只能碰 Mine」的 key 去拿 Other 的東西：之後加的端點會在 Probes 失敗，要想過怎麼擋才寫得進去。
+    // 不限的 key 打同樣的請求要成功：不然只是請求本身寫錯，測不到有沒有擋
+    [Fact]
+    public async Task Limited_key_is_kept_out_of_other_chats_by_every_endpoint()
+    {
+        await AddEventsAsync();
+        var limited = await ClientAsync(new { name = "mine", chats = new[] { Mine } });
+        var full = await ClientAsync(new { name = "full" });
+        var hook = await (await full.PostAsJsonAsync("/v1/webhooks", new { targetUrl = "https://hooks.example.com/x", conversationId = Other }, Ct))
+            .Content.ReadFromJsonAsync<WebhookDto>(Ct);
+
+        var endpoints = Endpoints().Where(e => e.Endpoint.RoutePattern.RawText!.StartsWith("/v1/", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(endpoints);
+        var problems = new List<string>();
+        foreach (var endpoint in endpoints)
+            foreach (var (url, body, expected) in Probes(endpoint.Name, hook!.Id))
+            {
+                var (status, text) = await ProbeAsync(limited, endpoint.Method, url, body);
+                var (allowed, visible) = await ProbeAsync(full, endpoint.Method, url, body);
+
+                if (status != expected)
+                    problems.Add($"{endpoint.Method} {url} returned {status}, expected {expected}");
+                if ((int)allowed is < 200 or >= 300)
+                    problems.Add($"{endpoint.Method} {url} returned {allowed} for an unlimited key: the probe itself is wrong");
+                // 沒擋下來、只是濾掉的：不限的 key 看得到 Other，這把要看不到
+                if (expected == HttpStatusCode.OK && !visible.Contains(Other, StringComparison.Ordinal))
+                    problems.Add($"{endpoint.Method} {url} has nothing from the other chat to hide: the probe itself is wrong");
+                if (expected == HttpStatusCode.OK && text.Contains(Other, StringComparison.Ordinal))
+                    problems.Add($"{endpoint.Method} {url} shows the other chat");
+            }
+        Assert.True(problems.Count == 0, string.Join('\n', problems)); // Assert.Empty 會截斷清單
     }
 
     [Theory]
@@ -277,6 +333,44 @@ public sealed class ApiKeyScopeTests : IClassFixture<FakeTeamsFixture>
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = Array.Empty<string>() }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = new[] { "family" } }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/admin/api-keys", new { name = "x", chats = new[] { Mine, null } }, Ct)).StatusCode);
+    }
+
+    /// <summary>實際註冊的端點，一個 method 一筆。</summary>
+    private IEnumerable<(string Name, string Method, RouteEndpoint Endpoint)> Endpoints() =>
+        from endpoint in _fx.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().Distinct()
+        from method in endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["ANY"]
+        select ($"{method} {endpoint.RoutePattern.RawText}", method, endpoint);
+
+    /// <summary>怎麼用這個端點去拿 <see cref="Other"/> 的東西，以及只能碰 <see cref="Mine"/> 的 key 該得到什麼（OK = 結果裡沒有 Other）。</summary>
+    private static IReadOnlyList<(string Url, object? Body, HttpStatusCode Expected)> Probes(string endpoint, Guid othersWebhook) => endpoint switch
+    {
+        // 跟對話無關；media 的網址看不出是哪個對話的（ADR 0015）
+        "GET /v1/status" or "GET /v1/media" => [],
+        "GET /v1/chats" => [("/v1/chats", null, HttpStatusCode.OK)],
+        "GET /v1/chats/{id}/messages" => [(Messages(Other), null, HttpStatusCode.Forbidden)],
+        "POST /v1/chats/{id}/messages" => [(Messages(Other), new { text = "hi" }, HttpStatusCode.Forbidden)],
+        "PUT /v1/chats/{id}/messages/{messageId}" => [($"{Messages(Other)}/{OtherMessage}", new { text = "hi" }, HttpStatusCode.Forbidden)],
+        "DELETE /v1/chats/{id}/messages/{messageId}" => [($"{Messages(Other)}/{OtherMessage}", null, HttpStatusCode.Forbidden)],
+        "GET /v1/messages/search" =>
+        [
+            ("/v1/messages/search?q=scoped", null, HttpStatusCode.OK),
+            ($"/v1/messages/search?q=scoped&chats={Uri.EscapeDataString(Other)}", null, HttpStatusCode.Forbidden),
+        ],
+        "GET /v1/messages/{messageId}/revisions" => [($"/v1/messages/{OtherMessage}/revisions", null, HttpStatusCode.NotFound)],
+        // 沒指定 chats 的那條會一直開著，另外測（Event_stream_leaves_out_other_chats）
+        "GET /v1/events" => [($"/v1/events?chats={Uri.EscapeDataString(Other)}", null, HttpStatusCode.Forbidden)],
+        "GET /v1/webhooks/" => [("/v1/webhooks", null, HttpStatusCode.OK)],
+        "POST /v1/webhooks/" => [("/v1/webhooks", new { targetUrl = "https://hooks.example.com/x", conversationId = Other }, HttpStatusCode.BadRequest)],
+        "DELETE /v1/webhooks/{id:guid}" => [($"/v1/webhooks/{othersWebhook}", null, HttpStatusCode.NotFound)],
+        _ => throw new ArgumentOutOfRangeException(nameof(endpoint), endpoint, "New endpoint: say how a key limited to one chat could reach another chat through it, and what it gets instead"),
+    };
+
+    private static async Task<(HttpStatusCode Status, string Body)> ProbeAsync(HttpClient client, string method, string url, object? body)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), url) { Content = body is null ? null : JsonContent.Create(body) };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        var stream = response.Content.Headers.ContentType?.MediaType == "text/event-stream"; // 不會結束，讀不完
+        return (response.StatusCode, stream ? "" : await response.Content.ReadAsStringAsync(Ct));
     }
 
     private static Dictionary<string, object?> Arguments(string tool, string chat) => tool switch
