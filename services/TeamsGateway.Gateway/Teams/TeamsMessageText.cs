@@ -44,18 +44,27 @@ internal static partial class TeamsMessageText
     internal static string QuotePreview(MessageDto quoted)
     {
         var text = Body(quoted);
-        return text.Length > SentQuotePreviewLength ? $"{text[..SentQuotePreviewLength]}…" : text;
+        return text.Length > SentQuotePreviewLength ? $"{Head(text, SentQuotePreviewLength)}…" : text;
     }
+
+    /// <summary>開頭最多 <paramref name="length"/> 個字元，不切在 emoji 之類的 surrogate pair 中間。</summary>
+    internal static string Head(string text, int length) =>
+        text.Length <= length ? text : text[..(length > 0 && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
     /// <summary>這則是引用回覆的話，它引用的是哪一則；編輯時要原樣帶回去，不然會變成普通訊息。</summary>
     internal static QuotedMessage? QuoteOf(MessageDto m)
     {
-        if (!IsHtml(m) || ReplyRegex().Match(m.Content ?? "") is not { Success: true } reply)
+        if (!IsHtml(m))
             return null;
-        var inner = reply.Groups[2].Value;
-        return QuotedAuthorMri(inner) is { } mri
-            ? new QuotedMessage(reply.Groups[1].Value, mri, QuotedAuthor(inner), QuotedText(inner) ?? "")
-            : null;
+        // 屬性分開找，不管順序：順序是各個 Teams client 自己決定的
+        foreach (Match quote in BlockquoteRegex().Matches(m.Content ?? ""))
+        {
+            var (tag, inner) = (quote.Value[..(quote.Groups[1].Index - quote.Index)], quote.Groups[1].Value);
+            if (ReplyTypeRegex().IsMatch(tag) && ItemIdRegex().Match(tag) is { Success: true } id && ChatsvcClient.IsMessageId(id.Groups[1].Value)
+                && QuotedAuthorMri(inner) is { } mri)
+                return new QuotedMessage(id.Groups[1].Value, mri, QuotedAuthor(inner), QuotedText(inner) ?? "");
+        }
+        return null;
     }
 
     /// <summary>這則自己寫的純文字：不含引用、圖片與附件標記。</summary>
@@ -141,7 +150,7 @@ internal static partial class TeamsMessageText
         var m = PreviewRegex().Match(inner);
         if (!m.Success)
             return null;
-        var preview = Decode(CollapseTags(m.Groups[1].Value)).Trim();
+        var preview = Decode(CollapseTags(m.Groups[2].Value)).Trim();
         return preview.Length == 0 ? null : preview;
     }
 
@@ -159,8 +168,8 @@ internal static partial class TeamsMessageText
     [GeneratedRegex(@"<blockquote\b[^>]*>(.*?)</blockquote>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex BlockquoteRegex();
 
-    [GeneratedRegex(@"<blockquote\b[^>]*\bitemtype=""http://schema\.skype\.com/Reply""[^>]*\bitemid=""(\d+)""[^>]*>(.*?)</blockquote>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex ReplyRegex();
+    [GeneratedRegex(@"\bitemtype=""http://schema\.skype\.com/Reply""", RegexOptions.IgnoreCase)]
+    private static partial Regex ReplyTypeRegex();
 
     [GeneratedRegex(@"<img\b[^>]*\bsrc=""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ImgSrcRegex();
@@ -180,7 +189,8 @@ internal static partial class TeamsMessageText
     [GeneratedRegex(@"\bitemid=""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ItemIdRegex();
 
-    [GeneratedRegex(@"itemprop=""preview""[^>]*>(.*?)</", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    // 到同名的結尾標籤為止：預覽裡可能還有 <b>、<span>
+    [GeneratedRegex(@"<(\w+)\b[^>]*\bitemprop=""preview""[^>]*>(.*?)</\1\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex PreviewRegex();
 
     [GeneratedRegex(@"<span\b[^>]*\bitemtype=""http://schema\.skype\.com/Mention""[^>]*>(.*?)</span>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]

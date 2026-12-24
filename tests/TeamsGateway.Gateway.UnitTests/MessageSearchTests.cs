@@ -100,6 +100,37 @@ public sealed class MessageSearchTests : IDisposable
         Assert.False(end);
     }
 
+    // 條件太多時 EF 會 stack overflow，整個行程跟著結束：要在組查詢之前擋下
+    [Fact]
+    public async Task Too_many_words_are_refused_before_building_the_query()
+    {
+        var most = Enumerable.Range(0, MessageSearch.MaxTerms).Select(i => $"w{i}").ToList();
+
+        Assert.Empty((await MessageSearch.FindAsync(_db, new MessageQuery(most, 1), Ct)).Messages);
+        await Assert.ThrowsAsync<ArgumentException>(() => MessageSearch.FindAsync(_db, new MessageQuery([.. most, "more"], 1), Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => MessageSearch.FindAsync(_db, new MessageQuery([], 1), Ct));
+    }
+
+    // 空清單是「都碰不到」，不是「不限」
+    [Fact]
+    public async Task No_allowed_chats_finds_nothing()
+    {
+        await StoreAsync(Message("1792640000001", "hi"));
+
+        Assert.Empty((await MessageSearch.FindAsync(_db, new MessageQuery(["hi"], 9, Chats: []), Ct)).Messages);
+    }
+
+    [Theory]
+    [InlineData("bob lee")]
+    [InlineData("LEE")]
+    [InlineData("Émile")] // SQLite 的 lower() 不管英文以外的字母：原樣打的至少要找得到
+    public async Task Sender_ignores_case(string sender)
+    {
+        await StoreAsync(Message("1792640000001", "hi") with { FromName = "Bob Lee Émile" });
+
+        Assert.Single((await MessageSearch.FindAsync(_db, new MessageQuery(["hi"], 9, Sender: sender), Ct)).Messages);
+    }
+
     [Fact]
     public async Task Filters_by_chat_sender_and_time()
     {
@@ -131,6 +162,19 @@ public sealed class MessageSearchTests : IDisposable
 
         Assert.Single(await SearchAsync("訊息"));
         Assert.Equal(0, await service.FillAsync(Ct)); // 沒有字的也算補過，不會每次啟動都重來
+    }
+
+    [Fact]
+    public async Task Filling_in_covers_every_batch()
+    {
+        for (var i = 1; i <= 5; i++)
+            await StoreAsync(Message($"179264000000{i}", "hi"));
+        await using (var db = _db.CreateDbContext())
+            await db.MessageEvents.Where(m => m.Id != "1792640000003").ExecuteUpdateAsync(s => s.SetProperty(m => m.SearchText, (string?)null), Ct);
+
+        Assert.Equal(4, await new SearchTextBackfillService(_db, NullLogger<SearchTextBackfillService>.Instance).FillAsync(Ct, batch: 2));
+
+        Assert.Equal(5, (await SearchAsync("hi")).Count);
     }
 
     [Fact]

@@ -40,6 +40,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
 
         Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=100%25%20ab_c")).Messages.Select(m => m.Id));
         Assert.Empty((await SearchAsync(client, "q=abxc")).Messages);
+        Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=c%3A%5Clogs")).Messages.Select(m => m.Id)); // c:\logs：反斜線是 LIKE 的跳脫字元
     }
 
     [Fact]
@@ -49,7 +50,9 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         var client = await fx.CreateApiClientAsync(Ct);
 
         Assert.Equal(["1792640008001"], (await SearchAsync(client, $"q=%E5%87%BA%E6%AC%BE&chats={Uri.EscapeDataString(Mine)}&until=2026-12-01T12:00:00Z")).Messages.Select(m => m.Id));
+        Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE&since=2026-12-02T12:00:00Z")).Messages.Select(m => m.Id));
         Assert.Equal(["1792640008002"], (await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE&sender=Amy")).Messages.Select(m => m.Id));
+        Assert.Equal(["1792640008002"], (await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE&sender=aMY")).Messages.Select(m => m.Id));
     }
 
     [Fact]
@@ -59,7 +62,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         var created = await fx.CreateAdminClient().PostAsJsonAsync("/admin/api-keys", new { name = "mine", chats = new[] { Mine } }, Ct);
         var client = fx.ApiClient((await created.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("apiKey").GetString()!);
 
-        Assert.All((await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE")).Messages, m => Assert.Equal(Mine, m.ConversationId));
+        Assert.Equal(["1792640008003", "1792640008001"], (await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE")).Messages.Select(m => m.Id));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/v1/messages/search?q=x&chats={Uri.EscapeDataString(Other)}", Ct)).StatusCode);
     }
 
@@ -72,6 +75,20 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         var client = await fx.CreateApiClientAsync(Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1/messages/search" + query, Ct)).StatusCode);
+    }
+
+    // 沒擋的話是 stack overflow：不是這個請求失敗，是整個 gateway 結束（這個測試行程也是）
+    [Theory]
+    [InlineData(21)]
+    [InlineData(1000)]
+    public async Task Rejects_too_many_words(int count)
+    {
+        var client = await fx.CreateApiClientAsync(Ct);
+
+        var response = await client.GetAsync("/v1/messages/search?q=" + string.Join('+', Enumerable.Range(0, count).Select(i => $"w{i}")), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("at most 20", (await response.Content.ReadFromJsonAsync<ApiError>(Ct))!.Error);
     }
 
     private static async Task<MessagePage> SearchAsync(HttpClient client, string query) =>
@@ -93,7 +110,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         [
             new("1792640008001", Mine, "8:bob", "Bob", "RichText/Html", "<p>第一筆出款</p>", 1, day, 1792640008001),
             new("1792640008002", Other, "8:amy", "Amy", "Text", "出款延遲", 1, day.AddDays(1), 1792640008002),
-            new("1792640008003", Mine, "8:bob", "Bob", "Text", "出款 100% AB_C", 2, day.AddDays(2), 1792640008003),
+            new("1792640008003", Mine, "8:bob", "Bob", "Text", "出款 100% AB_C C:\\Logs", 2, day.AddDays(2), 1792640008003),
         ];
         foreach (var message in messages)
             await ingestor.UpsertAsync(message, "{}", publish: false, Ct);

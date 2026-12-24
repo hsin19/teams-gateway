@@ -3,6 +3,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Mcp;
+using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
@@ -19,8 +20,9 @@ public class TeamsToolsTests
     private static Task<ContentBlock> FakeFetch(string url, int n) =>
         Task.FromResult<ContentBlock>(new TextContentBlock { Text = $"fetched {n}: {url}" });
 
-    private static Task<ContentBlock> FakeText(AttachmentDto file) =>
-        Task.FromResult<ContentBlock>(new TextContentBlock { Text = $"text of {file.Name}" });
+    private static Task<string> FakeText(AttachmentDto file, int limit) => Task.FromResult($"text of {file.Name}");
+
+    private static AttachmentDto TextFile(int n) => new($"{n}.txt", "txt", "", $"https://1drv.ms/t/c/x/{n}");
 
     // 圖片（內嵌 + 圖片附件）照順序抓，接著是文字檔；其他檔案不下載，在說明裡列名字
     [Fact]
@@ -61,5 +63,70 @@ public class TeamsToolsTests
         Assert.Equal("a.csv:\n中文", TeamsTools.FileText("a.csv", [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("中文")]));
         Assert.StartsWith("a.log (first 20000 of 30000 characters):", TeamsTools.FileText("a.log", new byte[30_000].Select(_ => (byte)'x').ToArray()));
         Assert.Contains("not UTF-8", TeamsTools.FileText("a.txt", [0xA4, 0xA4, 0xA4, 0xE5])); // Big5
+        Assert.Contains("not UTF-8", TeamsTools.FileText("a.log", [0x41, 0, 1, 2])); // 合法的 UTF-8，但其實是二進位檔
+    }
+
+    [Fact]
+    public void Long_text_is_not_cut_in_the_middle_of_an_emoji()
+    {
+        var text = TeamsTools.FileText("a.txt", Encoding.UTF8.GetBytes("abc😀def"), limit: 4);
+
+        Assert.Equal("a.txt (first 3 of 8 characters):\nabc", text);
+    }
+
+    // 上限是一次呼叫的總量，不是每個檔案各一份；前面的檔案短，後面的就能多看一點
+    [Fact]
+    public async Task Text_files_share_one_limit()
+    {
+        var limits = new List<int>();
+        var msg = Msg("", TextFile(1), TextFile(2), TextFile(3));
+
+        var result = await TeamsTools.AttachmentsAsync(msg, FakeFetch, (_, limit) =>
+        {
+            limits.Add(limit);
+            return Task.FromResult(new string('x', limits.Count == 1 ? 10 : limit));
+        });
+
+        Assert.Equal([TeamsTools.MaxTextChars / 3, (TeamsTools.MaxTextChars - 10) / 2, (TeamsTools.MaxTextChars - 10) / 2], limits);
+        Assert.True(result.Content.OfType<TextContentBlock>().Skip(1).Sum(c => c.Text.Length) <= TeamsTools.MaxTextChars);
+    }
+
+    [Fact]
+    public async Task Text_files_past_the_maximum_are_named()
+    {
+        var result = await TeamsTools.AttachmentsAsync(Msg("", [.. Enumerable.Range(1, 7).Select(TextFile)]), FakeFetch, FakeText);
+
+        Assert.Equal("0 image(s) and 7 text file(s) in message 1767310200000, showing the first 5 text files; files not opened: 6.txt, 7.txt",
+            result.Content.OfType<TextContentBlock>().First().Text);
+        Assert.Equal(6, result.Content.Count);
+    }
+
+    // 一個檔案抓不到只影響它自己：已經抓好的圖和其他檔案照樣回
+    [Fact]
+    public async Task A_file_that_cannot_be_fetched_becomes_a_note()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal("1.txt: no route", await TeamsTools.FetchTextAsync(Media(new HttpRequestException("no route")), TextFile(1), 100, ct));
+        Assert.Equal("1.txt: timed out", await TeamsTools.FetchTextAsync(Media(new TaskCanceledException("timed out")), TextFile(1), 100, ct));
+        Assert.Contains("no share link", await TeamsTools.FetchTextAsync(Media(new HttpRequestException()), TextFile(1) with { ShareUrl = null }, 100, ct));
+    }
+
+    [Fact]
+    public async Task Cancelling_the_call_is_not_reported_as_a_missing_file()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            TeamsTools.FetchTextAsync(Media(new TaskCanceledException()), TextFile(1), 100, cancelled.Token));
+    }
+
+    // OneDrive 分享連結走匿名流程，用不到 token
+    private static MediaClient Media(Exception failure) => new(new HttpClient(new Failing(failure)), null!);
+
+    private sealed class Failing(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => throw failure;
     }
 }

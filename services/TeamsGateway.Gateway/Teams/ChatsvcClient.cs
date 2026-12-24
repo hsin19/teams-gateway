@@ -64,6 +64,9 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     public static string Ambiguous(string spec, IReadOnlyList<ConversationDto> hits) =>
         $"'{spec}' matches {hits.Count} chats: {string.Join(", ", hits.Take(10).Select(h => $"{h.Topic} ({h.Id})"))}; give a fuller name or the thread id";
 
+    /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
+    public static bool IsMessageId(string id) => id.Length is > 0 and <= 19 && id.All(char.IsAsciiDigit);
+
     public static bool IsThreadId(string spec) =>
         spec.StartsWith("19:", StringComparison.Ordinal) || spec.Contains("@thread", StringComparison.Ordinal);
 

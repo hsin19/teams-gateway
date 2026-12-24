@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Polly;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
@@ -32,8 +33,8 @@ public sealed class TeamsTools
     // Claude 單張圖片的上限
     private const long MaxImageBytes = 5 * 1024 * 1024;
     private const int MaxTextFiles = 5;
-    // 跟 MaxLimit 一樣壓在 client 對單次 tool 輸出的限制以下
-    private const int MaxTextChars = 20_000;
+    // 一次呼叫所有文字檔加起來：跟 MaxLimit 一樣壓在 client 對單次 tool 輸出的限制以下（中文大約一字一 token）
+    internal const int MaxTextChars = 20_000;
 
     private static readonly HashSet<string> TextFileTypes = new(
         ["txt", "md", "csv", "tsv", "log", "json", "jsonl", "xml", "yaml", "yml", "toml", "ini", "conf", "env", "sql", "html", "htm", "css", "js", "ts", "py", "cs", "java", "go", "rs", "rb", "php", "sh", "ps1", "bat", "diff", "patch"],
@@ -46,7 +47,7 @@ public sealed class TeamsTools
     [McpServerTool(Name = "list_chats", ReadOnly = true), Description(
         "List Teams chats (groups and 1:1), most recent activity first, one per line: `<thread id> | <topic> | last <time>`. Each response lists at most `limit` chats; if more were left out, pass the offset from the last line (`# more: offset=...`) to continue. Pass the thread id as `chat` to the other tools.")]
     public static async Task<string> ListChats(
-        ClaimsPrincipal? user,
+        ClaimsPrincipal user,
         ChatsvcClient chatsvc,
         IOptions<GatewayOptions> options,
         [Description("Keyword to filter topics by, case-insensitive (optional)")] string? query = null,
@@ -69,7 +70,7 @@ public sealed class TeamsTools
         Returns the newest `limit` messages sent in [since, until). If older messages in that range were left out, the last line is `# more: until=<time>`; call again with that `until` to keep going back.
         """)]
     public static async Task<string> ReadMessages(
-        ClaimsPrincipal? user,
+        ClaimsPrincipal user,
         ChatsvcClient chatsvc,
         IPeopleDirectory people,
         IOptions<GatewayOptions> options,
@@ -97,13 +98,13 @@ public sealed class TeamsTools
         If older matches were left out, the last line is `# more: before=<id>`; call again with that `before`. To see the conversation around a match, call read_messages with `since` / `until`.
         """)]
     public static async Task<string> SearchMessages(
-        ClaimsPrincipal? user,
+        ClaimsPrincipal user,
         ChatsvcClient chatsvc,
         IDbContextFactory<GatewayDbContext> factory,
         IOptions<GatewayOptions> options,
-        [Description("Words that must all appear, separated by spaces")] string query,
+        [Description("Words that must all appear, separated by spaces (at most 20)")] string query,
         [Description(ChatHelp + "; omit to search every chat")] string? chat = null,
-        [Description("Only from this sender: part of the display name (optional)")] string? sender = null,
+        [Description("Only from this sender: part of the display name, ignoring case (optional)")] string? sender = null,
         [Description("Only messages sent at or after this time, same formats as read_messages (optional)")] string? since = null,
         [Description("Only messages sent before this time (optional)")] string? until = null,
         [Description("Max messages, 1-200 (default 30); the newest ones are kept")] int limit = DefaultSearchLimit,
@@ -113,21 +114,25 @@ public sealed class TeamsTools
     {
         var zone = McpText.ParseZone(timezone ?? options.Value.McpTimeZone);
         var terms = SearchText.Terms(query);
-        if (terms.Count == 0)
-            throw new McpException("query is empty");
+        if (MessageSearch.Reject(terms) is { } reason)
+            throw new McpException(reason);
+        before = before?.Trim().TrimStart('#');
+        // 比的是字串：不是訊息 id（例如給了時間）也比得出結果，會默默回到第一頁
+        if (!string.IsNullOrEmpty(before) && !ChatsvcClient.IsMessageId(before))
+            throw new McpException($"before takes the message id from the `# more:` line, not '{before}'; to limit by time use until");
         var access = ChatAccess.Of(user);
         string[]? chats = string.IsNullOrWhiteSpace(chat) ? null : [await CallTeams(() => chatsvc.ResolveChatAsync(chat, access.Allows, ct))];
         var (found, more) = await MessageSearch.FindAsync(factory, new MessageQuery(
             terms, Math.Clamp(limit, 1, MaxLimit), access.Narrow(chats), string.IsNullOrWhiteSpace(sender) ? null : sender.Trim(),
             McpText.ParseTime(since, zone, nameof(since)), McpText.ParseTime(until, zone, nameof(until)),
-            string.IsNullOrWhiteSpace(before) ? null : before.Trim().TrimStart('#')), ct);
+            string.IsNullOrEmpty(before) ? null : before), ct);
         return McpText.SearchResults(found.Select(m => (m.Conversation?.Topic, StoredMessages.ToDto(m))).ToList(), more, terms, zone);
     }
 
     [McpServerTool(Name = "get_attachments", ReadOnly = true), Description(
         "Open the images and files of one Teams message, by the message id from an `[image #<id>]` or `[file: <name> #<id>]` marker in read_messages. Images (inline or attached) come back as image content, text files (txt, csv, json, code…) as text; other files are only named.")]
     public static async Task<CallToolResult> GetAttachments(
-        ClaimsPrincipal? user,
+        ClaimsPrincipal user,
         ChatsvcClient chatsvc,
         MediaClient media,
         [Description(ChatHelp)] string chat,
@@ -136,31 +141,43 @@ public sealed class TeamsTools
     {
         var id = await CallTeams(() => chatsvc.ResolveChatAsync(chat, ChatAccess.Of(user).Allows, ct));
         var found = await FindAsync(chatsvc, id, message, ct);
-        return await AttachmentsAsync(found, (url, n) => FetchImageAsync(media, url, n, ct), file => FetchTextAsync(media, file, ct));
+        return await AttachmentsAsync(found, (url, n) => FetchImageAsync(media, url, n, ct), (file, limit) => FetchTextAsync(media, file, limit, ct));
     }
 
-    /// <summary>圖片照順序抓（最多 <see cref="MaxImages"/> 張），接著是文字檔的內容；其他檔案只列名字。什麼都拿不到時整個回錯誤，agent 才知道。</summary>
+    /// <summary>
+    /// 圖片照順序抓（最多 <see cref="MaxImages"/> 張），接著是文字檔的內容（最多 <see cref="MaxTextFiles"/> 個，合計 <see cref="MaxTextChars"/> 字：
+    /// 剩下的額度由還沒讀的平分，前面的短，後面的就能多看一點）；其他檔案只列名字。什麼都拿不到時整個回錯誤，agent 才知道。
+    /// </summary>
     internal static async Task<CallToolResult> AttachmentsAsync(
-        MessageDto message, Func<string, int, Task<ContentBlock>> fetchImage, Func<AttachmentDto, Task<ContentBlock>> fetchText)
+        MessageDto message, Func<string, int, Task<ContentBlock>> fetchImage, Func<AttachmentDto, int, Task<string>> fetchText)
     {
         var images = McpText.ImageUrls(message);
         var files = McpText.Files(message);
-        var texts = files.Where(IsTextFile).Take(MaxTextFiles).ToList();
+        var allTexts = files.Where(IsTextFile).ToList();
+        var texts = allTexts.Take(MaxTextFiles).ToList();
         var others = files.Except(texts).Select(f => f.Name).ToList();
         if (images.Count == 0 && texts.Count == 0)
             throw new McpException(others.Count == 0
                 ? $"Message {message.Id} has no images or files"
                 : $"Only images and text files can be opened, not {string.Join(", ", others)}; ask the user to open them in Teams");
 
-        var summary = $"{images.Count} image(s) and {texts.Count} text file(s) in message {message.Id}" + (images.Count > MaxImages ? $", showing the first {MaxImages} images" : "");
+        var summary = $"{images.Count} image(s) and {allTexts.Count} text file(s) in message {message.Id}"
+            + (images.Count > MaxImages ? $", showing the first {MaxImages} images" : "")
+            + (allTexts.Count > MaxTextFiles ? $", showing the first {MaxTextFiles} text files" : "");
         if (others.Count > 0)
             summary += $"; files not opened: {string.Join(", ", others)}";
         var blocks = new List<ContentBlock> { new TextContentBlock { Text = summary } };
         var n = 0;
         foreach (var url in images.Take(MaxImages))
             blocks.Add(await fetchImage(url, ++n));
-        foreach (var file in texts)
-            blocks.Add(await fetchText(file));
+        var budget = MaxTextChars;
+        for (var i = 0; i < texts.Count; i++)
+        {
+            var limit = budget / (texts.Count - i);
+            var text = await fetchText(texts[i], limit);
+            budget -= Math.Min(limit, text.Length);
+            blocks.Add(new TextContentBlock { Text = text });
+        }
         return new CallToolResult { Content = blocks };
     }
 
@@ -277,45 +294,57 @@ public sealed class TeamsTools
                 return new TextContentBlock { Text = $"image {n}: skipped, too large ({bytes.Length / 1024 / 1024} MB)" };
             return ImageContentBlock.FromBytes(bytes, contentType);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsDownloadFailure(ex, ct))
         {
             return new TextContentBlock { Text = $"image {n}: {ex.Message}" };
         }
     }
 
-    private static bool IsTextFile(AttachmentDto file) =>
-        TextFileTypes.Contains(Path.GetExtension(file.Name).TrimStart('.')) && MediaClient.IsAllowed(file.ShareUrl, out _);
+    /// <summary>這一個抓不到（Teams / OneDrive 拒絕、連不上、逾時），其他的照樣回；使用者自己取消的不算。</summary>
+    private static bool IsDownloadFailure(Exception ex, CancellationToken ct) =>
+        !ct.IsCancellationRequested
+        && ex is InvalidOperationException or HttpRequestException or IOException or OperationCanceledException or ExecutionRejectedException;
 
-    /// <summary>文字檔的內容，太長就截斷；抓不到、其實不是文字時換成一行說明。</summary>
-    private static async Task<ContentBlock> FetchTextAsync(MediaClient media, AttachmentDto file, CancellationToken ct)
+    private static bool IsTextFile(AttachmentDto file) => TextFileTypes.Contains(Path.GetExtension(file.Name).TrimStart('.'));
+
+    /// <summary>文字檔的內容，最多 <paramref name="limit"/> 字；抓不到、其實不是文字時換成一行說明。</summary>
+    internal static async Task<string> FetchTextAsync(MediaClient media, AttachmentDto file, int limit, CancellationToken ct)
     {
         if (!MediaClient.IsAllowed(file.ShareUrl, out var uri))
-            return new TextContentBlock { Text = $"{file.Name}: no share link to download it from" };
+            return $"{file.Name}: no share link to download it from";
         try
         {
             var (bytes, _) = await media.GetAsync(uri, ct);
-            return new TextContentBlock { Text = FileText(file.Name, bytes) };
+            return FileText(file.Name, bytes, limit);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsDownloadFailure(ex, ct))
         {
-            return new TextContentBlock { Text = $"{file.Name}: {ex.Message}" };
+            return $"{file.Name}: {ex.Message}";
         }
     }
 
-    internal static string FileText(string name, byte[] bytes)
+    internal static string FileText(string name, byte[] bytes, int limit = MaxTextChars)
     {
-        string text;
+        if (DecodeText(bytes) is not { } text)
+            return $"{name}: not UTF-8 text, can't show it";
+        var shown = TeamsMessageText.Head(text, limit);
+        return shown.Length == text.Length
+            ? $"{name}:\n{text}"
+            : $"{name} (first {shown.Length} of {text.Length} characters):\n{shown}";
+    }
+
+    /// <summary>不是文字回 null。二進位檔常常剛好是合法的 UTF-8，靠 NUL 認：文字檔裡不會有。</summary>
+    private static string? DecodeText(byte[] bytes)
+    {
         try
         {
             using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)); // 認得 BOM（UTF-16 的 csv）
-            text = reader.ReadToEnd();
+            var text = reader.ReadToEnd();
+            return text.Contains('\0') ? null : text;
         }
         catch (DecoderFallbackException)
         {
-            return $"{name}: not UTF-8 text, can't show it";
+            return null;
         }
-        return text.Length <= MaxTextChars
-            ? $"{name}:\n{text}"
-            : $"{name} (first {MaxTextChars} of {text.Length} characters):\n{text[..MaxTextChars]}";
     }
 }

@@ -69,7 +69,7 @@ public static class ChatsApi
             var html = !string.IsNullOrWhiteSpace(body.Html);
             if (html == !string.IsNullOrWhiteSpace(body.Text))
                 return TypedResults.BadRequest(new ApiError("Give either text or html"));
-            if (body.ClientMessageId is { } clientMessageId && !IsDigits(clientMessageId))
+            if (body.ClientMessageId is { } clientMessageId && !ChatsvcClient.IsMessageId(clientMessageId))
                 return TypedResults.BadRequest(new ApiError("clientMessageId must be 1-19 digits"));
             var (quote, quoteError) = await QuoteAsync(factory, id, body.ReplyToId, ct);
             if (quoteError is not null)
@@ -97,7 +97,7 @@ public static class ChatsApi
             var html = !string.IsNullOrWhiteSpace(body.Html);
             if (html == !string.IsNullOrWhiteSpace(body.Text))
                 return TypedResults.BadRequest(new ApiError("Give either text or html"));
-            if (!IsDigits(messageId))
+            if (!ChatsvcClient.IsMessageId(messageId))
                 return TypedResults.BadRequest(new ApiError("messageId must be a Teams message id (digits)"));
             var (quote, quoteError) = await QuoteAsync(factory, id, body.ReplyToId, ct);
             if (quoteError is not null)
@@ -129,7 +129,7 @@ public static class ChatsApi
         chat.MapDelete("/messages/{messageId}", async Task<Results<NoContent, BadRequest<ApiError>, NotFound<ApiError>>> (
             string id, string messageId, ClaimsPrincipal user, ChatsvcClient chatsvc, SendAudit audit, CancellationToken ct) =>
         {
-            if (!IsDigits(messageId))
+            if (!ChatsvcClient.IsMessageId(messageId))
                 return TypedResults.BadRequest(new ApiError("messageId must be a Teams message id (digits)"));
             try
             {
@@ -154,9 +154,9 @@ public static class ChatsApi
             int? limit = null, string? cursor = null) =>
         {
             var terms = SearchText.Terms(q ?? "");
-            if (terms.Count == 0)
-                return TypedResults.BadRequest(new ApiError("q is required"));
-            if (!string.IsNullOrEmpty(cursor) && !IsDigits(cursor))
+            if (MessageSearch.Reject(terms) is { } reason)
+                return TypedResults.BadRequest(new ApiError($"q: {reason}"));
+            if (!string.IsNullOrEmpty(cursor) && !ChatsvcClient.IsMessageId(cursor))
                 return TypedResults.BadRequest(new ApiError("cursor must be the nextCursor of the previous page"));
             var access = ChatAccess.Of(user);
             var requested = chats?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -169,9 +169,9 @@ public static class ChatsApi
         })
         .WithSummary("Search stored messages")
         .WithDescription(
-            "Finds messages containing every word of `q` (space separated; case- and width-insensitive substrings of the text and attachment names, quotes excluded), newest first. "
+            $"Finds messages containing every word of `q` (space separated, at most {MessageSearch.MaxTerms}; case- and width-insensitive substrings of the text and attachment names, quotes excluded), newest first. "
             + "Only covers what the gateway has stored: subscribed chats, from the backfill at subscription on; deleted messages are left out. "
-            + "Narrow with `chats` (comma separated ids), `sender` (part of the name, or the MRI), `since` / `until`; `limit` is 1-200 (default 30); "
+            + "Narrow with `chats` (comma separated ids), `sender` (part of the name, ignoring case, or the MRI), `since` / `until`; `limit` is 1-200 (default 30); "
             + "pass `nextCursor` as `cursor` for older matches.")
         .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status403Forbidden, typeof(ApiError), ["application/json"]))
         .WithTags("Messages");
@@ -221,9 +221,6 @@ public static class ChatsApi
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
-    internal static bool IsDigits(string s) => s.Length is > 0 and <= 19 && s.All(char.IsAsciiDigit);
-
     /// <summary><c>replyToId</c> → 要引用的那則：要是 gateway 收過、同一個對話的訊息（作者與預覽從 DB 拿）。沒給就兩個都是 null。</summary>
     private static async Task<(QuotedMessage? Quote, ApiError? Error)> QuoteAsync(
         IDbContextFactory<GatewayDbContext> factory, string chat, string? replyToId, CancellationToken ct)
@@ -231,7 +228,7 @@ public static class ChatsApi
         if (replyToId is null)
             return (null, null);
         await using var db = await factory.CreateDbContextAsync(ct);
-        var quoted = IsDigits(replyToId) ? await db.MessageEvents.FindAsync([replyToId], ct) : null;
+        var quoted = ChatsvcClient.IsMessageId(replyToId) ? await db.MessageEvents.FindAsync([replyToId], ct) : null;
         return quoted is { SenderMri: { } senderMri } && quoted.ConversationId == chat
             ? (new QuotedMessage(quoted.Id, senderMri, quoted.SenderName, TeamsMessageText.QuotePreview(StoredMessages.ToDto(quoted))), null)
             : (null, new ApiError("replyToId must be a message in this chat that the gateway has received"));

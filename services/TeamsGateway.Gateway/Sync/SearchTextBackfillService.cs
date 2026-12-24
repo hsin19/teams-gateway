@@ -10,8 +10,6 @@ namespace TeamsGateway.Gateway.Sync;
 /// </summary>
 public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext> factory, ILogger<SearchTextBackfillService> logger) : BackgroundService
 {
-    private const int Batch = 200;
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
@@ -26,14 +24,17 @@ public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext
         }
     }
 
-    internal async Task<int> FillAsync(CancellationToken ct)
+    internal async Task<int> FillAsync(CancellationToken ct, int batch = 200)
     {
         var filled = 0;
+        string? before = null; // 補到哪了：每批都從最新的找起的話，要一路跳過補好的，訊息越多越慢
         while (true)
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            var pending = await db.MessageEvents.AsNoTracking().Where(m => m.SearchText == null)
-                .OrderByDescending(m => m.Id).Take(Batch).ToListAsync(ct);
+            var missing = db.MessageEvents.AsNoTracking().Where(m => m.SearchText == null);
+            if (before is not null)
+                missing = missing.Where(m => string.Compare(m.Id, before) < 0);
+            var pending = await missing.OrderByDescending(m => m.Id).Take(batch).ToListAsync(ct);
             if (pending.Count == 0)
                 return filled;
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -46,6 +47,7 @@ public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext
             }
             await transaction.CommitAsync(ct);
             filled += pending.Count;
+            before = pending[^1].Id;
         }
     }
 }

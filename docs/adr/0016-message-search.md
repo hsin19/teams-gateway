@@ -6,6 +6,7 @@
 - `MessageEvents` 加一欄 `SearchText`：讀的人看得到的純文字加附件檔名，不含 HTML 標籤與引用；全形英數轉半形、英文轉小寫、空白併成一個。查詢的詞用同一套規則處理，再做子字串比對（SQLite `instr`、Postgres 由 EF 翻譯），兩種資料庫結果一樣。
 - 不建全文或 trigram 索引，照主鍵由新往舊掃，湊滿一頁就停。
 - 收到、編輯訊息時一起算好存進去。加欄位之前存的由 `SearchTextBackfillService` 啟動後在背景補：要解析 HTML，SQL 算不出來，不放在 migration 裡。
+- 一次最多 20 個詞。每個詞是查詢的一層條件，EF 用遞迴處理：實測 400 個就 stack overflow，catch 不到，整個 gateway 跟著結束。
 - 只找目前版本，不找編輯前的舊版本；刪掉的不列。
 
 ## 背景
