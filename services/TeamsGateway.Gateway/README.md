@@ -43,16 +43,30 @@ curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" -d '
 
 ## 認證與角色
 
-端點只看角色（ADR 0011）：`/admin` 要 `admin`，`/v1`、`/mcp` 要 `api`；`/health`、`/alive`、`/version`、`/scalar`、`/openapi` 不用。
+端點只看角色（ADR 0011）：`/admin` 要 `admin`，`/v1`、`/mcp` 要 `api`，其中發、改、刪訊息另外要 `send`；`/health`、`/alive`、`/version`、`/scalar`、`/openapi` 不用。
 每種身分怎麼來、拿到什麼角色：
 
 | 身分                       | 怎麼帶                                                                                     | 角色                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| API key                    | `Authorization: Bearer tgw_…`（或 `X-Api-Key`）                                            | `api`                                       |
+| API key                    | `Authorization: Bearer tgw_…`（或 `X-Api-Key`）                                            | `api`，不是唯讀的再加 `send`                |
 | admin token                | `X-Admin-Token`，等於 `Gateway:AdminToken`（沒設就不認）                                   | `admin`                                     |
 | Cloudflare Access 登入的人 | Cloudflare 放行後附上的 `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess` 沒設就不認） | email 在 `Gateway:SuperAdmins` 就是 `admin` |
 
 沒有身分 401，有身分但沒有那個角色 403。admin token 與 Cloudflare Access 都沒設定的話，沒有人能用 `/admin`。
+
+### API key 的權限
+
+建 key 時可以收窄（ADR 0015），都不給就是全部對話、可讀可發：
+
+```
+curl -X POST -H "X-Admin-Token: $TOKEN" -H "Content-Type: application/json" $BASE/admin/api-keys \
+  -d '{"name":"agent","readOnly":true,"chats":["19:…@thread.v2"]}'
+```
+
+- `readOnly`：不能發、改、刪訊息，MCP 也看不到會寫的 tool。給 agent 的 key 建議設：agent 會讀到別人寫的訊息，可能被裡面的指示騙去發話。
+- `chats`：只能碰這些對話（thread id，用 `GET /v1/chats` 查）；別的對話讀、發、事件串流都不行，webhook 要指定 `conversationId`。
+- 建好不能改：建一把新的換上去，再 `DELETE /admin/api-keys/{id}` 撤銷舊的。`GET /admin/api-keys` 看得到每把的限制。
+- 每次發、改、刪都記一筆 log（`API key <名稱> (<id>) sent message <訊息 id> in <對話 id>`）：Teams 上都是同一個帳號，要靠它分出是誰發的。
 
 ### Cloudflare Access
 
@@ -72,7 +86,7 @@ Access 那邊建一個 self-hosted application 涵蓋要登入的路徑（例如
 
 image、副本數與必要設定見根目錄 README〈部署〉。
 
-- **對外只開 `/v1`、`/mcp`**：gateway 本身是明文 HTTP（容器裡聽 8080），admin token、API key、訊息內容都是明文，前面一定要有 TLS（反向代理或 tunnel）。`/admin` 不要直接對外，bootstrap、建 key 在部署環境內部打（用 Cloudflare Access 的話可以放在它後面，見〈認證與角色〉）。API key 沒有權限範圍，對外的路徑最好再加一層存取控制。
+- **對外只開 `/v1`、`/mcp`**：gateway 本身是明文 HTTP（容器裡聽 8080），admin token、API key、訊息內容都是明文，前面一定要有 TLS（反向代理或 tunnel）。`/admin` 不要直接對外，bootstrap、建 key 在部署環境內部打（用 Cloudflare Access 的話可以放在它後面，見〈認證與角色〉）。API key 給用得到的最小權限（見〈API key 的權限〉），對外的路徑最好再加一層存取控制。
 - **用 Cloudflare Access 時**：gateway 只驗 JWT 本身，除了經過 Cloudflare 之外不要有別的對外入口，不然拿到一張有效 JWT 的人可以繞過 Access 直接重放到它過期。
 - **`/data` 等於帳號本身**：登入 cookie、webhook secret 用 DataProtection 加密，但解密用的 key（`/data/keys`）就在同一個 volume、沒再加密：拿到 volume（用 Postgres 時再加上 DB）就拿得到 Teams 帳號。權限、備份要當密碼看待。
 - **對外連線**：要連得到 `login.live.com`、`teams.live.com`（chatsvc）、`*.trouter.skype.com`（WebSocket），受限網段要先開白名單。
@@ -98,10 +112,11 @@ curl -X DELETE -H "X-Admin-Token: $T"  $BASE/admin/subscriptions/<id>           
 
 **Metrics**（meter `TeamsGateway.Gateway`，隨 ServiceDefaults 的 OpenTelemetry 匯出；設了 `OTEL_EXPORTER_OTLP_ENDPOINT` 才會送出去）：
 
-| 指標                               | 說明                                                                                                                         |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `teams_gateway.messages.delivered` | 發給訂閱者的訊息數，tag `source`（trouter / poll / reconcile / backfill）、`change`（new / edit）、`sender`（self / others） |
-| `teams_gateway.push.latency`       | Trouter 推到的新訊息從發送到收到的秒數，tag `sender`                                                                         |
+| 指標                               | 說明                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teams_gateway.messages.delivered` | 發給訂閱者的訊息數，tag `source`（trouter / poll / reconcile / backfill）、`change`（new / edit）、`sender`（self / others）                                                                                        |
+| `teams_gateway.messages.skipped`   | 訂閱中的對話推來、但類型不支援所以沒收的訊息數，tag `type`（Teams 的 `messagetype`）。只收 `Text` 與 `RichText/Html`；`ThreadActivity/*` 是加人、改群名，其他的（語音、卡片之類）每種第一次出現時另外記一筆 warning |
+| `teams_gateway.push.latency`       | Trouter 推到的新訊息從發送到收到的秒數，tag `sender`                                                                                                                                                                |
 
 推播健不健康看 `sender=others` 的 `source` 分布：正常幾乎都是 `trouter`，`poll` 變多（扣掉睡眠醒來補的）就是推播壞了（自己帳號的訊息不管怎樣都會推來，不能拿來判斷）。開發時 dashboard 的 Metrics 頁就看得到。沒有後端時直接看行程內的值（`dnx dotnet-counters ps` 找 PID；counter 顯示的是每秒增量）：
 
@@ -124,9 +139,10 @@ API 文件在 `/scalar`（OpenAPI 文件 `/openapi/v1.json`），根目錄 `/` �
 | `PUT /v1/chats/{id}/messages/{messageId}` `{"text":"..."}` 或 `{"html":"..."}` | 改綁定帳號自己發的那則：整則換掉，原本是引用回覆的話要再帶 `replyToId`（不帶就變成普通訊息）。回 204；沒有這則回 404、已經刪了回 409。重送安全，編輯照常從事件串流推回來                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `DELETE /v1/chats/{id}/messages/{messageId}`                                   | 刪綁定帳號自己發的那則。回 204，刪過的再刪也是 204；沒有這則回 404。刪除照常從事件串流推回來                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /v1/messages/{id}/revisions`                                              | 一則訊息的編輯歷史：`current`（目前版本）+ `revisions`（被取代的舊版本，由舊到新，含 `content` / `superseded_at`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `GET /v1/messages/search?q=&chats=&sender=&since=&until=&limit=&cursor=`       | 在存下來的訊息裡找字（ADR 0016）：`q` 用空白分開的詞都要出現（最多 20 個，超過回 400），子字串比對、不分大小寫與全形半形，含附件檔名、不含引用；`sender` 給名字的一部分（不分大小寫）或 MRI；新的在前，`nextCursor` 往更舊翻。只涵蓋訂閱中的對話、訂閱時回補的那段之後的訊息，刪掉的不列                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `GET /v1/media?url=<圖片網址>`                                                 | 代抓訊息裡的圖：內嵌圖片與附件預覽圖（`*.asm.skype.com`，要 Teams 登入才拿得到），以及只放在 OneDrive、沒有預覽圖的附件（`https://1drv.ms` 分享連結，照沒登入的瀏覽器匿名抓原檔，見 `spike/FINDINGS.md`〈OneDrive 分享檔〉）；只接受這兩種網址                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET /v1/events?chats=<id>,<id>`                                               | **SSE** 即時事件串流（像 Slack Socket Mode）；`chats` 省略 = 全部。事件兩種：`event: message`（新訊息 / 編輯 / 刪除，`MessageDto`）、`event: reaction`（有人按 / 收回表情，`ReactionDto`：誰、哪個表情、還剩幾個人）。`data` 是 DTO 的欄位再加 `schemaVersion`（目前 1）與 `raw`（Teams 原始訊息 JSON），照 DTO 解析的可以忽略它們。SSE `id` 是事件序號（不是訊息 id，編輯會沿用訊息 id）；重連帶 `Last-Event-ID`（上次收到的 `id`）會先補回斷線期間發過的事件（保留 `Gateway:EventRetentionDays`，預設 7 天）；訂閱者重啟、沒留序號時可帶 `afterMessage=<Teams 訊息 id>`（最後處理的那則），從它第一次發出之後補（之後的編輯也會重送，照 `version` 去重）。閒置時每 `Gateway:SseHeartbeatSeconds`（預設 20）秒送 `: ping` 心跳，訂閱者可據此判斷連線半死；API key 被撤銷時會斷線 |
-| `POST /mcp`                                                                    | **MCP** server（Streamable HTTP），給 agent 用；時間預設用 `Gateway:McpTimeZone`（預設 UTC，給 offset 如 `+08:00`；部署的 image 沒有時區資料，IANA 名稱查不到）。工具清單、輸出格式與接法見 [`clients/mcp/README.md`](../../clients/mcp/README.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `POST /mcp`                                                                    | **MCP** server（Streamable HTTP），給 agent 用；時間預設用 `Gateway:McpTimeZone`（預設 UTC，給 offset 如 `+08:00`；部署的 image 沒有時區資料，IANA 名稱查不到）。工具清單、輸出格式與接法見 [`docs/mcp.md`](../../docs/mcp.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `POST/GET/DELETE /v1/webhooks`                                                 | 登記 / 列 / 刪 webhook；只收登記之後的事件，body 跟 SSE 的 `data` 一樣。header：`X-TeamsGateway-Event`（`message` / `reaction`）、`X-TeamsGateway-Seq`（事件序號）、`X-TeamsGateway-Schema-Version`，有設 secret 再帶 `X-TeamsGateway-Signature: sha256=<hmac>`。每個 webhook 有自己的游標，依序送、回 2xx 才推進；失敗就退避（5 秒起、最多 5 分鐘）重送同一筆，所以可能重複，照 `X-TeamsGateway-Seq` 去重。落後超過 `Gateway:EventRetentionDays` 還送不出去就停用，要恢復就重新登記。目標只能是 http(s)，預設不能打 loopback / 私有網段（訂閱者在同機 / 同網段 / 同 docker 網路時設 `Gateway:WebhookAllowPrivateNetworks=true`），link-local（雲端 metadata）一律不行；不跟 redirect                                                                                             |
 
 即時推播由背景的 Trouter 連線收進來，跟輪詢 / 回補 / 慢更新一樣經過變更偵測，要發的事件跟訊息同一個交易寫進內部事件 log（`PublishedEvents`），commit 之後通知 SSE 連線與各 sink 從自己的游標往後讀（`docs/adr/0006`）。自己發的訊息也會推回來（`from` 是自己）。

@@ -13,7 +13,7 @@ public sealed class McpTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFix
         await using var client = await ConnectAsync(ct);
         var tools = await client.ListToolsAsync(cancellationToken: ct);
 
-        Assert.Equal(["get_attachments", "list_chats", "read_messages", "send_message"], tools.Select(t => t.Name).Order());
+        Assert.Equal(["delete_message", "edit_message", "get_attachments", "list_chats", "read_messages", "search_messages", "send_message"], tools.Select(t => t.Name).Order());
         var send = tools.Single(t => t.Name == "send_message");
         var properties = send.JsonSchema.GetProperty("properties");
         Assert.True(properties.TryGetProperty("chat", out _));

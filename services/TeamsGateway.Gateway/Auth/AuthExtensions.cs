@@ -33,13 +33,14 @@ public static class AuthExtensions
         }
 
         builder.Services.AddSingleton<ApiKeyService>();
+        builder.Services.AddSingleton<SendAudit>();
         builder.Services.AddSingleton<IRoleDirectory, ConfiguredRoleDirectory>();
         builder.Services.AddScoped<CurrentUser>();
         builder.Services.AddScoped<IAuthorizationHandler, RoleRequirementHandler>();
 
         // policy 只要求角色。沒有身分 401、有身分但沒有那個角色 403
         var authorization = builder.Services.AddAuthorizationBuilder();
-        foreach (var role in new[] { GatewayRoles.Admin, GatewayRoles.Api })
+        foreach (var role in new[] { GatewayRoles.Admin, GatewayRoles.Api, GatewayRoles.Send })
             authorization.AddPolicy(role, policy => policy.AddRequirements(new RoleRequirement(role)));
     }
 

@@ -62,6 +62,23 @@ public class RelaySentFromSlackTests
         Assert.False(links.Lookup(TeamsId)?.ByBot);
     }
 
+    // 查表情被限流：不能當成「不是從 Slack 發的」，不然頻道裡就多一則
+    [Fact]
+    public async Task Send_is_not_posted_again_when_reading_its_status_fails_once()
+    {
+        var (worker, slack, _, _) = Worker();
+        slack.Responses["auth.test"] = """{"ok":true,"user_id":"UBOT"}""";
+        var reads = 0;
+        slack.Respond = uri => uri.Segments[^1] != "reactions.get" ? null : ++reads == 1
+            ? """{"ok":false,"error":"internal_error"}"""
+            : """{"ok":true,"type":"message","message":{"ts":"1729834567.123456","user":"UME","reactions":[{"name":"outbox_tray","users":["UBOT"],"count":1}]}}""";
+
+        await worker.RelayWithRetryAsync(Echo(), Routes, null, Ct);
+
+        Assert.Equal(2, reads);
+        Assert.DoesNotContain(slack.Requests, r => r.Method == "chat.postMessage");
+    }
+
     // 重啟後先收到編輯事件：恢復對應後仍要送出 Teams 編輯通知
     [Fact]
     public async Task Recovered_top_level_send_edit_is_posted_to_its_thread()

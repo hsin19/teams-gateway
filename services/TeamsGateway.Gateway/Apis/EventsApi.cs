@@ -38,14 +38,22 @@ public static class EventsApi
             var filter = chats?
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet();
-            bool Wanted(string conversationId) => filter is not { Count: > 0 } || filter.Contains(conversationId);
+            var access = ChatAccess.Of(http.User);
+            // 指名要碰不到的對話就明講：默默濾掉的話，看起來只是那個對話一直沒人講話
+            if (filter?.FirstOrDefault(id => !access.Allows(id)) is { } denied)
+            {
+                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await http.Response.WriteAsJsonAsync(new ApiError(ChatAccess.Denied(denied)), ContractsJsonContext.Default.ApiError, cancellationToken: ct);
+                return;
+            }
+            bool Wanted(string conversationId) => access.Allows(conversationId) && (filter is not { Count: > 0 } || filter.Contains(conversationId));
 
             http.Response.Headers.ContentType = "text/event-stream";
             http.Response.Headers.CacheControl = "no-cache";
             http.Response.Headers["X-Accel-Buffering"] = "no";
 
             // 游標 = 已處理到的序號。先訂閱再讀 log：讀完之後才寫進去的事件，通知一定收得到
-            var cursor = await StartCursorAsync(factory, http.Request.Headers["Last-Event-ID"].ToString(), afterMessage, ct);
+            var cursor = await StartCursorAsync(factory, http.Request.Headers["Last-Event-ID"].ToString(), afterMessage, access.Narrow(null), ct);
             using var subscription = bus.Subscribe();
 
             // 立刻 flush header（SSE comment），訂閱者一連上就確定連線成立，不用等第一則訊息
@@ -87,19 +95,22 @@ public static class EventsApi
     /// 1. 合法的 <c>Last-Event-ID</c>（斷線重連）；
     /// 2. 沒有的話看 <paramref name="afterMessage"/>：訂閱者重啟、序號沒留下來，但知道自己最後轉出去的是哪則訊息
     ///    （例如 relay 從 Slack 讀回來的）→ 從那則第一次發出之後補（之後的編輯也會重送，訂閱者照版本去重）；
+    ///    <paramref name="chats"/>（null = 不限）以外的當成沒有：補了多少會透露別的對話有沒有這則；
     /// 3. 都沒有 / 看不懂 / 比目前最大序號還大（例如把訊息 id 當成序號帶）→ 從現在開始、不補。
     /// </summary>
     internal static async Task<long> StartCursorAsync(
-        IDbContextFactory<GatewayDbContext> factory, string? lastEventId, string? afterMessage, CancellationToken ct)
+        IDbContextFactory<GatewayDbContext> factory, string? lastEventId, string? afterMessage, IReadOnlyCollection<string>? chats, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var max = await db.PublishedEvents.MaxAsync(e => (long?)e.Seq, ct) ?? 0;
         if (long.TryParse(lastEventId, out var last) && last >= 0 && last <= max)
             return last;
-        if (!string.IsNullOrEmpty(afterMessage)
-            && await db.PublishedEvents.Where(e => e.MessageId == afterMessage).MinAsync(e => (long?)e.Seq, ct) is { } first)
-            return first;
-        return max;
+        if (string.IsNullOrEmpty(afterMessage))
+            return max;
+        var published = db.PublishedEvents.Where(e => e.MessageId == afterMessage);
+        if (chats is not null)
+            published = published.Where(e => chats.Contains(e.ConversationId));
+        return await published.MinAsync(e => (long?)e.Seq, ct) ?? max;
     }
 
     /// <summary>把 <paramref name="cursor"/> 之後已入庫的事件分批送完，回傳新游標（不想要的對話也算處理過）。</summary>

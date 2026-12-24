@@ -7,7 +7,7 @@ namespace TeamsGateway.Gateway.Sync;
 
 /// <summary>
 /// 把某個對話的歷史訊息回補進 DB。訂閱時補滿一週；之後（重啟 / 睡眠後）從 <see cref="Conversation.SyncedThrough"/> 補缺口。
-/// 給 Elasticsearch 歷史搜尋留料。
+/// 搜尋只找得到存下來的（ADR 0016）。
 /// </summary>
 public sealed class Backfiller(
     ChatsvcClient chatsvc,

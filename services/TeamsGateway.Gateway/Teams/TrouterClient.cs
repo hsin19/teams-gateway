@@ -7,7 +7,7 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.Gateway.Teams;
 
-/// <summary>Trouter 推給 gateway 的一則新訊息。</summary>
+/// <summary>Trouter 推給 gateway 的一則訊息：新的或編輯，什麼類型都有（<see cref="MessageTypes"/>），要不要收由處理的那邊決定。</summary>
 public sealed record IncomingMessage(MessageDto Message, string? ThreadTopic, string RawJson);
 
 /// <summary>
@@ -214,7 +214,7 @@ public sealed class TrouterClient(
         {
             var conversationId = resource.TryGetProperty("to", out var to) ? to.GetString() : null;
             var dto = conversationId is null ? null : ChatsvcClient.ParseMessage(resource, conversationId);
-            if (dto is not null && dto.Type is "Text" or "RichText/Html")
+            if (dto is not null)
             {
                 var topic = resource.TryGetProperty("threadtopic", out var tt) ? tt.GetString() : null;
                 await onMessage(new IncomingMessage(dto, topic, resource.GetRawText()), ct);

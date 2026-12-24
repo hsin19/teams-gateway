@@ -20,7 +20,7 @@ spike/        逆向用的拋棄式 Python 腳本
 docs/
 ```
 
-（現況：Python client 已實作，CLI 沒做；slack-relay 的 Phase 1 已完成，見 `services/TeamsGateway.SlackRelay/README.md`。）
+（現況：Python client 做過，一直沒有人用、跟不上 API，2026-12 刪了，CLI 沒做，所以 `clients/` 整個拿掉、MCP 的接法移到 `docs/mcp.md`；slack-relay 的 Phase 1 已完成，見 `services/TeamsGateway.SlackRelay/README.md`。）
 
 ## 為什麼
 

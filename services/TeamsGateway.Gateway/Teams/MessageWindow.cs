@@ -22,7 +22,7 @@ internal sealed class MessageWindowCollector(DateTimeOffset? since, DateTimeOffs
     public bool Add(IReadOnlyList<MessageDto> page)
     {
         foreach (var m in page)
-            if (m.Type is "Text" or "RichText/Html" && (since is null || m.Time >= since) && (until is null || m.Time < until))
+            if (MessageTypes.IsSupported(m.Type) && (since is null || m.Time >= since) && (until is null || m.Time < until))
                 _candidates.Add(m);
 
         // version 0 是解析不到的，不拿來判斷

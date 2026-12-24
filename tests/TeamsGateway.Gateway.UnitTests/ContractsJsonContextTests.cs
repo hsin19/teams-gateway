@@ -4,7 +4,7 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.UnitTests;
 
 /// <summary>
-/// source-gen 的輸出要跟原本 reflection（Web 預設）逐字一樣：已存的事件 payload、外部訂閱者（Python client、webhook）都吃這個格式。
+/// source-gen 的輸出要跟原本 reflection（Web 預設）逐字一樣：已存的事件 payload、外部訂閱者（SSE、webhook）都吃這個格式。
 /// </summary>
 public class ContractsJsonContextTests
 {

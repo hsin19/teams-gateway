@@ -9,10 +9,11 @@ public static class SyncExtensions
         builder.Services.AddSingleton<MessageIngestor>();
         builder.Services.AddHostedService<TrouterBackgroundService>();
 
-        // 只追訂閱中的對話，並在訂閱 / 啟動時回補歷史（給 Elasticsearch 歷史搜尋留料）
+        // 只追訂閱中的對話，並在訂閱 / 啟動時回補歷史（搜尋只找得到存下來的，ADR 0016）
         builder.Services.AddScoped<Backfiller>();
         builder.Services.AddHostedService<StartupBackfillService>();
         builder.Services.AddHostedService<ReconcileService>(); // 慢更新：定期補編輯 / 刪除
         builder.Services.AddHostedService<PollService>();      // 輪詢保險：補 Trouter 漏推的新訊息
+        builder.Services.AddHostedService<SearchTextBackfillService>(); // 補舊訊息的搜尋文字，補完就結束
     }
 }

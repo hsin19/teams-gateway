@@ -17,17 +17,51 @@ internal static partial class McpText
     // 給 until 用：帶毫秒，同一秒內的訊息才不會被跳過
     private const string CursorFormat = "yyyy-MM-dd'T'HH:mm:ss.fffzzz";
 
-    public static string Transcript(string chatId, MessageWindow window, TimeZoneInfo zone, Func<string, string?>? nameOf = null)
+    public static string Transcript(string chatId, MessageWindow window, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"# {chatId} | {window.Messages.Count} messages | times in {ZoneLabel(zone)}\n");
         foreach (var m in window.Messages)
-            text.Append(Line(m, zone, nameOf)).Append('\n');
+            text.Append(Line(m, zone, nameOf, ids)).Append('\n');
         if (window.More)
             text.Append(window.Messages.Count > 0
                 ? $"# more: until={Format(window.Messages[0].Time, zone, CursorFormat)}\n"
                 : "# more: gave up paging before reaching the requested range\n");
         return text.ToString();
+    }
+
+    /// <summary>搜尋結果，新的在前。帶訊息 id（接著翻、回覆用）；太長的只留找到的詞附近。</summary>
+    public static string SearchResults(IReadOnlyList<(string? Topic, MessageDto Message)> found, bool more, IReadOnlyList<string> terms, TimeZoneInfo zone)
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"# {found.Count} matches, newest first | times in {ZoneLabel(zone)}\n");
+        foreach (var (topic, m) in found)
+        {
+            var chat = string.IsNullOrWhiteSpace(topic) ? m.ConversationId : topic.Trim();
+            text.Append(CultureInfo.InvariantCulture, $"{Format(m.Time, zone, TimeFormat)} [{chat}] {Sender(m)} #{m.Id}: {Excerpt(Body(m), terms)}\n");
+        }
+        if (more)
+            text.Append(CultureInfo.InvariantCulture, $"# more: before={found[^1].Message.Id}\n");
+        return text.ToString();
+    }
+
+    private const int ExcerptLength = 300;
+
+    /// <summary>併成一行；超過 <see cref="ExcerptLength"/> 就只留第一個找到的詞附近。</summary>
+    internal static string Excerpt(string body, IReadOnlyList<string> terms)
+    {
+        var line = LineBreakRegex().Replace(body, " ");
+        if (line.Length <= ExcerptLength)
+            return line;
+        var hit = terms.Select(t => line.IndexOf(t, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
+        var start = Math.Clamp(hit - ExcerptLength / 3, 0, line.Length - ExcerptLength);
+        var end = start + ExcerptLength;
+        // 不切在 emoji 之類的 surrogate pair 中間
+        if (start > 0 && char.IsLowSurrogate(line[start]))
+            start--;
+        if (end < line.Length && char.IsLowSurrogate(line[end]))
+            end++;
+        return $"{(start > 0 ? "…" : "")}{line[start..end]}{(end < line.Length ? "…" : "")}";
     }
 
     /// <summary>最近有動靜的在前，只留前 <paramref name="limit"/> 個：帳號裡大半是好幾年沒動的對話，全列會吃掉幾萬 token。</summary>
@@ -52,9 +86,9 @@ internal static partial class McpText
     }
 
     /// <summary>一則一行；內容有多行時後續行縮排兩格，所以新的一則一定從時間開頭。</summary>
-    internal static string Line(MessageDto m, TimeZoneInfo zone, Func<string, string?>? nameOf = null)
+    internal static string Line(MessageDto m, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
     {
-        var head = $"{Format(m.Time, zone, TimeFormat)} {Sender(m)}";
+        var head = $"{Format(m.Time, zone, TimeFormat)} {Sender(m)}{(ids ? $" #{m.Id}" : "")}";
         if (m.Deleted)
             return $"{head}: (deleted)";
         if (m.Edited)
@@ -144,6 +178,9 @@ internal static partial class McpText
 
     private static string OffsetLabel(TimeSpan offset) =>
         offset == TimeSpan.Zero ? "UTC" : $"UTC{(offset < TimeSpan.Zero ? '-' : '+')}{offset.Duration():hh\\:mm}";
+
+    [GeneratedRegex(@"\s*\n\s*")]
+    private static partial Regex LineBreakRegex();
 
     [GeneratedRegex(@"^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$", RegexOptions.IgnoreCase)]
     private static partial Regex OffsetRegex();

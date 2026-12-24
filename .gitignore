@@ -14,9 +14,6 @@ obj/
 *.db-shm
 *.db-wal
 .data/
-# python client build
-dist/
-*.egg-info/
 
 # macOS 上的開發工具有時會寫到 repo 根目錄（裝置 ID 之類）
 /Library/

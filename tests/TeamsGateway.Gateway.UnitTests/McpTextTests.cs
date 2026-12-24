@@ -43,6 +43,32 @@ public class McpTextTests
         Assert.Equal($"[re Mei: \"{new string('x', 60)}…\"] ok", body);
     }
 
+    // 編輯引用回覆時要把引用帶回去。屬性順序是各個 Teams client 自己決定的；預覽裡可能還有標籤
+    [Theory]
+    [InlineData("""itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1767306600000" """)]
+    [InlineData("""itemid="1767306600000" itemscope="" itemtype="http://schema.skype.com/Reply" """)]
+    public void Quote_is_recovered_from_a_reply(string attributes)
+    {
+        var content = $"""
+            <blockquote {attributes}><strong itemprop="mri" itemid="8:live:mei">Mei</strong><p itemprop="preview">bring <b>two</b> umbrellas</p></blockquote><p>ok</p>
+            """;
+
+        Assert.Equal(new QuotedMessage("1767306600000", "8:live:mei", "Mei", "bring two umbrellas"), TeamsMessageText.QuoteOf(Msg(content)));
+    }
+
+    [Theory]
+    [InlineData("<p>ok</p>")]
+    [InlineData("""<blockquote><strong itemprop="mri" itemid="8:live:mei">Mei</strong></blockquote><p>ok</p>""")] // 自己打的引用格式，不是回覆
+    public void Message_that_is_not_a_reply_has_no_quote(string content) => Assert.Null(TeamsMessageText.QuoteOf(Msg(content)));
+
+    [Fact]
+    public void Quote_preview_is_not_cut_in_the_middle_of_an_emoji()
+    {
+        var preview = TeamsMessageText.QuotePreview(Msg($"<p>{new string('x', 119)}😀 and more</p>"));
+
+        Assert.Equal(new string('x', 119) + "…", preview);
+    }
+
     // 段落 → 換行，後續行縮排兩格；@提及、表情符號圖的 alt、HTML entity 都轉成看得懂的字
     [Fact]
     public void Multiline_text_with_mentions_and_emoji_is_indented()

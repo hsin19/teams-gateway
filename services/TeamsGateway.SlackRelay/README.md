@@ -17,7 +17,7 @@ bot 的 app 定義在 [`slack-app-manifest.yaml`](slack-app-manifest.yaml)。到
 
 訊息裡的內嵌圖片：relay 經 gateway 的 `/v1/media` 抓下來，上傳成 Slack 檔案（不分享到頻道），再用 image block 貼在同一則訊息裡；抓不到或上傳失敗時文字照送，末尾註記幾張圖未能轉送。訊息裡的 `views/imgo` 是 Teams 的預覽縮圖（寬最多 800px、重壓成 JPEG），relay 改抓同一張的原圖 `views/imgpsh_fullsize_anim`，抓不到或格式 Slack 顯示不了才退回預覽圖。有些貼上的圖只放在發送者的 OneDrive、附件沒有預覽圖，relay 改用它的 `1drv.ms` 分享連結經 `/v1/media` 抓原檔；抓不到（例如分享不公開）就跟其他附件一樣列成連結。
 
-送不出去時：Slack 一時不通（連不上、`internal_error` 之類 Slack 自己的錯誤）每則重試兩次，還是不行就放棄那則、記 error；被限流（`ratelimited`，每頻道約每秒一則，睡眠醒來補一批時容易撞到）不算次數，照 `Retry-After` 等到送得出去為止，後面的事件跟著排隊。頻道不存在、沒權限這類重試也沒用的錯誤直接記 error 放棄。編輯時原地更新被拒，對照表留著舊版，不會當成已經更新過。
+送不出去時：Slack 不通（連不上、逾時、5xx）就退避重試（最多隔 1 分鐘）等到恢復，不放棄那則：放棄了重啟也補不回來，事件在 gateway 則會留好幾天。Slack 有回應但一直說自己出錯（`internal_error` 之類）可能是那一則造成的，從第一次出錯起最多試 10 分鐘就放棄、記 error，不卡住後面的；前面斷線等掉的時間不算。逾時可能其實貼成了，重試前先看頻道或那則的 thread 裡有沒有（靠 metadata 認，編輯前留的舊版是 `teams_archive`），不會多貼一則；查的時候 Slack 也不通就等到查得到。app 沒有讀歷史的權限時查不了，照貼。被限流（`ratelimited`，每頻道約每秒一則，睡眠醒來補一批時容易撞到）不算次數，照 `Retry-After` 等到送得出去為止，後面的事件跟著排隊。頻道不存在、沒權限這類重試也沒用的錯誤直接記 error 放棄。編輯時原地更新被拒，對照表留著舊版，不會當成已經更新過。
 
 ## 從 Slack 發到 Teams
 

@@ -43,12 +43,15 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return result;
     }
 
-    /// <summary>把 thread id（19:...）直接放行；否則當群名比對（見 <see cref="MatchByName"/>）。找不到或對到不只一個就丟例外。</summary>
-    public async Task<string> ResolveChatAsync(string spec, CancellationToken ct = default)
+    /// <summary>
+    /// thread id（19:...）直接用；否則當群名比對（見 <see cref="MatchByName"/>）。找不到或對到不只一個就丟例外。
+    /// <paramref name="allowed"/> 是呼叫端能碰的對話：只在裡面比對，錯誤訊息的候選也不會洩漏別的群名。
+    /// </summary>
+    public async Task<string> ResolveChatAsync(string spec, Func<string, bool> allowed, CancellationToken ct = default)
     {
         if (IsThreadId(spec))
-            return spec;
-        var hits = MatchByName(await GetConversationsAsync(ct), spec);
+            return allowed(spec) ? spec : throw new InvalidOperationException($"No access to chat {spec}");
+        var hits = MatchByName((await GetConversationsAsync(ct)).Where(c => allowed(c.Id)).ToList(), spec);
         return hits.Count switch
         {
             1 => hits[0].Id,
@@ -60,6 +63,9 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     /// <summary>群名對到不只一個時的說明，列出候選讓呼叫端改給完整名稱或 id。</summary>
     public static string Ambiguous(string spec, IReadOnlyList<ConversationDto> hits) =>
         $"'{spec}' matches {hits.Count} chats: {string.Join(", ", hits.Take(10).Select(h => $"{h.Topic} ({h.Id})"))}; give a fuller name or the thread id";
+
+    /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
+    public static bool IsMessageId(string id) => id.Length is > 0 and <= 19 && id.All(char.IsAsciiDigit);
 
     public static bool IsThreadId(string spec) =>
         spec.StartsWith("19:", StringComparison.Ordinal) || spec.Contains("@thread", StringComparison.Ordinal);
@@ -126,7 +132,7 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             {
                 if (item.Dto.Time is { } t && t < cutoff)
                     break pages;
-                if (item.Dto.Type is "Text" or "RichText/Html")
+                if (MessageTypes.IsSupported(item.Dto.Type))
                     result.Add(item);
             }
             if (next is null)

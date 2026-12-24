@@ -19,6 +19,7 @@ public sealed class GatewayMetrics
 
     private readonly SkypeTokenProvider _tokens;
     private readonly Counter<long> _delivered;
+    private readonly Counter<long> _skipped;
     private readonly Histogram<double> _pushLatency;
 
     public GatewayMetrics(IMeterFactory meterFactory, SkypeTokenProvider tokens)
@@ -28,11 +29,17 @@ public sealed class GatewayMetrics
         _delivered = meter.CreateCounter<long>(
             "teams_gateway.messages.delivered", unit: "{message}",
             description: "New messages / edits published to subscribers, by source (trouter / poll / reconcile / backfill), change (new / edit) and sender (self / others)");
+        _skipped = meter.CreateCounter<long>(
+            "teams_gateway.messages.skipped", unit: "{message}",
+            description: "Pushed messages in subscribed chats that were dropped because the gateway doesn't support their type, by Teams messagetype");
         _pushLatency = meter.CreateHistogram(
             "teams_gateway.push.latency", unit: "s",
             description: "Delay from send to receipt for new messages pushed by Trouter",
             advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.25, 0.5, 1, 2, 5, 10, 30, 60] });
     }
+
+    /// <summary>訂閱中的對話推來不支援的類型、沒收：看得出漏了哪些、值不值得支援。</summary>
+    public void Skipped(string type) => _skipped.Add(1, new KeyValuePair<string, object?>("type", type));
 
     /// <summary>一則訊息入庫、發給訂閱者之後呼叫；沒有變化（重送）不算。</summary>
     public void Delivered(IngestSource source, IngestResult result, MessageDto message)

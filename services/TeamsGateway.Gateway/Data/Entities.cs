@@ -44,14 +44,16 @@ public sealed class MessageEvent
     public DateTimeOffset ReceivedAt { get; set; }
     /// <summary>最後更新（收到或被編輯更新）時間。</summary>
     public DateTimeOffset UpdatedAt { get; set; }
-    /// <summary>原始 resource JSON，保留給之後更完整的解析或 ES。</summary>
+    /// <summary>原始 resource JSON，保留給之後更完整的解析。</summary>
     public required string RawJson { get; set; }
+    /// <summary>搜尋比對用的純文字（<see cref="Data.SearchText"/> 正規化過）；null = 加這個欄位之前存的、還沒補（<c>SearchTextBackfillService</c>）。</summary>
+    public string? SearchText { get; set; }
 
     public Conversation? Conversation { get; set; }
     public ICollection<MessageRevision> Revisions { get; set; } = [];
 }
 
-/// <summary>一則訊息被編輯 / 刪除前的舊版本，保留編輯歷史（給稽核與 ES 歷史搜尋）。</summary>
+/// <summary>一則訊息被編輯 / 刪除前的舊版本，保留編輯歷史（給稽核；搜尋只找目前版本）。</summary>
 public sealed class MessageRevision
 {
     public required string MessageId { get; set; }
@@ -90,6 +92,10 @@ public sealed class ApiKey
     public Guid Id { get; set; }
     public required string Name { get; set; }
     public required string KeyHash { get; set; }
+    /// <summary>只能讀，不能用綁定的帳號發、改、刪訊息（ADR 0015）。</summary>
+    public bool ReadOnly { get; set; }
+    /// <summary>只能碰這些對話（thread id）；null = 全部。</summary>
+    public List<string>? Chats { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
 

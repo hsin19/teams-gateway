@@ -74,7 +74,7 @@ public class CatchUpTests
         using var db = new TestDb();
         await SeedAsync(db);
 
-        Assert.Equal(expected, await EventsApi.StartCursorAsync(db, lastEventId, afterMessage: null, TestContext.Current.CancellationToken));
+        Assert.Equal(expected, await EventsApi.StartCursorAsync(db, lastEventId, afterMessage: null, chats: null, TestContext.Current.CancellationToken));
     }
 
     // 訂閱者重啟：沒有序號，但知道最後轉出去的是哪則 → 從那則第一次發出之後補（A 的編輯、B 都會重送）
@@ -88,13 +88,13 @@ public class CatchUpTests
         using var db = new TestDb();
         await SeedAsync(db);
 
-        Assert.Equal(expected, await EventsApi.StartCursorAsync(db, lastEventId, afterMessage, TestContext.Current.CancellationToken));
+        Assert.Equal(expected, await EventsApi.StartCursorAsync(db, lastEventId, afterMessage, chats: null, TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task Start_cursor_is_zero_on_empty_log()
     {
         using var db = new TestDb();
-        Assert.Equal(0, await EventsApi.StartCursorAsync(db, null, afterMessage: null, TestContext.Current.CancellationToken));
+        Assert.Equal(0, await EventsApi.StartCursorAsync(db, null, afterMessage: null, chats: null, TestContext.Current.CancellationToken));
     }
 }

@@ -29,6 +29,10 @@ public static class WebhooksApi
 
             if (user.ApiKeyId is not { } apiKeyId)
                 return TypedResults.BadRequest(new ApiError("Webhooks belong to an API key: call this with an API key"));
+            // 限定對話的 key（ADR 0015）：投遞時只看 webhook 自己的對話，所以登記時就要講明是哪個、而且碰得到
+            var access = ChatAccess.Of(user.Principal);
+            if (access.Restricted && (string.IsNullOrWhiteSpace(body.ConversationId) || !access.Allows(body.ConversationId)))
+                return TypedResults.BadRequest(new ApiError("This API key is limited to certain chats: set conversationId to one of them"));
             await using var db = await factory.CreateDbContextAsync(ct);
             var hook = new WebhookSubscription
             {

@@ -202,7 +202,16 @@ public sealed partial class SlackSender(
                 await Respond(responseUrl, error, ct);
                 return;
             }
-            var html = await tracker.ToHtmlAsync(message, bot, ct);
+            string html;
+            try
+            {
+                html = await tracker.ToHtmlAsync(message, bot, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                await RespondReadFailedAsync(responseUrl, r, ex, ct); // @人、#頻道的名字查不到：不送出一串 id
+                return;
+            }
             if (SlackRichText.IsBlank(html))
             {
                 await Respond(responseUrl, "There's nothing to send after the @mention.", ct);
