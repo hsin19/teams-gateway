@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Flows;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
@@ -375,7 +376,7 @@ public class RelaySentFromSlackTests
         var options = new RelayOptions { Slack = { AppToken = "xapp-1" } };
         var sends = RelayFakes.Sends(slack, links, options);
         var worker = new RelayWorker(
-            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), new MessageLinks(), NullLogger<SseEventSource>.Instance),
+            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), NullLogger<SseEventSource>.Instance),
             RelayFakes.Slack(slack),
             new GatewayMediaClient(new HttpClient(), NullLogger<GatewayMediaClient>.Instance),
             links,

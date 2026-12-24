@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway.Sync;
+namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
 /// 把某個對話的歷史訊息回補進 DB。訂閱時補滿一週；之後（重啟 / 睡眠後）從 <see cref="Conversation.SyncedThrough"/> 補缺口。

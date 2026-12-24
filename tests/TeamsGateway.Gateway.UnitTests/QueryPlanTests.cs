@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TeamsGateway.Gateway.Data;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 

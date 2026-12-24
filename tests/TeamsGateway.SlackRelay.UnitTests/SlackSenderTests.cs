@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
+using TeamsGateway.SlackRelay.Flows;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
@@ -167,6 +168,23 @@ public partial class SlackSenderTests
         await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|{ThreadTs}"), Ct);
 
         Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
+        Assert.Contains("Couldn't find this thread's message in Teams", Responses(s)[^1].GetProperty("text").GetString());
+    }
+
+    // 找到比那則 Slack 訊息還早的就停：不停的話，每次都把整個對話翻完
+    [Fact]
+    public async Task Looking_for_a_sent_message_stops_before_the_slack_message()
+    {
+        var s = Create();
+        UseSentParent(s);
+        var before = DateTimeOffset.FromUnixTimeSeconds(long.Parse(ThreadTs.Split('.')[0])).AddHours(-1).ToUnixTimeMilliseconds();
+        s.Gateway.Responses[$"GET /v1/chats/{Chat}/messages"] = (HttpStatusCode.OK, $$"""
+            {"messages":[{"id":"{{before}}","conversationId":"{{Chat}}","sequenceId":1,"time":"2026-10-29T00:00:00Z","version":{{before}}}],"nextCursor":"c1"}
+            """);
+
+        await s.Sender.OnActionAsync(Click("send", $"C1|{Ts}|{ThreadTs}"), Ct);
+
+        Assert.Single(s.Gateway.Requests, r => r.Method == "GET" && r.Path.EndsWith("/messages"));
         Assert.Contains("Couldn't find this thread's message in Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
@@ -724,7 +742,7 @@ public partial class SlackSenderTests
         var links = new MessageLinks();
         var tracker = RelayFakes.Sends(slack, links, options);
         var worker = new RelayWorker(
-            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), new MessageLinks(), NullLogger<SseEventSource>.Instance),
+            new SseEventSource(new GatewayEventStream(new HttpClient(), NullLogger<GatewayEventStream>.Instance), NullLogger<SseEventSource>.Instance),
             RelayFakes.Slack(slack),
             new GatewayMediaClient(new HttpClient(), NullLogger<GatewayMediaClient>.Instance),
             links,

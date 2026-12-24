@@ -37,22 +37,17 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
         }
     }
 
-    /// <summary>最多翻幾頁（每頁 200 則）；翻完還沒到那則 Slack 訊息寫下的時間就算查不完。</summary>
+    /// <summary>最多翻幾頁（每頁 200 則）；翻完還沒到 <c>notBefore</c> 就算查不完。</summary>
     internal const int MaxSearchPages = 40;
 
     /// <summary>
-    /// 對話裡帶這個 <paramref name="clientMessageId"/> 的那則的 Teams id；確定沒有回 null。
-    /// 只翻到那則 Slack 訊息寫下之前（clientMessageId 就是 Slack ts，送出不可能比它早，見 <see cref="SendTracker.EarliestSend"/>），
-    /// 或翻到對話開頭（沒有下一頁、空頁）。gateway 不通、游標重複、翻了 <see cref="MaxSearchPages"/> 頁還沒到都丟例外（結果不明，不是沒送）。
+    /// 對話裡帶這個 <paramref name="clientMessageId"/> 的那則；確定沒有回 null。在 Teams 上刪掉的也找得到（內容清空、<c>Deleted</c>，clientMessageId 還在）。
+    /// 只翻到 <paramref name="notBefore"/>（那則最早可能送出的時間；null = 不知道）之前，或翻到對話開頭（沒有下一頁、空頁）。gateway 不通、游標重複、翻了 <see cref="MaxSearchPages"/> 頁還沒到都丟例外（結果不明，不是沒送）。
     /// </summary>
-    public async Task<string?> FindSentAsync(string chat, string clientMessageId, CancellationToken ct) =>
-        (await FindSentMessageAsync(chat, clientMessageId, ct))?.Id;
-
-    /// <summary>同 <see cref="FindSentAsync"/>，回整則（在 Teams 上刪掉的也找得到：內容清空、<c>Deleted</c>，clientMessageId 還在）。</summary>
-    public async Task<MessageDto?> FindSentMessageAsync(string chat, string clientMessageId, CancellationToken ct)
+    public async Task<MessageDto?> FindSentAsync(string chat, string clientMessageId, DateTimeOffset? notBefore, CancellationToken ct)
     {
         // 停止點看 version 不看 composetime：chatsvc 的排序沒驗證過，最近被改的舊訊息可能排在前面；version 一定不小於 id
-        var notBefore = SendTracker.EarliestSend(clientMessageId)?.ToUnixTimeMilliseconds();
+        var cutoff = notBefore?.ToUnixTimeMilliseconds();
         string? cursor = null;
         var seenCursors = new HashSet<string>(StringComparer.Ordinal);
         for (var pages = 0; pages < MaxSearchPages; pages++)
@@ -64,13 +59,13 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
             if (page.Messages.FirstOrDefault(m => m.ClientMessageId == clientMessageId) is { } sent)
                 return sent;
             if (page.NextCursor is null || page.Messages.Count == 0
-                || (notBefore is { } cutoff && page.Messages.Any(m => m.Version > 0 && m.Version < cutoff)))
+                || page.Messages.Any(m => m.Version > 0 && m.Version < cutoff))
                 return null;
             if (!seenCursors.Add(page.NextCursor))
                 throw new InvalidDataException("The gateway repeated a message-page cursor.");
             cursor = page.NextCursor;
         }
-        throw new InvalidDataException($"Searched {MaxSearchPages} pages without reaching the time the Slack message was written.");
+        throw new InvalidDataException($"Searched {MaxSearchPages} pages without reaching the earliest time the message could have been sent.");
     }
 
     /// <summary>

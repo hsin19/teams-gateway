@@ -1,9 +1,8 @@
 using System.Diagnostics.Metrics;
 using TeamsGateway.Contracts;
-using TeamsGateway.Gateway.Sync;
 using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway;
+namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>訊息是從哪條路進來的。</summary>
 public enum IngestSource { Trouter, Poll, Reconcile, Backfill }

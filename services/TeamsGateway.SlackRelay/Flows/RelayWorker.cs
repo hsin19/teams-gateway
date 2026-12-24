@@ -7,7 +7,7 @@ using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// Teams → Slack：從 <see cref="IEventSource"/> 逐筆收 gateway 的事件，把 Teams 訊息轉貼進對應 Slack 頻道。
@@ -44,8 +44,8 @@ public sealed class RelayWorker(
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         var opts = options.Value;
-        var routes = BuildRoutes(opts.Slack.Routes, logger);
-        if (!HasDestination(opts.Slack, routes))
+        var routes = RouteTable.Build(opts.Slack.Routes, logger);
+        if (!RouteTable.HasDestination(opts.Slack, routes))
         {
             logger.LogError("Relay:Slack:BotToken or a channel is not configured; the relay is not starting");
             return;
@@ -58,8 +58,8 @@ public sealed class RelayWorker(
         // 從 Slack 歷史回補近期的訊息對應（metadata 夾著 Teams id），重啟後才連得回舊訊息的回覆 / 編輯
         await WarmupLinksAsync(routes, opts.Slack.DefaultChannel, opts.Links.RetentionHours, ct);
 
-        // 單則的失敗在 WithRetryAsync 裡處理（等 Slack 恢復，或放棄那則），不會冒出來中斷串流
-        await foreach (var evt in source.ReadAsync(chats, ct))
+        // 續接點看剛回補好的對應，所以要排在回補之後。單則的失敗在 WithRetryAsync 裡處理（等 Slack 恢復，或放棄那則），不會冒出來中斷串流
+        await foreach (var evt in source.ReadAsync(chats, links.NewestTeamsId(), ct))
         {
             var task = evt.Payload switch
             {
@@ -68,31 +68,6 @@ public sealed class RelayWorker(
             };
             await task;
         }
-    }
-
-    /// <summary>worker 要不要啟動、<c>/health</c> 算不算在轉送，用同一個條件。</summary>
-    internal static bool HasDestination(RelayOptions.SlackSettings slack, Dictionary<string, string> routes) =>
-        !string.IsNullOrWhiteSpace(slack.BotToken) && (slack.DefaultChannel is not null || routes.Count > 0);
-
-    /// <summary>
-    /// Routes → 對照表。同一個 Teams 對話設了兩次以後面為準並警告（用 ToDictionary 會丟例外、整個 relay 起不來），
-    /// 缺 chat / channel 的略過。
-    /// </summary>
-    internal static Dictionary<string, string> BuildRoutes(IEnumerable<RelayOptions.ChannelRoute> routes, ILogger logger)
-    {
-        var map = new Dictionary<string, string>();
-        foreach (var route in routes)
-        {
-            if (string.IsNullOrWhiteSpace(route.Chat) || string.IsNullOrWhiteSpace(route.Channel))
-            {
-                logger.LogWarning("Skipping an incomplete route: chat={Chat} channel={Channel}", route.Chat, route.Channel);
-                continue;
-            }
-            if (map.TryGetValue(route.Chat, out var existing) && existing != route.Channel)
-                logger.LogWarning("Duplicate route: {Chat} is set to both {First} and {Second}; using the latter", route.Chat, existing, route.Channel);
-            map[route.Chat] = route.Channel;
-        }
-        return map;
     }
 
     /// <summary>單則轉送失敗後的重試間隔。Slack 連不上時用完了接著加倍等（見 <see cref="OutageMaxDelay"/>），其他錯誤用完就放棄這則。</summary>

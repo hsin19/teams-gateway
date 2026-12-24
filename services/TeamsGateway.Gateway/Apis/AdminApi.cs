@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Apis;

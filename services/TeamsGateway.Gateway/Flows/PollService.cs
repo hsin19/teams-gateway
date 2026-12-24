@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway.Sync;
+namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
 /// 輪詢保險：每 <c>PollSeconds</c> 抓一次各訂閱對話最近的訊息，把 Trouter 沒推到的新訊息補進來並 publish。

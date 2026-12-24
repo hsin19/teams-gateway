@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using TeamsGateway.SlackRelay;
+using TeamsGateway.SlackRelay.Flows;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
@@ -68,7 +69,7 @@ public class RelayHealthCheckTests
     {
         public bool Connected => connected;
 
-        public IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, CancellationToken ct) =>
+        public IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, string? resumeAfter, CancellationToken ct) =>
             throw new NotSupportedException();
     }
 

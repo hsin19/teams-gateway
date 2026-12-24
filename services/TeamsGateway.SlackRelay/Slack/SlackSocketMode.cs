@@ -7,11 +7,11 @@ namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
 /// Slack Socket Mode（ADR 0012）：relay 主動連出去收 <c>app_mention</c>、訊息改 / 刪（ADR 0013）與按鈕事件，部署那台不用開對外的 HTTP。
-/// 要 ack 的 envelope 先 ack（Slack 要 3 秒內），再丟給 <see cref="SlackSender"/> 在背景處理；
+/// 要 ack 的 envelope 先 ack（Slack 要 3 秒內），再丟給 <see cref="ISlackEnvelopeHandler"/> 在背景處理；
 /// Slack 要求換連線（<c>disconnect</c>）就馬上重連，其他斷線退避後重連。沒設 <c>Relay:Slack:AppToken</c> 就不連，只轉送。
 /// Native AOT 用不了 Slack 的 SDK，所以自己接 <see cref="ClientWebSocket"/>。
 /// </summary>
-public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOptions<RelayOptions> options, ILogger<SlackSocketMode> logger)
+public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler handler, IOptions<RelayOptions> options, ILogger<SlackSocketMode> logger)
     : BackgroundService, ISlackSocket
 {
     private static readonly TimeSpan MinBackoff = TimeSpan.FromSeconds(1);
@@ -116,7 +116,7 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
                     if (envelope.EnvelopeId is { } id)
                         await ws.SendAsync(Ack(id), WebSocketMessageType.Text, endOfMessage: true, ct);
                     // 例外在 HandleAsync 裡吞掉記 log
-                    _ = Task.Run(() => sender.HandleAsync(envelope, ct), ct);
+                    _ = Task.Run(() => handler.HandleAsync(envelope, ct), ct);
                     break;
             }
         }
@@ -149,6 +149,12 @@ public sealed class SlackSocketMode(SlackClient slack, SlackSender sender, IOpti
             // 要換連線了，舊的關不乾淨也沒關係
         }
     }
+}
+
+/// <summary>處理 Socket Mode 收到的 envelope。沒有人等它的結果，例外要自己處理掉；同時可能有好幾個在跑。</summary>
+public interface ISlackEnvelopeHandler
+{
+    Task HandleAsync(SocketEnvelope envelope, CancellationToken ct);
 }
 
 /// <summary>Socket Mode 連著沒（給 <c>/health</c>；測試換成假的）。</summary>

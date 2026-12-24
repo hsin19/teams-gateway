@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 

@@ -5,7 +5,7 @@ using TeamsGateway.Contracts;
 using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 從 Slack 發到 Teams 的那幾則（ADR 0012）。送出前登記 clientMessageId → 那則 Slack 訊息，Teams 推回來時才認得出是自己發的
@@ -14,7 +14,7 @@ namespace TeamsGateway.SlackRelay;
 /// </summary>
 public sealed class SendTracker(SlackClient slack, SlackBotIdentity bot, MessageLinks links, IOptions<RelayOptions> options, ILogger<SendTracker> logger)
 {
-    public const string DefaultSentEmoji = "outbox_tray";
+    private const string DefaultSentEmoji = RelayOptions.SlackSettings.DefaultSentEmoji;
     internal const string SendingEmoji = "hourglass_flowing_sand";
     internal const string FailedEmoji = "warning";
 

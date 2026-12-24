@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway.Sync;
+namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
 /// 替還沒有 <see cref="MessageEvent.SearchText"/> 的訊息（加這個欄位之前存的）補上，啟動後在背景跑一次。

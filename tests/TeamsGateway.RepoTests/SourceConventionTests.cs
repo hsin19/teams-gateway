@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.RepoTests;
 
@@ -124,47 +124,96 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), $"Tests get their database from {string.Join(" / ", helpers)}, which migrate the schema and switch providers:\n" + string.Join('\n', offenders));
     }
 
+    private const string Layers = "See docs/layers.md for the layers and why:\n";
+
+    // 哪個資料夾屬於哪一層只定義在這裡；沒列到的都是元件，新資料夾一開始就是最嚴的
     [Fact]
     public void Service_folders_respect_layer_boundaries()
     {
         string[] data = ["Data"];
         string[] entries = ["Apis", "Mcp"];
-        string[] orchestration = ["Sync"];
+        string[] flows = ["Flows"];
 
         bool Allowed(string from, string to) =>
             data.Contains(from) ? false
-            : entries.Contains(from) ? !entries.Contains(to)
-            : orchestration.Contains(from) ? !entries.Contains(to)
+            : entries.Contains(from) || flows.Contains(from) ? !entries.Contains(to)
             : data.Contains(to);
 
-        var foldersByService = Repo.ProductionSources
-            .Select(t => t.FilePath.Split('/'))
-            .Where(p => p.Length > 3 && p[0] == "services")
-            .GroupBy(p => p[1])
-            .ToDictionary(g => g.Key, g => g.Select(p => p[2]).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+        var offenders =
+            from file in ServiceFiles()
+            where file.Folder is not null
+            from reference in ReferencedSiblingFolders(file.Tree.GetRoot(), file.Service, file.Siblings)
+            where reference.Folder != file.Folder && !Allowed(file.Folder!, reference.Folder)
+            select $"{Repo.Where(reference.Node)}: {file.Folder}/ -> {reference.Folder}/";
 
-        var offenders = new List<string>();
-        foreach (var tree in Repo.ProductionSources)
-        {
-            var parts = tree.FilePath.Split('/');
-            if (parts.Length <= 3 || parts[0] != "services")
-                continue;
-            var (service, folder) = (parts[1], parts[2]);
-            var siblings = foldersByService[service];
-
-            foreach (var (node, target) in ReferencedSiblingFolders(tree.GetRoot(TestContext.Current.CancellationToken), service, siblings))
-            {
-                if (target != folder && !Allowed(folder, target))
-                    offenders.Add($"{Repo.Where(node)}: {folder}/ -> {target}/");
-            }
-        }
-
-        Assert.True(offenders.Count == 0,
-            "Service folders follow one-way layering: Data/ has no internal deps, other modules depend only on Data/ (or nothing when a service has no Data/), "
-            + "Sync/ cannot depend on Apis/ or Mcp/, and Apis/ and Mcp/ cannot depend on each other. "
-            + "Move shared helpers down or orchestrate from Sync/ or the service root:\n"
+        Assert.True(!offenders.Any(),
+            "Folders in a service depend one way: entries (Apis/, Mcp/) -> Flows/ -> components (any other folder) -> Data/. "
+            + "Entries don't depend on each other, and neither do components. Coordinate components from Flows/; when a component needs something from above, "
+            + "take it as a parameter or declare an interface that the caller implements. " + Layers
             + string.Join('\n', offenders));
     }
+
+    // 子 namespace 用上層的型別不必寫 using，上面那條看不到「資料夾 → 根目錄」。所以根目錄不能有邏輯
+    [Fact]
+    public void Service_roots_only_wire_things_up()
+    {
+        var offenders = ServiceFiles()
+            .Where(f => f.Folder is null && Path.GetFileName(f.Tree.FilePath) is not ("Program.cs" or "Extensions.cs") && !IsOptions(f))
+            .Select(f => f.Tree.FilePath);
+
+        Assert.True(!offenders.Any(),
+            "A service root holds only Program.cs, Extensions.cs and *Options.cs. Folders can use root types without a using directive, "
+            + "so the layering check can't see such a dependency. Move these into the folder of their layer. " + Layers
+            + string.Join('\n', offenders));
+    }
+
+    // 設定每一層都在用：它再依賴某個資料夾，就等於每一層都依賴那個資料夾
+    [Fact]
+    public void Options_do_not_depend_on_service_folders()
+    {
+        var offenders =
+            from file in ServiceFiles()
+            where file.Folder is null && IsOptions(file)
+            from reference in ReferencedSiblingFolders(file.Tree.GetRoot(), file.Service, file.Siblings)
+            select $"{Repo.Where(reference.Node)}: -> {reference.Folder}/";
+
+        Assert.True(!offenders.Any(),
+            "Every layer uses the options, so they depend on no folder. Move the shared constant or type into the options class. " + Layers
+            + string.Join('\n', offenders));
+    }
+
+    // 分層那條用路徑看「誰」、用 namespace 看「依賴誰」：兩個對不上就會漏
+    [Fact]
+    public void Service_namespaces_match_their_folders()
+    {
+        var offenders =
+            from file in ServiceFiles()
+            let expected = string.Join('.', file.Tree.FilePath.Split('/')[1..^1])
+            from ns in file.Tree.GetRoot().DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>()
+            where ns.Name.ToString() != expected
+            select $"{Repo.Where(ns)}: {ns.Name}, expected {expected}";
+
+        Assert.True(!offenders.Any(),
+            "Namespaces in services/ follow the folder path; the layering check tells what a file depends on by namespace:\n" + string.Join('\n', offenders));
+    }
+
+    private static bool IsOptions(ServiceFile file) => file.Tree.FilePath.EndsWith("Options.cs", StringComparison.Ordinal);
+
+    /// <summary><paramref name="Folder"/>：服務底下第一層的資料夾，直接放在根目錄的是 null。<paramref name="Siblings"/>：那個服務的所有第一層資料夾。</summary>
+    private sealed record ServiceFile(SyntaxTree Tree, string Service, string? Folder, HashSet<string> Siblings);
+
+    private static List<ServiceFile> ServiceFiles() =>
+    [
+        .. Repo.ProductionSources
+            .Select(tree => (Tree: tree, Parts: tree.FilePath.Split('/')))
+            .Where(f => f.Parts[0] == "services")
+            .GroupBy(f => f.Parts[1])
+            .SelectMany(service =>
+            {
+                var folders = service.Where(f => f.Parts.Length > 3).Select(f => f.Parts[2]).ToHashSet(StringComparer.Ordinal);
+                return service.Select(f => new ServiceFile(f.Tree, service.Key, f.Parts.Length > 3 ? f.Parts[2] : null, folders));
+            }),
+    ];
 
     private static IEnumerable<(SyntaxNode Node, string Folder)> ReferencedSiblingFolders(SyntaxNode root, string service, HashSet<string> siblings)
     {

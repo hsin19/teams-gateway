@@ -4,7 +4,7 @@ using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 送到 Teams 之後在 Slack 上改、刪（ADR 0013）。不自動同步：Teams 那邊是對外的，順手改個錯字不該直接改過去。
@@ -217,9 +217,7 @@ public sealed partial class SlackSender
     private async Task<(SendTarget Target, MessageDto? Sent)> FindSentFromSlackAsync(MessageRef r, CancellationToken ct)
     {
         var target = await ResolveTargetAsync(r.Channel, r.ThreadTs, ct);
-        return target.Error is not null
-            ? (target, null)
-            : (target, await gateway.FindSentMessageAsync(target.Chat!, SendTracker.ClientMessageId(r.Ts), ct));
+        return target.Error is not null ? (target, null) : (target, await FindSentAsync(target.Chat!, r.Ts, ct));
     }
 
     private async Task<string?> FindInTeamsQuietlyAsync(MessageRef r, CancellationToken ct)
