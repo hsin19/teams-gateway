@@ -9,7 +9,7 @@ using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 

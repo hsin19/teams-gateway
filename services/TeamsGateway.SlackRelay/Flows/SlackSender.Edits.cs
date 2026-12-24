@@ -4,7 +4,7 @@ using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 送到 Teams 之後在 Slack 上改、刪（ADR 0013）。不自動同步：Teams 那邊是對外的，順手改個錯字不該直接改過去。

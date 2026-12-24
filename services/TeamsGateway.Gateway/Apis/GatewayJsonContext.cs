@@ -1,8 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using TeamsGateway.Gateway.Apis;
 
-namespace TeamsGateway.Gateway;
+namespace TeamsGateway.Gateway.Apis;
 
 /// <summary>
 /// gateway 自己（非 wire contract）的 API 型別的 source-gen context，排在 <c>ContractsJsonContext</c> 後面。

@@ -1,10 +1,14 @@
-namespace TeamsGateway.Gateway.Sync;
+namespace TeamsGateway.Gateway.Flows;
 
-public static class SyncExtensions
+public static class FlowsExtensions
 {
     /// <summary>把訂閱中對話的訊息同步進 DB：Trouter 即時推播是主路徑，回補 / 輪詢 / 慢更新補它漏的。</summary>
-    public static void AddGatewaySync(this IHostApplicationBuilder builder)
+    public static void AddGatewayFlows(this IHostApplicationBuilder builder)
     {
+        // 自訂 metrics（推播可靠度），跟 ServiceDefaults 的 OpenTelemetry 一起匯出
+        builder.Services.AddSingleton<GatewayMetrics>();
+        builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(GatewayMetrics.MeterName));
+
         // 收訊息 → 寫進內部事件 log（PublishedEvents）→ bus 通知「有新的」→ SSE / 各 sink 從自己的游標讀（ADR 0006）
         builder.Services.AddSingleton<MessageIngestor>();
         builder.Services.AddHostedService<TrouterBackgroundService>();

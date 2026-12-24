@@ -2,7 +2,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 輪詢 gateway 的 Teams 認證健康，在「本來正常、翻成失效」時發一次同步中斷告警到所有頻道。

@@ -4,8 +4,8 @@ using TeamsGateway.Gateway.Apis;
 using TeamsGateway.Gateway.Auth;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
+using TeamsGateway.Gateway.Flows;
 using TeamsGateway.Gateway.Mcp;
-using TeamsGateway.Gateway.Sync;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway;
@@ -29,15 +29,11 @@ public static class Extensions
         // TypedResults.Problem 的 ProblemDetails：AddProblemDetails 才會把框架自己的 source-gen context 串進上面那條鏈
         builder.Services.AddProblemDetails();
 
-        // 自訂 metrics（推播可靠度），跟 ServiceDefaults 的 OpenTelemetry 一起匯出
-        builder.Services.AddSingleton<GatewayMetrics>();
-        builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(GatewayMetrics.MeterName));
-
         builder.AddGatewayDatabase();
         builder.AddTeams();
         builder.AddGatewayAuth();
         builder.AddGatewayEvents();
-        builder.AddGatewaySync();
+        builder.AddGatewayFlows();
         builder.AddGatewayMcp();
         builder.AddGatewayApiDocs();
     }

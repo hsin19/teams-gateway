@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Teams;
 
-namespace TeamsGateway.Gateway.Sync;
+namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
 /// 慢更新：定期重掃訂閱對話近期的訊息，把漏接的編輯 / 刪除補進 DB（推播不一定會把每個編輯推來）。

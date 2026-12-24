@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// relay 的 <c>/health</c>：真的在轉送才算健康——設定齊全（不齊的話 worker 不啟動），而且連著事件來源。

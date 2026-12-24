@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 

@@ -7,7 +7,7 @@ using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// Teams → Slack：從 <see cref="IEventSource"/> 逐筆收 gateway 的事件，把 Teams 訊息轉貼進對應 Slack 頻道。

@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 

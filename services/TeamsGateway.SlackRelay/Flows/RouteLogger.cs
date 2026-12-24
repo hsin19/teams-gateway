@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 啟動時把每條路由印成「Teams 對話名稱 → Slack 頻道名稱」。設定只放 id（名稱會改、id 不會），

@@ -7,7 +7,7 @@ using TeamsGateway.SlackRelay.Formatting;
 using TeamsGateway.SlackRelay.Gateway;
 using TeamsGateway.SlackRelay.Slack;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// Slack → Teams 發話（ADR 0012）：訊息開頭 @bot → 只有本人看得到的確認 → 按 Send 才重讀那則、經 gateway 發出。

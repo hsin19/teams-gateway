@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
 /// 記住每則轉過去的 Teams 訊息對到哪個 Slack 訊息（channel + ts + 當前文字 / 版本 + 附圖的 Slack file id），給：

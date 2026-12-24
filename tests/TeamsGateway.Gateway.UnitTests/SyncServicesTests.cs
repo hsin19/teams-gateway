@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 using TeamsGateway.Contracts;
 using TeamsGateway.Gateway.Data;
 using TeamsGateway.Gateway.Events;
-using TeamsGateway.Gateway.Sync;
+using TeamsGateway.Gateway.Flows;
 using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.UnitTests;

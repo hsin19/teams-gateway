@@ -1,4 +1,4 @@
-namespace TeamsGateway.SlackRelay;
+namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>轉送路由（<c>Relay:Slack:Routes</c>）：Teams 對話 id → Slack 頻道 id。</summary>
 internal static class RouteTable
