@@ -13,7 +13,7 @@ canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊�
 
 `check.yml` 是「這棵樹過了沒」的唯一定義。`pr.yml` 和 `release.yml` 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
 每個 step 呼叫 `Taskfile.yml` 的一個 task，本機的 `task check` 跑的就是同一組（再加上下面 `pr.yml` 的 `task history`）：
-要加檢查就加成 task、在這裡呼叫，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
+要加檢查就加成 task，在 `check:slim` 和這裡各呼叫一次，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
 直接 push 或 Dependabot merge 進來的，靠這次跑來守住跟 PR 一樣的標準。
 
 每組測試各自一個 step，條件是 `!cancelled()` 而且 build 成功：一次跑完就看得到所有失敗，不會停在第一個；

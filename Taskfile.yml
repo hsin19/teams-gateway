@@ -1,11 +1,12 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# 改完 code 跑 task check：CI 跑的全部。check.yml、pr.yml 呼叫的也是這裡的 task，本機和 CI 不會各跑各的。
+# 每次改完 code 跑 task check:slim，開 PR 前跑 task check：CI 跑的全部。check.yml、pr.yml 呼叫的也是這裡的 task，
+# 本機和 CI 不會各跑各的。
 # 只有本機會多跑一條：RepoTests 檢查過期定版的那條（DependencyTests）在 CI 跳過，不擋升級 PR。
 # desc 會被 task --list 印出來，跟其他輸出一樣用英文（RepoTests 會擋）；註解用中文。
 version: '3'
 
 vars:
-  LINT_REPO: uvx --quiet --from git+https://github.com/hsin19/actions@9958a7e0bc0fdb651f24c72d1802c6df66f02a5c lint-repo
+  SHARED: uvx --quiet --from git+https://github.com/hsin19/actions@a119ddf9824147f6db498cb3df5611317d5ab302
 
 tasks:
   default:
@@ -15,18 +16,25 @@ tasks:
       - task --list
 
   check:
-    desc: Everything CI runs, E2E excepted (the Postgres tests need Docker)
+    desc: Before a pull request; everything CI runs
     cmds:
-      - task: format:check
-      - task: repo
-      - task: test
-      - task: history
+      - task: check:slim
+
+  check:slim:
+    desc: After every change; all of check but E2E, at the same time (E2E sends real messages, so check leaves it out too; the Postgres tests need Docker)
+    silent: true
+    cmds:
+      # then 前面已經 build 過，測試帶 NO_BUILD=1 才不會各自再 build 一次
+      - >-
+        {{.SHARED}} run-checks task build format:check repo history then
+        'test:gateway NO_BUILD=1' 'test:relay NO_BUILD=1' 'test:repo NO_BUILD=1'
+        'test:functional NO_BUILD=1' 'test:postgres NO_BUILD=1'
 
   fix:
     desc: Repair what can be repaired (C# whitespace and the code style the build enforces, and whatever task repo can fix)
     cmds:
       - dotnet format TeamsGateway.slnx
-      - '{{.LINT_REPO}} --fix'
+      - '{{.SHARED}} lint-repo --fix'
 
   format:check:
     desc: Fail on C# whitespace that task fix would repair (code style itself fails the build)
@@ -39,7 +47,7 @@ tasks:
   repo:
     desc: The checks every repository shares, on shell scripts, workflows, documents, config files, and Python scripts
     cmds:
-      - '{{.LINT_REPO}}'
+      - '{{.SHARED}} lint-repo'
 
   build:
     desc: Build the solution; analyzer and code-style warnings are errors
@@ -49,15 +57,6 @@ tasks:
       - test -n "{{.NO_BUILD}}"
     cmds:
       - dotnet build
-
-  test:
-    desc: Run every test suite except E2E (pass filters to a single test:* task; a suite with no match fails)
-    cmds:
-      - task: test:gateway
-      - task: test:relay
-      - task: test:repo
-      - task: test:functional
-      - task: test:postgres
 
   # 篩選照 Microsoft.Testing.Platform 的寫法接在 -- 後面，例：task test:gateway -- --filter-method '*Reaction*'
   test:gateway:

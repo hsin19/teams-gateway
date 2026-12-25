@@ -36,7 +36,8 @@
 ```
 dotnet build        # 建整個 solution
 aspire run          # 起 dashboard + gateway（localhost:5199）+ slack-relay；aspire start 則在背景跑
-task check          # 改完跑：CI 跑的全部；修得了的用 task fix，task --list 看其他
+task check:slim     # 每次改完跑：檢查和測試同時跑；修得了的用 task fix，task --list 看其他
+task check          # 開 PR 前跑：CI 跑的全部。E2E 會真的發訊息，不在裡面，所以跟 check:slim 一樣
 ```
 
 `task check` 要裝 [Task](https://taskfile.dev)、uv 與 Node.js（`brew install go-task uv node`），Postgres 那組測試要有 Docker。
