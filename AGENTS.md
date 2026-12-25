@@ -13,10 +13,6 @@ task fix                                            # 排版不用手調：C# �
 task test:gateway -- --filter-method '*Reaction*'   # 只跑一組裡的幾個；task --list 看全部
 ```
 
-## 文件
-
-- 改了元件的對外行為（API 欄位、Slack 固定字、設定與預設值、啟動方式）時，順手檢查並更新它上層最近的 `README.md`。
-
 ## 安全
 
 - `tests/TeamsGateway.Gateway.E2E` 用真帳號、會真的在 Teams 發訊息：要跑先問。
