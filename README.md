@@ -36,10 +36,10 @@
 ```
 dotnet build        # 建整個 solution
 aspire run          # 起 dashboard + gateway（localhost:5199）+ slack-relay；aspire start 則在背景跑
-task check          # 改完跑：CI 跑的全部（排版、build、測試、shellcheck、commit 訊息與 ADR）；task format 修排版，task --list 看其他
+task check          # 改完跑：CI 跑的全部；修得了的用 task fix，task --list 看其他
 ```
 
-`task check` 要裝 [Task](https://taskfile.dev)、dprint 與 shellcheck（`brew install go-task dprint shellcheck`），Postgres 那組測試要有 Docker。
+`task check` 要裝 [Task](https://taskfile.dev)、uv 與 Node.js（`brew install go-task uv node`），Postgres 那組測試要有 Docker。
 
 本機的 secret 與設定放 `tools/TeamsGateway.AppHost/appsettings.Local.json`（gitignored），key 是服務吃的環境變數名稱，AppHost 原樣帶給對應的服務（哪個給誰見 `AppHost.cs`）：
 

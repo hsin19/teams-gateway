@@ -215,10 +215,12 @@ async def main() -> None:
         got = [m for m in stored if m.get("clientmessageid") == cmid]
         pushed = [p for p in pushes if p.get("clientmessageid") == cmid]
         print(
-            f"== {label}: clientmessageid {cmid} ({len(cmid)} digits), POST OriginalArrivalTime={resp.get('OriginalArrivalTime')}"
+            f"== {label}: clientmessageid {cmid} ({len(cmid)} digits), "
+            f"POST OriginalArrivalTime={resp.get('OriginalArrivalTime')}"
         )
         print(
-            f"   read back: {len(got)} message(s) ids={[m['id'] for m in got]}; pushed: {len(pushed)} ids={[p.get('id') for p in pushed]}"
+            f"   read back: {len(got)} message(s) ids={[m['id'] for m in got]}; "
+            f"pushed: {len(pushed)} ids={[p.get('id') for p in pushed]}"
         )
         for m in got[:1]:
             props = m.get("properties") or {}
@@ -228,7 +230,8 @@ async def main() -> None:
             print(f"   content={m.get('content')!r}")
         for p in pushed[:1]:
             print(
-                f"   push messagetype={p.get('messagetype')} content same as read back: {p.get('content') == (got[0].get('content') if got else None)}"
+                f"   push messagetype={p.get('messagetype')} content same as read back: "
+                f"{p.get('content') == (got[0].get('content') if got else None)}"
             )
 
 

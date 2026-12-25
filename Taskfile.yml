@@ -4,6 +4,9 @@
 # desc 會被 task --list 印出來，跟其他輸出一樣用英文（RepoTests 會擋）；註解用中文。
 version: '3'
 
+vars:
+  LINT_REPO: uvx --quiet --from git+https://github.com/hsin19/actions@9958a7e0bc0fdb651f24c72d1802c6df66f02a5c lint-repo
+
 tasks:
   default:
     desc: List the tasks
@@ -15,26 +18,28 @@ tasks:
     desc: Everything CI runs, E2E excepted (the Postgres tests need Docker)
     cmds:
       - task: format:check
+      - task: repo
       - task: test
-      - task: shellcheck
       - task: history
 
-  format:
-    desc: Reformat C# (whitespace, plus the code-style fixes the build enforces) and Markdown, JSON, YAML, TOML (.config/dprint.jsonc)
+  fix:
+    desc: Repair what can be repaired (C# whitespace and the code style the build enforces, and whatever task repo can fix)
     cmds:
       - dotnet format TeamsGateway.slnx
-      - dprint fmt
+      - '{{.LINT_REPO}} --fix'
 
   format:check:
-    desc: Fail on whitespace and layout that task format would fix (code style itself fails the build)
+    desc: Fail on C# whitespace that task fix would repair (code style itself fails the build)
     cmds:
       # style 和 analyzer 由 build 擋（EnforceCodeStyleInBuild），這裡只補 build 不看的空白與換行。
-      # --folder 不用 restore、不等 build，build 壞了也看得到排版問題；Migrations/ 照樣依 generated_code 跳過。兩個都跑，一次看到全部
-      - |
-        status=0
-        dotnet format whitespace --folder --verify-no-changes || status=1
-        dprint check || status=1
-        exit $status
+      # --folder 不用 restore、不等 build，build 壞了也看得到排版問題；Migrations/ 照樣依 generated_code 跳過
+      - dotnet format whitespace --folder --verify-no-changes
+
+  # 規則與工具的版本都在 hsin19/actions，不寫在這裡
+  repo:
+    desc: The checks every repository shares, on shell scripts, workflows, documents, config files, and Python scripts
+    cmds:
+      - '{{.LINT_REPO}}'
 
   build:
     desc: Build the solution; analyzer and code-style warnings are errors
@@ -86,11 +91,6 @@ tasks:
       GATEWAY_TEST_DB: postgres
     cmds:
       - dotnet test --project tests/TeamsGateway.Gateway.FunctionalTests --no-build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}
-
-  shellcheck:
-    desc: Lint the repository's shell scripts
-    cmds:
-      - shellcheck tools/*.sh
 
   history:
     desc: Fail on commit messages that are not Conventional Commits and on rewritten ADRs in HISTORY_RANGE (default origin/main..HEAD)

@@ -126,7 +126,7 @@ jobs:
             docker run -d --name smoke -p 8080:8080 "$image"
           fi
           for _ in $(seq 1 30); do
-            if curl -fsS "http://localhost:8080${{ matrix.app.health }}" | grep -q Healthy; then
+            if grep -q Healthy <<<"$(curl -fsS "http://localhost:8080${{ matrix.app.health }}")"; then
               echo "${{ matrix.app.image }} answers ${{ matrix.app.health }} Healthy"
               exit 0
             fi

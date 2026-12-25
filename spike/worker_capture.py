@@ -81,7 +81,8 @@ async def main(seconds: int) -> None:
                             body = "<unavailable>"
                     out.write(json.dumps({"post_for": params["requestId"], "body": body}) + "\n")
                     print(
-                        f"[{elapsed:5.1f}s] [{kinds.get(session, '?')}] {req['method']} {req['url'].split('?')[0][:110]} {redact(body)[:300]}"
+                        f"[{elapsed:5.1f}s] [{kinds.get(session, '?')}] {req['method']} "
+                        f"{req['url'].split('?')[0][:110]} {redact(body)[:300]}"
                     )
             elif method == "Network.webSocketCreated":
                 sockets.add(params["requestId"])

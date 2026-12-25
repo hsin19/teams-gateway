@@ -4,14 +4,17 @@
 # ///
 """Spike：網頁版 Teams 怎麼顯示只放在發送者 OneDrive 的圖（附件 pasted-image-*.png、previewUrl 是空字串）？
 
-用 profile 複本開到那則訊息，錄下所有 OneDrive / Graph / token 請求：打哪個 host 與路徑、怎麼認證、換 token 時要的 scope。
-完整紀錄（含 token）只寫進 spike/.local/onedrive_capture.jsonl，終端機只印去敏後的摘要。結論在 FINDINGS.md〈OneDrive 分享檔〉。
+用 profile 複本開到那則訊息，錄下所有 OneDrive / Graph / token 請求：
+打哪個 host 與路徑、怎麼認證、換 token 時要的 scope。
+完整紀錄（含 token）只寫進 spike/.local/onedrive_capture.jsonl，終端機只印去敏後的摘要。
+結論在 FINDINGS.md〈OneDrive 分享檔〉。
 
     uv run spike/onedrive_capture.py <thread id> <訊息 id> [秒數]
 """
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import sys
@@ -92,7 +95,9 @@ async def main(thread: str, message: str, seconds: int) -> None:
                 clicked = await chrome.send(
                     "Runtime.evaluate",
                     {
-                        "expression": "(() => { const b = [...document.querySelectorAll('button,a')].find(e => /Continue on this browser/i.test(e.textContent)); if (b) { b.click(); return true } return false })()",
+                        "expression": "(() => { const b = [...document.querySelectorAll('button,a')]"
+                        ".find(e => /Continue on this browser/i.test(e.textContent)); "
+                        "if (b) { b.click(); return true } return false })()",
                         "returnByValue": True,
                     },
                     session,
@@ -120,10 +125,8 @@ async def main(thread: str, message: str, seconds: int) -> None:
                         ),
                         ("Runtime.runIfWaitingForDebugger", {}),
                     ):
-                        try:
+                        with contextlib.suppress(RuntimeError, TimeoutError):
                             await chrome.send(cmd, args, child)
-                        except (RuntimeError, TimeoutError):
-                            pass
 
                 attaching.add(asyncio.create_task(attach()))
             elif method == "Network.requestWillBeSent":

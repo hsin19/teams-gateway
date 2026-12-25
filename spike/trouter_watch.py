@@ -69,7 +69,8 @@ async def main() -> None:
                     data = params["response"]["payloadData"]
                     out.write(json.dumps({"t": loop.time() - start, "dir": method[-8:], "data": data}) + "\n")
                     print(
-                        f"[{loop.time() - start:5.1f}s] {'<-' if method.endswith('Received') else '->'} {redact(data)[:400]}"
+                        f"[{loop.time() - start:5.1f}s] {'<-' if method.endswith('Received') else '->'} "
+                        f"{redact(data)[:400]}"
                     )
             if connected_at and not sent and loop.time() - connected_at > 30:
                 sent = True

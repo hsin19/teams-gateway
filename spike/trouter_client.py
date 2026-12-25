@@ -54,7 +54,10 @@ async def main(seconds: int) -> None:
     )
     url = f"wss://go.trouter.skype.com/v4/c?{query}"
     start = time.monotonic()
-    log = lambda *a: print(f"[{time.monotonic() - start:5.1f}s]", *a)
+
+    def log(*a):
+        print(f"[{time.monotonic() - start:5.1f}s]", *a)
+
     seq = 0
     sent = False
     async with websockets.connect(url, max_size=None) as ws:
@@ -100,7 +103,8 @@ async def main(seconds: int) -> None:
                     body = json.loads(req["body"]) if req.get("body", "").startswith("{") else {}
                     res = body.get("resource", {})
                     log(
-                        f"PUSH {path}: {body.get('resourceType')} {res.get('threadtopic')!r} {res.get('imdisplayname')!r}: {str(res.get('content'))[:60]!r}"
+                        f"PUSH {path}: {body.get('resourceType')} {res.get('threadtopic')!r} "
+                        f"{res.get('imdisplayname')!r}: {str(res.get('content'))[:60]!r}"
                     )
                     ack = {
                         "id": req["id"],

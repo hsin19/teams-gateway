@@ -3,7 +3,8 @@
 # dependencies = ["websockets>=13"]
 # ///
 """Spike：用全新、沒登入的 profile 開 OneDrive 分享連結（1drv.ms），錄下檢視器怎麼匿名拿到檔案：
-打哪些 host 與路徑、用什麼認證、頁面上的圖多大。完整紀錄只寫進 spike/.local/onedrive_anonymous.jsonl，終端機只印去敏後的摘要。
+打哪些 host 與路徑、用什麼認證、頁面上的圖多大。
+完整紀錄只寫進 spike/.local/onedrive_anonymous.jsonl，終端機只印去敏後的摘要。
 
     uv run spike/onedrive_anonymous.py <1drv.ms 連結> [秒數]
 """
@@ -79,7 +80,8 @@ async def main(link: str, seconds: int) -> None:
             images = await chrome.send(
                 "Runtime.evaluate",
                 {
-                    "expression": "[...document.images].filter(i => i.naturalWidth > 300).map(i => `${i.naturalWidth}x${i.naturalHeight}`)",
+                    "expression": "[...document.images].filter(i => i.naturalWidth > 300)"
+                    ".map(i => `${i.naturalWidth}x${i.naturalHeight}`)",
                     "returnByValue": True,
                 },
                 page,
@@ -95,8 +97,8 @@ async def main(link: str, seconds: int) -> None:
             continue
         parts = urlsplit(req["url"])
         print(
-            f"{req['method']} {status} {mime} auth={auth_scheme(req.get('headers'))} {parts.netloc}{redact(parts.path)[:120]}"
-            + (f"?{redact(parts.query)[:120]}" if parts.query else "")
+            f"{req['method']} {status} {mime} auth={auth_scheme(req.get('headers'))} "
+            f"{parts.netloc}{redact(parts.path)[:120]}" + (f"?{redact(parts.query)[:120]}" if parts.query else "")
         )
     print("images on page:", images.get("result", {}).get("value"))
 

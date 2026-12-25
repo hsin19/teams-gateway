@@ -6,7 +6,8 @@
 
     uv run profiles.py 8:live:xxx 8:live:yyy
 
-token 照 http_refresh.py 的流程換；這支 API 要 MT 服務的 Bearer token（換 skypetoken 時第一步 authorization_code 拿到的那顆）。
+token 照 http_refresh.py 的流程換；這支 API 要 MT 服務的 Bearer token
+（換 skypetoken 時第一步 authorization_code 拿到的那顆）。
 """
 
 import json

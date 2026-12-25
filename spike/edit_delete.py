@@ -80,7 +80,8 @@ def post(label: str, b: dict) -> str:
 def put(label: str, msg_id: str, b: dict) -> None:
     r = requests.put(f"{MESSAGES}/{msg_id}", headers=H, json=b, timeout=30)
     print(
-        f"[{label}] PUT {r.status_code} body={r.text[:200]!r} headers={ {k: v for k, v in r.headers.items() if k.lower() in ('location', 'content-type')} }"
+        f"[{label}] PUT {r.status_code} body={r.text[:200]!r} "
+        f"headers={ {k: v for k, v in r.headers.items() if k.lower() in ('location', 'content-type')} }"
     )
 
 

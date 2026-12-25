@@ -4,7 +4,7 @@
 
 ```
 check.yml    push 到 main · workflow_call · workflow_dispatch
-             → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
+             → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· C# 排版 · 每個 repo 都一樣的檢查
 pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
 auto-release.yml  每天 → 有該發的就呼叫 release.yml，由它打 v* tag
@@ -24,8 +24,8 @@ Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=post
 DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
-[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；排版由 `task format:check` 擋，這個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
-dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.config/dprint.jsonc`，都不歸 Dependabot 管，要手動升。
+[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；C# 的排版由 `task format:check` 擋，shell script、workflow、文件、設定檔與 Python 腳本由 `task repo` 擋。這兩個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
+`task repo` 跑的是 [`hsin19/actions`](https://github.com/hsin19/actions) 的 `lint-repo`：規則與工具版本每個 repo 都一樣，要改去那裡改。
 只看 PR 帶進來的變更的放在 `pr.yml` 的 `task history`（commit 訊息格式與既有 ADR 只加不改，細則見 `tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`）。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。

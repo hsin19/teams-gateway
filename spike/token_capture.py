@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import contextlib
 import json
 import re
 import shutil
@@ -79,10 +80,8 @@ async def main(mode: str) -> None:
             t = f"[{loop.time() - start:5.1f}s]"
             if method == "Target.attachedToTarget":
                 kinds[params["sessionId"]] = params["targetInfo"]["type"]
-                try:
+                with contextlib.suppress(RuntimeError):
                     await enable(params["sessionId"])
-                except RuntimeError:
-                    pass
             elif method == "Network.requestWillBeSent":
                 req = params["request"]
                 if (

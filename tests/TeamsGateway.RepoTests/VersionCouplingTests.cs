@@ -49,10 +49,6 @@ public partial class VersionCouplingTests
     public void Aspire_hosting_packages_have_the_same_version() =>
         AssertSame("Aspire.Hosting packages are released together; set them to the same version", [.. Packages("Aspire.Hosting.")]);
 
-    [Fact]
-    public void Workflows_install_the_same_dprint() =>
-        AssertSame("Different versions may format differently, so checks would disagree; install the same dprint version in every workflow", [.. Matches(DprintInstall(), ".yml").Select(m => (m.Where, m.Match.Groups[1].Value))]);
-
     // 沒裝 global.json 那一版、往上找到別的 SDK 時沒得比
     [Fact]
     public void Roslyn_matches_the_compiler_in_the_sdk()
@@ -104,7 +100,4 @@ public partial class VersionCouplingTests
 
     [GeneratedRegex(@"\bsdk:(\d+\.\d+)-([a-z]+)-aot\b")]
     private static partial Regex AotImage();
-
-    [GeneratedRegex(@"dprint\.dev/install\.sh \| sh -s (\S+)")]
-    private static partial Regex DprintInstall();
 }

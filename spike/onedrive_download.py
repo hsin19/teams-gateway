@@ -2,7 +2,8 @@
 # requires-python = ">=3.12"
 # dependencies = ["httpx>=0.28"]
 # ///
-"""Spike：不用帳號、照沒登入的瀏覽器下載個人版 OneDrive「知道連結的人都能看」的分享檔（流程是 onedrive_anonymous.py 錄的）：
+"""Spike：不用帳號、照沒登入的瀏覽器下載個人版 OneDrive「知道連結的人都能看」的分享檔
+（流程是 onedrive_anonymous.py 錄的）：
 
 1. POST api-badgerp.svc.ms/v1.0/token {"appId": ...}                          → 匿名的 Badger token
 2. POST my.microsoftpersonalcontent.com/_api/v2.0/shares/{shareId}/driveitem  （Prefer: autoredeem，兌換分享）

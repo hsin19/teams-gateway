@@ -33,7 +33,10 @@ AUTHZ = "https://teams.live.com/api/auth/v2.0/authz/consumer"
 LOGIN_SCOPE = "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite openid profile offline_access"
 AUTH_SCOPE = "https://auth.fl.teams.microsoft.com/teams.auth.readwrite openid profile offline_access"
 COOKIES = LOCAL / "login_cookies.json"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/156.0.0.0 Safari/537.36"
+)
 
 
 async def export() -> None:
@@ -44,7 +47,8 @@ async def export() -> None:
     print(f"匯出 {len(keep)} 個 cookie（值不印）")
     for c in sorted(keep, key=lambda c: c.get("expires", 0)):
         if "login" in c["domain"]:
-            exp = "session" if c.get("expires", -1) <= 0 else datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d")
+            expires = c.get("expires", -1)
+            exp = "session" if expires <= 0 else f"{datetime.fromtimestamp(expires).astimezone():%Y-%m-%d}"
             print(f"  {c['domain']:28s} {c['name']:24s} 到期 {exp}")
 
 
@@ -80,7 +84,8 @@ def silent_authorize(s: requests.Session, challenge: str) -> str:
         r = s.get(url, allow_redirects=False, timeout=30)
         loc = r.headers.get("Location", "")
         print(
-            f"  hop {hop}: {r.status_code} {urlsplit(url).netloc}{urlsplit(url).path} -> {urlsplit(loc).netloc}{urlsplit(loc).path}"
+            f"  hop {hop}: {r.status_code} {urlsplit(url).netloc}{urlsplit(url).path} "
+            f"-> {urlsplit(loc).netloc}{urlsplit(loc).path}"
         )
         if loc.startswith(REDIRECT_URI):
             fragment = parse_qs(urlsplit(loc).fragment)
