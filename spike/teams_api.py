@@ -47,5 +47,6 @@ def get(path: str, **params) -> dict:
 def hours_left(token: str) -> float:
     return round((claims(token)["exp"] - time.time()) / 3600, 1)
 
+
 # spike 自己建的測試群組 id 等，存在本機（gitignored）
 LOCAL_STATE = LOCAL / "state.json"

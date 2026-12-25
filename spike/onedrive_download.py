@@ -27,7 +27,9 @@ API = "https://my.microsoftpersonalcontent.com/_api"
 
 
 def main(share_id: str) -> None:
-    with httpx.Client(timeout=30, headers={"Origin": "https://onedrive.live.com", "Referer": "https://onedrive.live.com/"}) as http:
+    with httpx.Client(
+        timeout=30, headers={"Origin": "https://onedrive.live.com", "Referer": "https://onedrive.live.com/"}
+    ) as http:
         token = http.post(BADGER, json={"appId": APP_ID}).raise_for_status().json()["token"]
         auth = {"Authorization": f"Badger {token}"}
 
@@ -40,7 +42,12 @@ def main(share_id: str) -> None:
         item.raise_for_status()
         meta = item.json()
         drive = meta["parentReference"]["driveId"]
-        print("item:", {k: meta.get(k) for k in ("name", "size", "image")}, "mime:", (meta.get("file") or {}).get("mimeType"))
+        print(
+            "item:",
+            {k: meta.get(k) for k in ("name", "size", "image")},
+            "mime:",
+            (meta.get("file") or {}).get("mimeType"),
+        )
 
         content = http.get(f"{API}/v2.1/drives/{drive}/items/{meta['id']}/content", headers=auth, follow_redirects=True)
         print("content:", content.status_code, content.headers.get("content-type"), len(content.content), "bytes")

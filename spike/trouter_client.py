@@ -40,20 +40,25 @@ def register(token: str, epid: str, surl: str) -> int:
         "nodeId": "",
         "transports": {"TROUTER": [{"context": "", "path": surl, "ttl": 3600}]},
     }
-    r = requests.post(REGISTRAR, headers={"X-Skypetoken": token, "content-type": "application/json"}, json=body, timeout=30)
+    r = requests.post(
+        REGISTRAR, headers={"X-Skypetoken": token, "content-type": "application/json"}, json=body, timeout=30
+    )
     return r.status_code
 
 
 async def main(seconds: int) -> None:
     token = skypetoken()
     epid = str(uuid.uuid4())
-    query = urlencode({"tc": TC, "timeout": 40, "epid": epid, "cor_id": str(uuid.uuid4()), "con_num": f"{int(time.time() * 1000)}_0"})
+    query = urlencode(
+        {"tc": TC, "timeout": 40, "epid": epid, "cor_id": str(uuid.uuid4()), "con_num": f"{int(time.time() * 1000)}_0"}
+    )
     url = f"wss://go.trouter.skype.com/v4/c?{query}"
     start = time.monotonic()
     log = lambda *a: print(f"[{time.monotonic() - start:5.1f}s]", *a)
     seq = 0
     sent = False
     async with websockets.connect(url, max_size=None) as ws:
+
         async def emit(name: str, args: list | None = None) -> None:
             nonlocal seq
             seq += 1
@@ -79,7 +84,12 @@ async def main(seconds: int) -> None:
                     name = event.get("name")
                     if name == "trouter.connected":
                         surl = event["args"][0]["surl"]
-                        log("trouter.connected, surl host:", surl.split("/")[2], "| registrar HTTP", register(token, epid, surl))
+                        log(
+                            "trouter.connected, surl host:",
+                            surl.split("/")[2],
+                            "| registrar HTTP",
+                            register(token, epid, surl),
+                        )
                     elif name == "trouter.message_loss":
                         await emit("trouter.processed_message_loss", event.get("args"))
                     else:
@@ -89,11 +99,16 @@ async def main(seconds: int) -> None:
                     path = req.get("url", "").rsplit("/", 1)[-1]
                     body = json.loads(req["body"]) if req.get("body", "").startswith("{") else {}
                     res = body.get("resource", {})
-                    log(f"PUSH {path}: {body.get('resourceType')} {res.get('threadtopic')!r} {res.get('imdisplayname')!r}: {str(res.get('content'))[:60]!r}")
+                    log(
+                        f"PUSH {path}: {body.get('resourceType')} {res.get('threadtopic')!r} {res.get('imdisplayname')!r}: {str(res.get('content'))[:60]!r}"
+                    )
                     ack = {
                         "id": req["id"],
                         "status": 200,
-                        "headers": {"trouter-request": req["headers"].get("trouter-request", ""), "trouter-client": json.dumps({"cd": 1})},
+                        "headers": {
+                            "trouter-request": req["headers"].get("trouter-request", ""),
+                            "trouter-client": json.dumps({"cd": 1}),
+                        },
                         "body": "",
                     }
                     await ws.send("3:::" + json.dumps(ack))

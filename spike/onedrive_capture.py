@@ -19,7 +19,17 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from cdp import LOCAL, Chrome, copy_profile
 
-WATCH = ("onedrive", "personalcontent", "graph.microsoft", "1drv", "sharepoint", "storage.live", "photos.", "/oauth2/", "login.live")
+WATCH = (
+    "onedrive",
+    "personalcontent",
+    "graph.microsoft",
+    "1drv",
+    "sharepoint",
+    "storage.live",
+    "photos.",
+    "/oauth2/",
+    "login.live",
+)
 TOKEN_RE = re.compile(r"(eyJ[\w-]{10,}\.[\w-]+\.[\w-]+|[A-Za-z0-9_\-*!$+/=.%]{120,})")
 SAFE_PARAMS = {"client_id", "grant_type", "scope", "redirect_uri", "response_type", "prompt", "claims", "resource"}
 
@@ -56,9 +66,15 @@ async def main(thread: str, message: str, seconds: int) -> None:
         session = await chrome.new_page()
         await chrome.send("Network.enable", {"maxPostDataSize": 65536}, session)
         # 網頁版多半在 Web Worker / Service Worker 裡抓資料，要連它們一起錄
-        await chrome.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session)
+        await chrome.send(
+            "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session
+        )
         await chrome.send("Page.enable", {}, session)
-        await chrome.send("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}, session)
+        await chrome.send(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+            session,
+        )
         await chrome.send("Page.navigate", {"url": "https://teams.live.com/v2/"}, session)
 
         loop = asyncio.get_running_loop()
@@ -75,7 +91,10 @@ async def main(thread: str, message: str, seconds: int) -> None:
                 # 深連結會先停在「Join the community」中間頁
                 clicked = await chrome.send(
                     "Runtime.evaluate",
-                    {"expression": "(() => { const b = [...document.querySelectorAll('button,a')].find(e => /Continue on this browser/i.test(e.textContent)); if (b) { b.click(); return true } return false })()", "returnByValue": True},
+                    {
+                        "expression": "(() => { const b = [...document.querySelectorAll('button,a')].find(e => /Continue on this browser/i.test(e.textContent)); if (b) { b.click(); return true } return false })()",
+                        "returnByValue": True,
+                    },
                     session,
                 )
                 continued = clicked.get("result", {}).get("value") is True
@@ -95,7 +114,10 @@ async def main(thread: str, message: str, seconds: int) -> None:
                     # 有些 target 一下就不見或不回應，別讓它卡住整個錄製
                     for cmd, args in (
                         ("Network.enable", {"maxPostDataSize": 65536}),
-                        ("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}),
+                        (
+                            "Target.setAutoAttach",
+                            {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+                        ),
                         ("Runtime.runIfWaitingForDebugger", {}),
                     ):
                         try:
@@ -138,7 +160,9 @@ async def main(thread: str, message: str, seconds: int) -> None:
         print(line)
         print("    auth:", auth_kind(req.get("headers")))
         if req.get("postData") and "/oauth2/" in req["url"]:
-            print("    form:", {k: (v if k in SAFE_PARAMS else f"<len {len(v)}>") for k, v in parse_qsl(req["postData"])})
+            print(
+                "    form:", {k: (v if k in SAFE_PARAMS else f"<len {len(v)}>") for k, v in parse_qsl(req["postData"])}
+            )
     print(f"\nscreenshot: {LOCAL / 'onedrive_capture.png'}")
 
 

@@ -79,7 +79,9 @@ def silent_authorize(s: requests.Session, challenge: str) -> str:
     for hop in range(10):
         r = s.get(url, allow_redirects=False, timeout=30)
         loc = r.headers.get("Location", "")
-        print(f"  hop {hop}: {r.status_code} {urlsplit(url).netloc}{urlsplit(url).path} -> {urlsplit(loc).netloc}{urlsplit(loc).path}")
+        print(
+            f"  hop {hop}: {r.status_code} {urlsplit(url).netloc}{urlsplit(url).path} -> {urlsplit(loc).netloc}{urlsplit(loc).path}"
+        )
         if loc.startswith(REDIRECT_URI):
             fragment = parse_qs(urlsplit(loc).fragment)
             if "code" in fragment:
@@ -100,30 +102,61 @@ def main() -> None:
 
     print("2. code → token")
     origin = {"Origin": "https://teams.live.com"}
-    r = s.post(TOKEN, headers=origin, timeout=30, data={
-        "client_id": CLIENT_ID, "redirect_uri": REDIRECT_URI, "scope": LOGIN_SCOPE, "code": code,
-        "code_verifier": verifier, "grant_type": "authorization_code", "client_info": "1",
-    })
-    print("  ", r.status_code, {k: (v if k in ("expires_in", "refresh_token_expires_in", "scope") else "<...>") for k, v in r.json().items()})
+    r = s.post(
+        TOKEN,
+        headers=origin,
+        timeout=30,
+        data={
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT_URI,
+            "scope": LOGIN_SCOPE,
+            "code": code,
+            "code_verifier": verifier,
+            "grant_type": "authorization_code",
+            "client_info": "1",
+        },
+    )
+    print(
+        "  ",
+        r.status_code,
+        {k: (v if k in ("expires_in", "refresh_token_expires_in", "scope") else "<...>") for k, v in r.json().items()},
+    )
     refresh_token = r.json()["refresh_token"]
 
     print("3. refresh_token → auth scope")
-    r = s.post(TOKEN, headers=origin, timeout=30, data={
-        "client_id": CLIENT_ID, "redirect_uri": REDIRECT_URI, "scope": AUTH_SCOPE,
-        "refresh_token": refresh_token, "grant_type": "refresh_token", "client_info": "1",
-    })
-    print("  ", r.status_code, {k: (v if k in ("expires_in", "refresh_token_expires_in", "scope") else "<...>") for k, v in r.json().items()})
+    r = s.post(
+        TOKEN,
+        headers=origin,
+        timeout=30,
+        data={
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT_URI,
+            "scope": AUTH_SCOPE,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
+            "client_info": "1",
+        },
+    )
+    print(
+        "  ",
+        r.status_code,
+        {k: (v if k in ("expires_in", "refresh_token_expires_in", "scope") else "<...>") for k, v in r.json().items()},
+    )
     access_token = r.json()["access_token"]
 
     print("4. authz/consumer → skypetoken")
-    r = requests.post(AUTHZ, timeout=30, headers={
-        "authorization": f"Bearer {access_token}",
-        "x-ms-client-type": "web",
-        "x-ms-client-version": "1415/26100816141",
-        "ms-teams-authz-type": "ExplicitLogin",
-        "claimschallengecapable": "true",
-        "User-Agent": UA,
-    })
+    r = requests.post(
+        AUTHZ,
+        timeout=30,
+        headers={
+            "authorization": f"Bearer {access_token}",
+            "x-ms-client-type": "web",
+            "x-ms-client-version": "1415/26100816141",
+            "ms-teams-authz-type": "ExplicitLogin",
+            "claimschallengecapable": "true",
+            "User-Agent": UA,
+        },
+    )
     token = r.json()["skypeToken"]["skypetoken"]
     print("  ", r.status_code, "skypeid", claims(token)["skypeid"], "| expiresIn", r.json()["skypeToken"]["expiresIn"])
 

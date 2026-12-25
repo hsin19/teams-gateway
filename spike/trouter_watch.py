@@ -43,9 +43,15 @@ async def main() -> None:
                 msg = None
             if msg:
                 method, params = msg.get("method"), msg.get("params", {})
-                if method == "Network.requestWillBeSent" and "registrar" in params["request"]["url"] and params["request"]["method"] == "POST":
+                if (
+                    method == "Network.requestWillBeSent"
+                    and "registrar" in params["request"]["url"]
+                    and params["request"]["method"] == "POST"
+                ):
                     try:
-                        post = await chrome.send("Network.getRequestPostData", {"requestId": params["requestId"]}, session)
+                        post = await chrome.send(
+                            "Network.getRequestPostData", {"requestId": params["requestId"]}, session
+                        )
                         out.write(json.dumps({"t": loop.time() - start, "registrar": post["postData"]}) + "\n")
                         print(f"[{loop.time() - start:5.1f}s] registrar POST {redact(post['postData'])[:1200]}")
                     except RuntimeError as e:
@@ -56,10 +62,15 @@ async def main() -> None:
                     trouter_ids.add(params["requestId"])
                     connected_at = loop.time()
                     print(f"[{loop.time() - start:5.1f}s] trouter connected")
-                elif method in ("Network.webSocketFrameReceived", "Network.webSocketFrameSent") and params.get("requestId") in trouter_ids:
+                elif (
+                    method in ("Network.webSocketFrameReceived", "Network.webSocketFrameSent")
+                    and params.get("requestId") in trouter_ids
+                ):
                     data = params["response"]["payloadData"]
                     out.write(json.dumps({"t": loop.time() - start, "dir": method[-8:], "data": data}) + "\n")
-                    print(f"[{loop.time() - start:5.1f}s] {'<-' if method.endswith('Received') else '->'} {redact(data)[:400]}")
+                    print(
+                        f"[{loop.time() - start:5.1f}s] {'<-' if method.endswith('Received') else '->'} {redact(data)[:400]}"
+                    )
             if connected_at and not sent and loop.time() - connected_at > 30:
                 sent = True
                 print(f"[{loop.time() - start:5.1f}s] === 往測試群組發訊息 ===")

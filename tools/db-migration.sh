@@ -13,20 +13,22 @@ dotnet tool restore >/dev/null
 PROJECT=services/TeamsGateway.Gateway
 
 case "${1:-}" in
-  add)
-    [ -n "${2:-}" ] || { echo "usage: $0 add <Name>" >&2; exit 1; }
-    for provider in Sqlite Postgres; do
-      # namespace 由 output-dir 推（TeamsGateway.Gateway.Data.Migrations.<provider>）；另外給 --namespace 的話 snapshot 會跑到別的資料夾
-      dotnet ef migrations add "$2" --project "$PROJECT" --context "${provider}GatewayDbContext" --output-dir "Data/Migrations/${provider}"
-    done
-    ;;
-  remove)
-    for provider in Sqlite Postgres; do
-      dotnet ef migrations remove --project "$PROJECT" --context "${provider}GatewayDbContext"
-    done
-    ;;
-  *)
-    echo "usage: $0 add <Name> | remove" >&2
-    exit 1
-    ;;
+    add)
+        [ -n "${2:-}" ] || {
+            echo "usage: $0 add <Name>" >&2; exit 1
+        }
+        for provider in Sqlite Postgres; do
+            # namespace 由 output-dir 推（TeamsGateway.Gateway.Data.Migrations.<provider>）；另外給 --namespace 的話 snapshot 會跑到別的資料夾
+            dotnet ef migrations add "$2" --project "$PROJECT" --context "${provider}GatewayDbContext" --output-dir "Data/Migrations/${provider}"
+        done
+        ;;
+    remove)
+        for provider in Sqlite Postgres; do
+            dotnet ef migrations remove --project "$PROJECT" --context "${provider}GatewayDbContext"
+        done
+        ;;
+    *)
+        echo "usage: $0 add <Name> | remove" >&2
+        exit 1
+        ;;
 esac

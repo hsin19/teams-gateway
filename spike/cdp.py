@@ -10,9 +10,7 @@ profile 一律用 spike/.local/profile（從 teams skill 的 pw-profile 複製�
 import asyncio
 import itertools
 import json
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import websockets

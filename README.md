@@ -50,7 +50,7 @@ task check          # 改完跑：CI 跑的全部（排版、build、測試、sh
   "Relay__Slack__BotToken": "xoxb-…",
   "Relay__Slack__Routes__0__Chat": "19:…@thread.v2", // Teams 對話 → Slack 頻道；list 攤平成 __<i>__
   "Relay__Slack__Routes__0__Channel": "C…", // 本機只指 Slack 測試頻道（ADR 0007）
-  "Gateway__Database__Provider": "Postgres" // 選填：改用 Postgres container（要有 Docker），沒設 = SQLite（ADR 0008）
+  "Gateway__Database__Provider": "Postgres", // 選填：改用 Postgres container（要有 Docker），沒設 = SQLite（ADR 0008）
 }
 ```
 

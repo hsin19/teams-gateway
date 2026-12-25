@@ -7,16 +7,20 @@
 # 用法：tools/check-adr-append-only.sh <base>..<head>
 set -euo pipefail
 
-[[ ${1:-} == *..* ]] || { echo "usage: $0 <base>..<head>" >&2; exit 2; }
-command -v dprint >/dev/null || { echo "dprint is required to compare ADRs without layout noise (brew install dprint)" >&2; exit 2; }
+[[ ${1:-} == *..* ]] || {
+    echo "usage: $0 <base>..<head>" >&2; exit 2
+}
+command -v dprint >/dev/null || {
+    echo "dprint is required to compare ADRs without layout noise (brew install dprint)" >&2; exit 2
+}
 cd "$(git rev-parse --show-toplevel)" # dprint 從這裡找 .config/dprint.jsonc
 head=${1##*..}
 # 從分岔點比：main 後來的變動不算這個 PR 的；這個 PR 新增的 ADR 不受限制（還在寫）
 base=$(git merge-base "${1%%..*}" "$head")
 status=0
 while read -r file; do
-  [[ -n $file ]] || continue
-  if ! python3 - "$file" <(git show "$base:$file") <(git show "$head:$file" 2>/dev/null || true) <<'PY'
+    [[ -n $file ]] || continue
+    if ! python3 - "$file" <(git show "$base:$file") <(git show "$head:$file" 2>/dev/null || true) <<'PY'
 import difflib, re, subprocess, sys
 name, old_path, new_path = sys.argv[1:]
 
@@ -42,9 +46,9 @@ if lost:
         print(f"  - {piece.strip()[:120]!r}", file=sys.stderr)
     sys.exit(1)
 PY
-  then
-    status=1
-  fi
-# --no-renames：改名當成刪掉再新增，舊的那份照樣算刪除
+    then
+        status=1
+    fi
+    # --no-renames：改名當成刪掉再新增，舊的那份照樣算刪除
 done < <(git diff --name-only --no-renames --diff-filter=MD "$base" "$head" -- 'docs/adr/*.md')
 exit $status
