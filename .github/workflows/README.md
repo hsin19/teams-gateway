@@ -4,7 +4,7 @@
 
 ```
 check.yml    push 到 main · workflow_call · workflow_dispatch
-             → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· 排版 · shellcheck
+             → build · unit test · repo 規則（RepoTests）· functional test（SQLite、Postgres）· C# 排版 · 每個 repo 都一樣的檢查
 pr.yml       pull_request → check.yml · commit 訊息、ADR 只加不改 · dependency review → auto-merge（Dependabot）
 release.yml  v* tag       → check.yml → 每個 image 在 x64 + arm64 runner 上 build、smoke check → 推 amd64 + arm64 到 GHCR
 auto-release.yml  每天 → 有該發的就呼叫 release.yml，由它打 v* tag
@@ -13,7 +13,7 @@ canary.yml   每天 · workflow_dispatch → 對部署端跑 E2E（真的發訊�
 
 `check.yml` 是「這棵樹過了沒」的唯一定義。`pr.yml` 和 `release.yml` 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
 每個 step 呼叫 `Taskfile.yml` 的一個 task，本機的 `task check` 跑的就是同一組（再加上下面 `pr.yml` 的 `task history`）：
-要加檢查就加成 task、在這裡呼叫，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
+要加檢查就加成 task，在 `check:slim` 和這裡各呼叫一次，不加在別處。`main` 沒有自己的部署 workflow，所以 `check.yml` 也在 push 到 `main` 時跑：
 直接 push 或 Dependabot merge 進來的，靠這次跑來守住跟 PR 一樣的標準。
 
 每組測試各自一個 step，條件是 `!cancelled()` 而且 build 成功：一次跑完就看得到所有失敗，不會停在第一個；
@@ -24,8 +24,8 @@ Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=post
 DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
-[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；排版由 `task format:check` 擋，這個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
-dprint 的版本寫在 `check.yml` 與 `pr.yml`、外掛的版本寫在 `.config/dprint.jsonc`，都不歸 Dependabot 管，要手動升。
+[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；C# 的排版由 `task format:check` 擋，shell script、workflow、文件、設定檔與 Python 腳本由 `task repo` 擋。這兩個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
+`task repo` 跑的是 [`hsin19/actions`](https://github.com/hsin19/actions) 的 `lint-repo`：規則與工具版本每個 repo 都一樣，要改去那裡改。
 只看 PR 帶進來的變更的放在 `pr.yml` 的 `task history`（commit 訊息格式與既有 ADR 只加不改，細則見 `tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`）。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。

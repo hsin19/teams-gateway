@@ -25,18 +25,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Task
-        uses: go-task/setup-task@v2
-
-      # ADR 檢查用 dprint 排過兩邊再比
-      - name: Setup dprint
-        run: |
-          curl -fsSL https://dprint.dev/install.sh | sh -s 0.67.1 > /dev/null
-          echo "$HOME/.dprint/bin" >> "$GITHUB_PATH"
+        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
 
       # 兩個檢查都跑完才回報：tools/check-commit-msg.sh、tools/check-adr-append-only.sh
       - name: Commit messages and existing ADRs
@@ -53,10 +47,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Dependency Review
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: on-failure

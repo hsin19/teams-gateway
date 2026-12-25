@@ -7,14 +7,11 @@
 ## 指令
 
 ```
-task check                                          # 改完跑這個：CI 跑的全部，E2E 除外（Postgres 那組要 Docker）
-task format                                         # 排版不用手調：C# 照 .editorconfig，其他照 .config/dprint.jsonc
+task check:slim                                     # 每次改完跑：檢查和測試同時跑（Postgres 那組要 Docker）
+task check                                          # 開 PR 前跑：CI 跑的全部。E2E 會真的發訊息，不在裡面，所以跟 check:slim 一樣
+task fix                                            # 排版不用手調：C# 照 .editorconfig，其他跟每個 repo 一樣（hsin19/actions 的 lint-repo）
 task test:gateway -- --filter-method '*Reaction*'   # 只跑一組裡的幾個；task --list 看全部
 ```
-
-## 文件
-
-- 改了元件的對外行為（API 欄位、Slack 固定字、設定與預設值、啟動方式）時，順手檢查並更新它上層最近的 `README.md`。
 
 ## 安全
 

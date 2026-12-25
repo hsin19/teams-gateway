@@ -5,10 +5,10 @@
 - 能由機器判斷的寫法規則都做成會自己失敗的檢查，失敗訊息寫為什麼、怎麼改；做成檢查之後就從 `AGENTS.md` 刪掉。
   - build：`.editorconfig` 的 analyzer（`EnforceCodeStyleInBuild`）、xunit analyzer、`TreatWarningsAsErrors`。
   - [`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md)：用 Roslyn 掃原始碼、服務內資料夾分層與文件規則（清單見它的 README）。
-  - 排版：C# 用 `dotnet format whitespace`（照 `.editorconfig`），Markdown / JSON / YAML / TOML 用 dprint（`.config/dprint.jsonc`）。
+  - 排版：C# 用 `dotnet format whitespace`（照 `.editorconfig`），Markdown / JSON / YAML / TOML 用 dprint（`.config/dprint.jsonc`）。（後來改用 `hsin19/actions` 的 `lint-repo`，跟其他 repo 同一套，shellcheck 也併進去；它的排版用 oxfmt。）
   - PR：`tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`。
-- 上面這些都收進 `task check`（`Taskfile.yml`），CI 的每個 step 呼叫同一組 task，`AGENTS.md` 的指令就只剩「改完跑 `task check`」。用 Task 不用 pnpm：repo 裡沒有 JS，只為了跑 script 多一整套 Node 工具鏈不划算。
-- `AGENTS.md` 只留指令、安全規則與 README 同步提醒。其餘的判斷原則要留，得先通過下面的 ablation eval。
+- 上面這些都收進 `task check`（`Taskfile.yml`），CI 的每個 step 呼叫同一組 task，`AGENTS.md` 的指令就只剩「改完跑 `task check`」。用 Task 不用 pnpm：repo 裡沒有 JS，只為了跑 script 多一整套 Node 工具鏈不划算。（後來 `lint-repo` 用 `npx` 跑 oxfmt，所以要有 Node.js，但 repo 裡一樣沒有 `package.json`。）
+- `AGENTS.md` 只留指令、安全規則與 README 同步提醒（這句提醒後來搬到 [`hsin19/dotfiles`](https://github.com/hsin19/dotfiles/blob/main/.agents/AGENTS.md) 的全域規則，每個 repo 都適用）。其餘的判斷原則要留，得先通過下面的 ablation eval。
 
 ## 背景
 

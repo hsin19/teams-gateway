@@ -58,8 +58,13 @@ def cmid() -> str:
 
 
 def body(content: str, html: bool, client_id: str, properties: dict | None = None) -> dict:
-    b = {"content": content, "messagetype": "RichText/Html" if html else "Text", "contenttype": "text",
-         "clientmessageid": client_id, "imdisplayname": "teams-gateway"}
+    b = {
+        "content": content,
+        "messagetype": "RichText/Html" if html else "Text",
+        "contenttype": "text",
+        "clientmessageid": client_id,
+        "imdisplayname": "teams-gateway",
+    }
     if properties is not None:
         b["properties"] = properties
     return b
@@ -74,7 +79,10 @@ def post(label: str, b: dict) -> str:
 
 def put(label: str, msg_id: str, b: dict) -> None:
     r = requests.put(f"{MESSAGES}/{msg_id}", headers=H, json=b, timeout=30)
-    print(f"[{label}] PUT {r.status_code} body={r.text[:200]!r} headers={ {k: v for k, v in r.headers.items() if k.lower() in ('location', 'content-type')} }")
+    print(
+        f"[{label}] PUT {r.status_code} body={r.text[:200]!r} "
+        f"headers={ {k: v for k, v in r.headers.items() if k.lower() in ('location', 'content-type')} }"
+    )
 
 
 def delete(label: str, msg_id: str, params: dict | None = None) -> None:
@@ -89,10 +97,12 @@ def recent(n: int = 30) -> list[dict]:
 
 
 def quote(quoted_id: str) -> tuple[str, dict]:
-    block = (f'<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="{quoted_id}">'
-             f'<strong itemprop="mri" itemid="{me}">teams-gateway</strong>'
-             f'<span itemprop="time" itemid="{quoted_id}"></span>'
-             f'<p itemprop="preview">preview</p></blockquote>')
+    block = (
+        f'<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="{quoted_id}">'
+        f'<strong itemprop="mri" itemid="{me}">teams-gateway</strong>'
+        f'<span itemprop="time" itemid="{quoted_id}"></span>'
+        f'<p itemprop="preview">preview</p></blockquote>'
+    )
     props = {"qtdMsgs": json.dumps([{"messageId": quoted_id, "sender": me, "time": int(quoted_id)}])}
     return block, props
 
@@ -132,7 +142,15 @@ def experiments() -> dict[str, str]:
 
     ids["E3"] = post("E3", body("[spike E3] before edit", False, cmid()))
     time.sleep(1)
-    put("E3", ids["E3"], {"content": "<p>[spike E3] after edit, no clientmessageid</p>", "messagetype": "RichText/Html", "contenttype": "text"})
+    put(
+        "E3",
+        ids["E3"],
+        {
+            "content": "<p>[spike E3] after edit, no clientmessageid</p>",
+            "messagetype": "RichText/Html",
+            "contenttype": "text",
+        },
+    )
 
     ids["D3"] = post("D3", body("[spike D3] deleted then edited", False, cmid()))
     time.sleep(1)
@@ -147,10 +165,13 @@ def experiments() -> dict[str, str]:
 
 async def watch(pushes: list[dict], ready: asyncio.Event, stop: asyncio.Event) -> None:
     epid = str(uuid.uuid4())
-    query = urlencode({"tc": TC, "timeout": 40, "epid": epid, "cor_id": str(uuid.uuid4()), "con_num": f"{int(time.time() * 1000)}_0"})
+    query = urlencode(
+        {"tc": TC, "timeout": 40, "epid": epid, "cor_id": str(uuid.uuid4()), "con_num": f"{int(time.time() * 1000)}_0"}
+    )
     seq = 0
     last_ping = time.monotonic()
     async with websockets.connect(f"wss://go.trouter.skype.com/v4/c?{query}", max_size=None) as ws:
+
         async def emit(name: str, args: list | None = None) -> None:
             nonlocal seq
             seq += 1
@@ -179,17 +200,29 @@ async def watch(pushes: list[dict], ready: asyncio.Event, stop: asyncio.Event) -
                 b = json.loads(req["body"]) if req.get("body", "").startswith("{") else {}
                 if "resource" in b:
                     pushes.append({"resourceType": b.get("resourceType"), **b["resource"]})
-                await ws.send("3:::" + json.dumps({
-                    "id": req["id"], "status": 200, "body": "",
-                    "headers": {"trouter-request": req["headers"].get("trouter-request", ""), "trouter-client": json.dumps({"cd": 1})},
-                }))
+                await ws.send(
+                    "3:::"
+                    + json.dumps(
+                        {
+                            "id": req["id"],
+                            "status": 200,
+                            "body": "",
+                            "headers": {
+                                "trouter-request": req["headers"].get("trouter-request", ""),
+                                "trouter-client": json.dumps({"cd": 1}),
+                            },
+                        }
+                    )
+                )
 
 
 def brief(m: dict) -> str:
     props = m.get("properties") or {}
     keep = {k: props[k] for k in ("edittime", "deletetime", "qtdMsgs") if k in props}
-    return (f"type={m.get('messagetype')} version={m.get('version')} cmid={m.get('clientmessageid')} "
-            f"skypeeditedid={m.get('skypeeditedid')} props={keep} content={m.get('content')!r}")
+    return (
+        f"type={m.get('messagetype')} version={m.get('version')} cmid={m.get('clientmessageid')} "
+        f"skypeeditedid={m.get('skypeeditedid')} props={keep} content={m.get('content')!r}"
+    )
 
 
 async def main() -> None:

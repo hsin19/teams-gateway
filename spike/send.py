@@ -4,7 +4,7 @@
 # ///
 """Spike：建一個只有自己的測試群組（已存在就沿用），用 REST 發一則訊息再讀回來。
 
-    uv run send.py "訊息內容"
+uv run send.py "訊息內容"
 """
 
 import json
@@ -45,6 +45,17 @@ msg = {
 r = requests.post(f"{CHATSVC}/users/ME/conversations/{tid}/messages", headers=H, json=msg, timeout=30)
 print("send:", r.status_code, r.text[:200])
 
-r = requests.get(f"{CHATSVC}/users/ME/conversations/{tid}/messages", headers=H, params={"view": VIEW, "pageSize": 5, "startTime": 0}, timeout=30)
+r = requests.get(
+    f"{CHATSVC}/users/ME/conversations/{tid}/messages",
+    headers=H,
+    params={"view": VIEW, "pageSize": 5, "startTime": 0},
+    timeout=30,
+)
 for m in r.json().get("messages", [])[:3]:
-    print("read back:", m.get("composetime", "")[:19], m.get("messagetype"), m.get("from", "")[-30:], repr(m.get("content", ""))[:80])
+    print(
+        "read back:",
+        m.get("composetime", "")[:19],
+        m.get("messagetype"),
+        m.get("from", "")[-30:],
+        repr(m.get("content", ""))[:80],
+    )

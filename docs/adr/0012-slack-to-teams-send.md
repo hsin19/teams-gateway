@@ -55,7 +55,7 @@ relay 的 Phase 2：在 Slack 寫的話經 gateway 的 `POST /v1/chats/{id}/mess
 
 | 在哪發    | Teams 推回來時                                                                                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| thread 裡 | 照一般訊息由 bot 貼到頂層。Teams 個人版沒有 thread，頂層才是它的時間線。它是引用回覆，Phase 1 會畫成「*Eric* replied to <被回覆那則的連結>」，頂層看得出在回哪一則 |
+| thread 裡 | 照一般訊息由 bot 貼到頂層。Teams 個人版沒有 thread，頂層才是它的時間線。它是引用回覆，Phase 1 會畫成「_Eric_ replied to <被回覆那則的連結>」，頂層看得出在回哪一則 |
 | 頂層      | 不再貼，那則就代表 Teams 上的這句                                                                                                                                  |
 
 兩種都在發話的那則按上「已送出」表情。
@@ -95,9 +95,10 @@ relay 的 Phase 2：在 Slack 寫的話經 gateway 的 `POST /v1/chats/{id}/mess
   - 附件：個人版的檔案放在發送者的 OneDrive（`AttachmentDto` 的 `ShareUrl`），要先上傳 OneDrive、建分享連結，再掛在訊息上。可能要另外的 token，最麻煩。
 
   做的時候 gateway 的發話 API 跟著擴充，relay 確認時就不再提醒。
+
 - Slack 上編輯、刪除已送出的那則，同步到 Teams：（做了，見 ADR 0013。刪除選 Keep 不補貼回頂層；頂層發的那則推回來時不靠記憶體認，改成比 Slack 上現在的內容。）
   - 跟發話一樣要確認，不自動同步：Teams 那邊是對外的，順手改個錯字不該直接改過去。偵測到編輯就回 ephemeral「Already sent to Teams. Update it there too?」**[Update]** / **[Keep]**，預覽改過的內容；刪除就問「Delete it in Teams too?」。
-  - 刪除選 Keep 時，頂層發的那則在 Slack 上沒了、Teams 上還在，bot 把它補貼成一般的「*Eric*: …」，頂層的 Teams 對話才不會缺一句。
+  - 刪除選 Keep 時，頂層發的那則在 Slack 上沒了、Teams 上還在，bot 把它補貼成一般的「_Eric_: …」，頂層的 Teams 對話才不會缺一句。
   - 同步過去的編輯、刪除 Teams 會再推回來：thread 裡發的照 Phase 1 原地更新 bot 那則；頂層發的要認出是自己剛同步的、跳過（bot 改不了人發的訊息）。
   - 要先做 spike 確認 Teams 上改、刪的 API，gateway 再加對應的端點。
   - 要偵測 Slack 上的編輯、刪除，relay 得改訂 `message.channels`（`app_mention` 收不到刪除，編輯也不保證會再送），只理會帶 bot 已送出表情的那幾則。這會改掉上面「只訂 `app_mention`」的決定，到時在那句後面用括號補充。
@@ -124,7 +125,7 @@ relay 的 Phase 2：在 Slack 寫的話經 gateway 的 `POST /v1/chats/{id}/mess
 - 發話用的是 gateway 綁的那個 Teams 帳號。白名單管的是「誰能用這個帳號說話」，不要隨便加人。
 - ephemeral 不保存：重新整理、換裝置就不見。不見就是沒送，要送再 @bot 一次；不會在不知情的情況下送出。（只限還沒按 Send 的確認。按了之後不見——重新整理、換裝置，或在結果那則按 Dismiss——不代表沒送：那則還帶著 bot 的 ⏳ 或 ⚠️ 就可能已經送出，先到 Teams 看或等 📤，再決定要不要重新 @bot。）
 - 送出後在 Slack 編輯、刪除，Teams 不會跟著變，relay 也看不到（沒訂 `message.channels`），不會提醒。（ADR 0013 之後會問要不要同步。）
-- 反過來，在 Teams 那邊編輯、刪除從頂層發的那則：bot 不能改人發的訊息（`chat.update` 回 `cant_update_message`），所以不走 Phase 1 的原地更新，改在那則的 thread 貼「*Edited in Teams*」加新版（刪除是「*Deleted in Teams*」），Slack 上的原文不動。對應表記著那則不是 bot 的（`MessageLinks` 的 `ByBot`），才分得出要走哪條。thread 裡發的推回來時是 bot 貼的，照 Phase 1 原地更新。「Edited / Deleted in Teams」那則夾著 Teams id 與版本（metadata；讀 thread 去重時同樣只認自己的 bot 貼的，表情留言也一樣），對應表沒記版本時（剛送出、重啟後從表情補回來）先讀那則 thread：重啟後 gateway 重送之前的編輯，貼過的版本不再貼。
+- 反過來，在 Teams 那邊編輯、刪除從頂層發的那則：bot 不能改人發的訊息（`chat.update` 回 `cant_update_message`），所以不走 Phase 1 的原地更新，改在那則的 thread 貼「_Edited in Teams_」加新版（刪除是「_Deleted in Teams_」），Slack 上的原文不動。對應表記著那則不是 bot 的（`MessageLinks` 的 `ByBot`），才分得出要走哪條。thread 裡發的推回來時是 bot 貼的，照 Phase 1 原地更新。「Edited / Deleted in Teams」那則夾著 Teams id 與版本（metadata；讀 thread 去重時同樣只認自己的 bot 貼的，表情留言也一樣），對應表沒記版本時（剛送出、重啟後從表情補回來）先讀那則 thread：重啟後 gateway 重送之前的編輯，貼過的版本不再貼。
 - 這一版不送附件、圖片。Slack 的格式大多轉得過去，Teams 沒有對應的（例如 `@usergroup`）照字面送。
 - 結果不明時，「經 gateway 找有沒有這個 `clientMessageId`」是唯一擋重送的地方：Teams 不去重。找的時候訊息剛好還沒出現，會誤判成沒送，按 Retry 就多一則。找的時候使用者在等：從現在往前翻到那則 Slack 訊息寫下的時間，通常一兩頁；確認之後隔很久才按 Send、對話又很熱鬧時頁數會多，最多 40 頁，超過就當查不完。
 - `clientMessageId` 換回 `ts` 後查不到東西時，當一般的 Teams 訊息處理。誤判要 Teams 自己的 client 產生的 16 碼亂數剛好落在時間範圍內、又剛好對到那個頻道某則帶 bot 狀態表情的訊息，不另外防。

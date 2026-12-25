@@ -3,15 +3,21 @@ using System.Diagnostics;
 namespace TeamsGateway.RepoTests;
 
 /// <summary>
-/// <c>tools/check-adr-append-only.sh</c>：已經存在的 ADR 拿掉括號後只能加字，排版（dprint）的差異不算。
-/// 在暫存的 git repo 裡實際跑一遍，用這個 repo 的 <c>.config/dprint.jsonc</c>。
+/// <c>tools/check-adr-append-only.sh</c>：已經存在的 ADR 拿掉括號後只能加字，排版的差異不算。
+/// 在暫存的 git repo 裡實際跑一遍。
 /// </summary>
 public sealed class AdrCheckTests : IDisposable
 {
     private const string Adr = "docs/adr/0001-example.md";
 
+    private const string Table = """
+        | 需求 | 選擇 |
+        |---|---|
+        | DB | SQLite（開發用，正式環境後來改成 Postgres） |
+        """;
+
     // 還沒排過版的舊 ADR：表格沒對齊、強調用底線
-    private const string Original = """
+    private const string Original = $"""
         # ADR 0001：Example
 
         ## 決定
@@ -19,9 +25,7 @@ public sealed class AdrCheckTests : IDisposable
         - 用 SQLite（之後可換），工具叫 `list_chats`。
         - 寫法照 _慣例_。
 
-        | 需求 | 選擇 |
-        |---|---|
-        | DB | SQLite（開發用，正式環境後來改成 Postgres） |
+        {Table}
 
         """;
 
@@ -31,7 +35,6 @@ public sealed class AdrCheckTests : IDisposable
     public AdrCheckTests()
     {
         Git("init", "-q");
-        Write(".config/dprint.jsonc", Repo.Read(".config/dprint.jsonc"));
         Write(Adr, Original);
         _base = Commit("docs: add ADR 0001");
     }
@@ -54,11 +57,15 @@ public sealed class AdrCheckTests : IDisposable
         Assert.Equal(0, Check(_base).Exit);
     }
 
-    // task format 整批重排：表格對齊、_ 換成 *
+    // task fix 整批重排：表格對齊、強調換一種符號
     [Fact]
     public void Reformatting_passes()
     {
-        Format();
+        Write(Adr, Original.Replace("_慣例_", "*慣例*").Replace(Table, """
+            | 需求 | 選擇                                        |
+            | ---- | ------------------------------------------- |
+            | DB   | SQLite（開發用，正式環境後來改成 Postgres） |
+            """));
         Commit("style: format docs");
 
         Assert.Equal(0, Check(_base).Exit);
@@ -68,10 +75,17 @@ public sealed class AdrCheckTests : IDisposable
     [Fact]
     public void Shortening_a_note_that_set_a_column_width_passes()
     {
-        Format();
+        Write(Adr, Original.Replace(Table, """
+            | 需求 | 選擇                                        |
+            | ---- | ------------------------------------------- |
+            | DB   | SQLite（開發用，正式環境後來改成 Postgres） |
+            """));
         var formatted = Commit("style: format docs");
-        Write(Adr, File.ReadAllText(Path.Combine(_repo, Adr)).Replace("（開發用，正式環境後來改成 Postgres）", "（開發用）"));
-        Format();
+        Write(Adr, Original.Replace(Table, """
+            | 需求 | 選擇             |
+            | ---- | ---------------- |
+            | DB   | SQLite（開發用） |
+            """));
         Commit("docs: shorten note");
 
         Assert.Equal(0, Check(formatted).Exit);
@@ -125,8 +139,6 @@ public sealed class AdrCheckTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, content);
     }
-
-    private void Format() => Run("dprint", "fmt");
 
     private string Commit(string message)
     {

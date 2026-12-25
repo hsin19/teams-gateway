@@ -27,7 +27,12 @@ updates:
       # 只有 RepoTests 用，跟著 .NET SDK 手動升：該升的時候 dotnet-sdk 的 PR 會在 VersionCouplingTests 失敗。交給 Dependabot 的話，它會連間接用到的 Gateway 也加一行 VersionOverride，跟 EF Design 限定的版本衝突（NU1608），
       # 整組更新一起卡住（#44）。列出 update-types 是為了只擋一般更新，安全性更新照開。
       - dependency-name: 'Microsoft.CodeAnalysis.CSharp'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+        update-types:
+          [
+            'version-update:semver-major',
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]
     groups:
       # 全域 aspire CLI 不歸 Dependabot 管，跟著 Aspire.Hosting.AppHost 手動升。
       aspire:

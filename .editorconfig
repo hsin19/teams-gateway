@@ -12,7 +12,7 @@ dotnet_diagnostic.IDE0300.severity = warning
 csharp_style_var_for_built_in_types = true
 csharp_style_var_when_type_is_apparent = true
 dotnet_diagnostic.IDE0007.severity = warning
-# 排版（task format、task check 的 dotnet format whitespace）。物件初始設定式常常一行寫好幾個成員，不強迫拆行。
+# 排版（task fix、task check 的 dotnet format whitespace）。物件初始設定式常常一行寫好幾個成員，不強迫拆行。
 csharp_new_line_before_members_in_object_initializers = false
 csharp_new_line_before_members_in_anonymous_types = false
 csharp_indent_labels = no_change

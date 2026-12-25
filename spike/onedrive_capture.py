@@ -4,14 +4,17 @@
 # ///
 """Spike：網頁版 Teams 怎麼顯示只放在發送者 OneDrive 的圖（附件 pasted-image-*.png、previewUrl 是空字串）？
 
-用 profile 複本開到那則訊息，錄下所有 OneDrive / Graph / token 請求：打哪個 host 與路徑、怎麼認證、換 token 時要的 scope。
-完整紀錄（含 token）只寫進 spike/.local/onedrive_capture.jsonl，終端機只印去敏後的摘要。結論在 FINDINGS.md〈OneDrive 分享檔〉。
+用 profile 複本開到那則訊息，錄下所有 OneDrive / Graph / token 請求：
+打哪個 host 與路徑、怎麼認證、換 token 時要的 scope。
+完整紀錄（含 token）只寫進 spike/.local/onedrive_capture.jsonl，終端機只印去敏後的摘要。
+結論在 FINDINGS.md〈OneDrive 分享檔〉。
 
     uv run spike/onedrive_capture.py <thread id> <訊息 id> [秒數]
 """
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import sys
@@ -19,7 +22,17 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from cdp import LOCAL, Chrome, copy_profile
 
-WATCH = ("onedrive", "personalcontent", "graph.microsoft", "1drv", "sharepoint", "storage.live", "photos.", "/oauth2/", "login.live")
+WATCH = (
+    "onedrive",
+    "personalcontent",
+    "graph.microsoft",
+    "1drv",
+    "sharepoint",
+    "storage.live",
+    "photos.",
+    "/oauth2/",
+    "login.live",
+)
 TOKEN_RE = re.compile(r"(eyJ[\w-]{10,}\.[\w-]+\.[\w-]+|[A-Za-z0-9_\-*!$+/=.%]{120,})")
 SAFE_PARAMS = {"client_id", "grant_type", "scope", "redirect_uri", "response_type", "prompt", "claims", "resource"}
 
@@ -56,9 +69,15 @@ async def main(thread: str, message: str, seconds: int) -> None:
         session = await chrome.new_page()
         await chrome.send("Network.enable", {"maxPostDataSize": 65536}, session)
         # 網頁版多半在 Web Worker / Service Worker 裡抓資料，要連它們一起錄
-        await chrome.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session)
+        await chrome.send(
+            "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session
+        )
         await chrome.send("Page.enable", {}, session)
-        await chrome.send("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}, session)
+        await chrome.send(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+            session,
+        )
         await chrome.send("Page.navigate", {"url": "https://teams.live.com/v2/"}, session)
 
         loop = asyncio.get_running_loop()
@@ -75,7 +94,12 @@ async def main(thread: str, message: str, seconds: int) -> None:
                 # 深連結會先停在「Join the community」中間頁
                 clicked = await chrome.send(
                     "Runtime.evaluate",
-                    {"expression": "(() => { const b = [...document.querySelectorAll('button,a')].find(e => /Continue on this browser/i.test(e.textContent)); if (b) { b.click(); return true } return false })()", "returnByValue": True},
+                    {
+                        "expression": "(() => { const b = [...document.querySelectorAll('button,a')]"
+                        ".find(e => /Continue on this browser/i.test(e.textContent)); "
+                        "if (b) { b.click(); return true } return false })()",
+                        "returnByValue": True,
+                    },
                     session,
                 )
                 continued = clicked.get("result", {}).get("value") is True
@@ -95,13 +119,14 @@ async def main(thread: str, message: str, seconds: int) -> None:
                     # 有些 target 一下就不見或不回應，別讓它卡住整個錄製
                     for cmd, args in (
                         ("Network.enable", {"maxPostDataSize": 65536}),
-                        ("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}),
+                        (
+                            "Target.setAutoAttach",
+                            {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+                        ),
                         ("Runtime.runIfWaitingForDebugger", {}),
                     ):
-                        try:
+                        with contextlib.suppress(RuntimeError, TimeoutError):
                             await chrome.send(cmd, args, child)
-                        except (RuntimeError, TimeoutError):
-                            pass
 
                 attaching.add(asyncio.create_task(attach()))
             elif method == "Network.requestWillBeSent":
@@ -138,7 +163,9 @@ async def main(thread: str, message: str, seconds: int) -> None:
         print(line)
         print("    auth:", auth_kind(req.get("headers")))
         if req.get("postData") and "/oauth2/" in req["url"]:
-            print("    form:", {k: (v if k in SAFE_PARAMS else f"<len {len(v)}>") for k, v in parse_qsl(req["postData"])})
+            print(
+                "    form:", {k: (v if k in SAFE_PARAMS else f"<len {len(v)}>") for k, v in parse_qsl(req["postData"])}
+            )
     print(f"\nscreenshot: {LOCAL / 'onedrive_capture.png'}")
 
 

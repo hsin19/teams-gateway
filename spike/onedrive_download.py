@@ -2,7 +2,8 @@
 # requires-python = ">=3.12"
 # dependencies = ["httpx>=0.28"]
 # ///
-"""Spike：不用帳號、照沒登入的瀏覽器下載個人版 OneDrive「知道連結的人都能看」的分享檔（流程是 onedrive_anonymous.py 錄的）：
+"""Spike：不用帳號、照沒登入的瀏覽器下載個人版 OneDrive「知道連結的人都能看」的分享檔
+（流程是 onedrive_anonymous.py 錄的）：
 
 1. POST api-badgerp.svc.ms/v1.0/token {"appId": ...}                          → 匿名的 Badger token
 2. POST my.microsoftpersonalcontent.com/_api/v2.0/shares/{shareId}/driveitem  （Prefer: autoredeem，兌換分享）
@@ -27,7 +28,9 @@ API = "https://my.microsoftpersonalcontent.com/_api"
 
 
 def main(share_id: str) -> None:
-    with httpx.Client(timeout=30, headers={"Origin": "https://onedrive.live.com", "Referer": "https://onedrive.live.com/"}) as http:
+    with httpx.Client(
+        timeout=30, headers={"Origin": "https://onedrive.live.com", "Referer": "https://onedrive.live.com/"}
+    ) as http:
         token = http.post(BADGER, json={"appId": APP_ID}).raise_for_status().json()["token"]
         auth = {"Authorization": f"Badger {token}"}
 
@@ -40,7 +43,12 @@ def main(share_id: str) -> None:
         item.raise_for_status()
         meta = item.json()
         drive = meta["parentReference"]["driveId"]
-        print("item:", {k: meta.get(k) for k in ("name", "size", "image")}, "mime:", (meta.get("file") or {}).get("mimeType"))
+        print(
+            "item:",
+            {k: meta.get(k) for k in ("name", "size", "image")},
+            "mime:",
+            (meta.get("file") or {}).get("mimeType"),
+        )
 
         content = http.get(f"{API}/v2.1/drives/{drive}/items/{meta['id']}/content", headers=auth, follow_redirects=True)
         print("content:", content.status_code, content.headers.get("content-type"), len(content.content), "bytes")

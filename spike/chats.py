@@ -5,6 +5,7 @@
 """Spike：列出對話（含群組）與成員數，找沒有其他人的對話。"""
 
 import html
+
 from teams_api import VIEW, get, hours_left, skypetoken
 
 print("skypetoken 剩", hours_left(skypetoken()), "小時")

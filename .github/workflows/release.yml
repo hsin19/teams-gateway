@@ -84,11 +84,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
         if: ${{ !matrix.app.aot }}
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -126,7 +126,7 @@ jobs:
             docker run -d --name smoke -p 8080:8080 "$image"
           fi
           for _ in $(seq 1 30); do
-            if curl -fsS "http://localhost:8080${{ matrix.app.health }}" | grep -q Healthy; then
+            if grep -q Healthy <<<"$(curl -fsS "http://localhost:8080${{ matrix.app.health }}")"; then
               echo "${{ matrix.app.image }} answers ${{ matrix.app.health }} Healthy"
               exit 0
             fi
@@ -171,7 +171,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Push tag
         env:

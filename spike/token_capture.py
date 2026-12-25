@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import contextlib
 import json
 import re
 import shutil
@@ -21,7 +22,18 @@ from cdp import LOCAL, Chrome, copy_profile
 
 TOKEN_RE = re.compile(r"(eyJ[\w-]{10,}\.[\w-]+\.[\w-]+|[A-Za-z0-9_\-*!$+/=.]{100,})")
 AUTH_HINTS = ("login.", "/authz", "skypetoken", "oauth2", "/auth/", "authorize", "/token")
-SAFE_PARAMS = {"client_id", "grant_type", "scope", "redirect_uri", "response_type", "prompt", "response_mode", "code_challenge_method", "nonce", "state"}
+SAFE_PARAMS = {
+    "client_id",
+    "grant_type",
+    "scope",
+    "redirect_uri",
+    "response_type",
+    "prompt",
+    "response_mode",
+    "code_challenge_method",
+    "nonce",
+    "state",
+}
 
 
 def redact(s: str) -> str:
@@ -46,7 +58,9 @@ async def main(mode: str) -> None:
 
         async def enable(session: str) -> None:
             await chrome.send("Network.enable", {}, session)
-            await chrome.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session)
+            await chrome.send(
+                "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session
+            )
 
         await enable(page)
         await chrome.send("Network.deleteCookies", {"name": "skypetoken", "domain": "teams.live.com"}, page)
@@ -66,32 +80,45 @@ async def main(mode: str) -> None:
             t = f"[{loop.time() - start:5.1f}s]"
             if method == "Target.attachedToTarget":
                 kinds[params["sessionId"]] = params["targetInfo"]["type"]
-                try:
+                with contextlib.suppress(RuntimeError):
                     await enable(params["sessionId"])
-                except RuntimeError:
-                    pass
             elif method == "Network.requestWillBeSent":
                 req = params["request"]
-                if req["method"] == "OPTIONS" or not any(h in req["url"] for h in AUTH_HINTS) or "imageauth" in req["url"]:
+                if (
+                    req["method"] == "OPTIONS"
+                    or not any(h in req["url"] for h in AUTH_HINTS)
+                    or "imageauth" in req["url"]
+                ):
                     continue
                 requests[params["requestId"]] = req
                 body = ""
                 if req.get("hasPostData"):
                     try:
-                        body = (await chrome.send("Network.getRequestPostData", {"requestId": params["requestId"]}, session))["postData"]
+                        body = (
+                            await chrome.send("Network.getRequestPostData", {"requestId": params["requestId"]}, session)
+                        )["postData"]
                     except RuntimeError:
                         body = req.get("postData", "")
                     out.write(json.dumps({"post_for": params["requestId"], "body": body}) + "\n")
                 u = urlsplit(req["url"])
                 summary = params_summary(body) if "=" in body and not body.startswith("{") else redact(body)[:200]
-                print(t, f"[{kinds.get(session, '?')}]", req["method"], f"{u.netloc}{u.path}", params_summary(u.query) or "", summary or "")
+                print(
+                    t,
+                    f"[{kinds.get(session, '?')}]",
+                    req["method"],
+                    f"{u.netloc}{u.path}",
+                    params_summary(u.query) or "",
+                    summary or "",
+                )
             elif method == "Network.responseReceived" and params["requestId"] in requests:
                 resp = params["response"]
                 loc = resp.get("headers", {}).get("location") or resp.get("headers", {}).get("Location") or ""
                 print(t, "   ->", resp["status"], redact(urlsplit(loc).path)[:80] if loc else "")
             elif method == "Network.loadingFinished" and params["requestId"] in requests:
                 try:
-                    body = (await chrome.send("Network.getResponseBody", {"requestId": params["requestId"]}, session))["body"]
+                    body = (await chrome.send("Network.getResponseBody", {"requestId": params["requestId"]}, session))[
+                        "body"
+                    ]
                     out.write(json.dumps({"body_for": params["requestId"], "body": body}) + "\n")
                     keys = list(json.loads(body)) if body.startswith("{") else body[:80]
                     print(t, "   body keys:", redact(str(keys))[:200])

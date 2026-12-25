@@ -122,6 +122,7 @@
    只有第一筆時**只收得到自己帳號發的訊息**（跨裝置同步），別人的訊息完全不推；加上第二筆別人的訊息約 0.6 秒到
    （2026-10-22 實驗：同時開多條連線，別人的一則訊息只有帶 `_GG` 註冊的收到）。
    `ttl` 3600 秒，要每小時重新註冊。
+
 3. **收事件**：`3:::{"id":N,"method":"POST","url":"/v4/f/<id>/messaging","headers":{...,"trouter-request":"..."},"body":"<JSON 字串>"}`
    body：`{"type":"EventMessage","resourceType":"NewMessage","resource":{"id","clientmessageid","content","messagetype","from","imdisplayname","to","threadtopic","composetime","conversationLink",...}}`
 4. **回 ack**：`3:::{"id":N,"status":200,"headers":{"trouter-request":"<原樣帶回>","trouter-client":"{\"cd\":1}"},"body":""}`。

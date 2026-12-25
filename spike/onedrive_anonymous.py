@@ -3,7 +3,8 @@
 # dependencies = ["websockets>=13"]
 # ///
 """Spike：用全新、沒登入的 profile 開 OneDrive 分享連結（1drv.ms），錄下檢視器怎麼匿名拿到檔案：
-打哪些 host 與路徑、用什麼認證、頁面上的圖多大。完整紀錄只寫進 spike/.local/onedrive_anonymous.jsonl，終端機只印去敏後的摘要。
+打哪些 host 與路徑、用什麼認證、頁面上的圖多大。
+完整紀錄只寫進 spike/.local/onedrive_anonymous.jsonl，終端機只印去敏後的摘要。
 
     uv run spike/onedrive_anonymous.py <1drv.ms 連結> [秒數]
 """
@@ -44,7 +45,9 @@ async def main(link: str, seconds: int) -> None:
         async with Chrome(profile=profile) as chrome:
             page = await chrome.new_page()
             await chrome.send("Network.enable", {"maxPostDataSize": 65536}, page)
-            await chrome.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, page)
+            await chrome.send(
+                "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, page
+            )
             await chrome.send("Page.navigate", {"url": link}, page)
             loop = asyncio.get_running_loop()
             deadline = loop.time() + seconds
@@ -57,14 +60,18 @@ async def main(link: str, seconds: int) -> None:
                 key = f"{sid}:{params.get('requestId')}"
                 if method == "Target.attachedToTarget":
                     for cmd in ("Network.enable", "Runtime.runIfWaitingForDebugger"):
-                        asyncio.create_task(chrome.send(cmd, {}, params["sessionId"])).add_done_callback(lambda t: t.exception())
+                        asyncio.create_task(chrome.send(cmd, {}, params["sessionId"])).add_done_callback(
+                            lambda t: t.exception()
+                        )
                 elif method == "Network.requestWillBeSent" and any(w in params["request"]["url"] for w in WATCH):
                     requests[key] = params["request"]
                     out.write(json.dumps(msg) + "\n")
                 elif method == "Network.responseReceived" and key in requests:
                     statuses[key] = (params["response"]["status"], params["response"].get("mimeType", ""))
                     out.write(json.dumps(msg) + "\n")
-                elif method == "Network.loadingFinished" and key in requests and "json" in statuses.get(key, (0, ""))[1]:
+                elif (
+                    method == "Network.loadingFinished" and key in requests and "json" in statuses.get(key, (0, ""))[1]
+                ):
                     try:
                         body = await chrome.send("Network.getResponseBody", {"requestId": params["requestId"]}, sid)
                         out.write(json.dumps({"body_for": key, "url": requests[key]["url"], **body}) + "\n")
@@ -72,7 +79,11 @@ async def main(link: str, seconds: int) -> None:
                         pass
             images = await chrome.send(
                 "Runtime.evaluate",
-                {"expression": "[...document.images].filter(i => i.naturalWidth > 300).map(i => `${i.naturalWidth}x${i.naturalHeight}`)", "returnByValue": True},
+                {
+                    "expression": "[...document.images].filter(i => i.naturalWidth > 300)"
+                    ".map(i => `${i.naturalWidth}x${i.naturalHeight}`)",
+                    "returnByValue": True,
+                },
                 page,
             )
     finally:
@@ -85,7 +96,10 @@ async def main(link: str, seconds: int) -> None:
         if req["method"] == "OPTIONS":
             continue
         parts = urlsplit(req["url"])
-        print(f"{req['method']} {status} {mime} auth={auth_scheme(req.get('headers'))} {parts.netloc}{redact(parts.path)[:120]}" + (f"?{redact(parts.query)[:120]}" if parts.query else ""))
+        print(
+            f"{req['method']} {status} {mime} auth={auth_scheme(req.get('headers'))} "
+            f"{parts.netloc}{redact(parts.path)[:120]}" + (f"?{redact(parts.query)[:120]}" if parts.query else "")
+        )
     print("images on page:", images.get("result", {}).get("value"))
 
 

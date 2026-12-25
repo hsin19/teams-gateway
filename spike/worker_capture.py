@@ -27,7 +27,9 @@ def redact(s: str) -> str:
 
 async def enable(chrome: Chrome, session: str) -> None:
     await chrome.send("Network.enable", {}, session)
-    await chrome.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session)
+    await chrome.send(
+        "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session
+    )
 
 
 async def main(seconds: int) -> None:
@@ -46,7 +48,9 @@ async def main(seconds: int) -> None:
             if not sent and elapsed > 45:
                 sent = True
                 print(f"[{elapsed:5.1f}s] === 往測試群組發訊息 ===")
-                subprocess.run([sys.executable, "send.py", "worker capture 推播測試"], cwd=LOCAL.parent, capture_output=True)
+                subprocess.run(
+                    [sys.executable, "send.py", "worker capture 推播測試"], cwd=LOCAL.parent, capture_output=True
+                )
             try:
                 msg = await asyncio.wait_for(chrome.events.get(), timeout=1)
             except TimeoutError:
@@ -68,11 +72,18 @@ async def main(seconds: int) -> None:
                     body = ""
                     if req.get("hasPostData"):
                         try:
-                            body = (await chrome.send("Network.getRequestPostData", {"requestId": params["requestId"]}, session))["postData"]
+                            body = (
+                                await chrome.send(
+                                    "Network.getRequestPostData", {"requestId": params["requestId"]}, session
+                                )
+                            )["postData"]
                         except RuntimeError:
                             body = "<unavailable>"
                     out.write(json.dumps({"post_for": params["requestId"], "body": body}) + "\n")
-                    print(f"[{elapsed:5.1f}s] [{kinds.get(session, '?')}] {req['method']} {req['url'].split('?')[0][:110]} {redact(body)[:300]}")
+                    print(
+                        f"[{elapsed:5.1f}s] [{kinds.get(session, '?')}] {req['method']} "
+                        f"{req['url'].split('?')[0][:110]} {redact(body)[:300]}"
+                    )
             elif method == "Network.webSocketCreated":
                 sockets.add(params["requestId"])
                 print(f"[{elapsed:5.1f}s] [{kinds.get(session, '?')}] WS {params['url'].split('?')[0]}")
