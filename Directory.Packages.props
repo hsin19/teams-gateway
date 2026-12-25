@@ -15,9 +15,9 @@
 
   <!-- Aspire hosting（AppHost 與 functional test 起 container 用）；全域 aspire CLI 不在 repo 裡，要手動跟 Aspire.Hosting.AppHost 同版 -->
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
   </ItemGroup>
 
   <!-- Cloudflare Access 的身分 JWT（ADR 0011） -->
