@@ -40,6 +40,19 @@ public partial class SourceConventionTests
             + string.Join('\n', offenders));
     }
 
+    [Fact]
+    public void Workflows_and_scripts_print_english()
+    {
+        var offenders = Repo.Files
+            .Where(f => f.EndsWith(".sh", StringComparison.Ordinal) || f == "Taskfile.yml"
+                || (f.StartsWith(".github/", StringComparison.Ordinal) && f.EndsWith(".yml", StringComparison.Ordinal)))
+            .SelectMany(f => Repo.Read(f).Split('\n').Select((line, i) => (f, i, line)))
+            .Where(x => Repo.Cjk().IsMatch(CommentStart().Split(x.line, 2)[0]))
+            .Select(x => $"{x.f}:{x.i + 1}: {x.line.Trim()}");
+
+        Assert.True(!offenders.Any(), "Workflow names, step output and script messages are English; keep Chinese in # comments:\n" + string.Join('\n', offenders));
+    }
+
     // 沒有子類別的 class 都要 sealed：看得出來沒有被繼承的設計，JIT 也能去虛擬化
     [Fact]
     public void Classes_that_are_never_inherited_are_sealed()
@@ -293,4 +306,8 @@ public partial class SourceConventionTests
 
     [GeneratedRegex(@"^[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+)+$")]
     private static partial Regex TestName();
+
+    // 整行註解，或空白後面接 # 的行尾註解
+    [GeneratedRegex(@"(?:^|\s)#")]
+    private static partial Regex CommentStart();
 }

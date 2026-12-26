@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs repolint on this computer as CI does: at the commit the workflows name, which Dependabot updates.
+# The original is in hsin19/repolint, in src/repolint/standards/hsin19/copied. `repolint check --fix` brings it here.
+version=$(grep -rhoE 'hsin19/repolint@[0-9a-f]{40}' "$(dirname "$0")/workflows" | head -n 1)
+exec uvx --quiet --from "git+https://github.com/${version:?no workflow uses hsin19/repolint at a commit}" repolint "$@"

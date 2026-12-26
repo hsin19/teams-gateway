@@ -25,8 +25,6 @@ internal static partial class Repo
 
     public static string Read(string path) => File.ReadAllText(Path.Combine(Root, path));
 
-    public static bool IsIgnored(string path) => Run("check-ignore", "-q", path).ExitCode == 0;
-
     public static string Where(SyntaxNodeOrToken at)
     {
         var span = at.GetLocation()!.GetLineSpan();
@@ -58,18 +56,12 @@ internal static partial class Repo
 
     private static string Git(params string[] args)
     {
-        var (code, output) = Run(args);
-        return code == 0 ? output : throw new InvalidOperationException($"git {string.Join(' ', args)} exited with {code}");
-    }
-
-    private static (int ExitCode, string Output) Run(params string[] args)
-    {
         var psi = new ProcessStartInfo("git") { WorkingDirectory = Root, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args)
             psi.ArgumentList.Add(a);
         using var git = Process.Start(psi)!;
         var output = git.StandardOutput.ReadToEnd();
         git.WaitForExit();
-        return (git.ExitCode, output);
+        return git.ExitCode == 0 ? output : throw new InvalidOperationException($"git {string.Join(' ', args)} exited with {git.ExitCode}");
     }
 }

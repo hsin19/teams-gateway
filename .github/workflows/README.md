@@ -24,8 +24,8 @@ Postgres 版的 functional test 經 Aspire 起 container（`GATEWAY_TEST_DB=post
 DCP 來自 Aspire CLI bundle，PATH 上沒有 `aspire` 時 build 會經 `dnx` 拉跟 `Aspire.Hosting.AppHost` 同版的
 `Aspire.Cli` 套件、跑 `aspire setup` 解出 bundle，所以不用另外裝 Aspire CLI。
 
-[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法、分層與文件規則；C# 的排版由 `task format:check` 擋，shell script、workflow、文件、設定檔與 Python 腳本由 `task repo` 擋。這兩個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
-`task repo` 跑的是 [`hsin19/actions`](https://github.com/hsin19/actions) 的 `lint-repo`：規則與工具版本每個 repo 都一樣，要改去那裡改。
+[`tests/TeamsGateway.RepoTests`](../../tests/TeamsGateway.RepoTests/README.md) 跑 repo 的寫法與分層規則；C# 的排版由 `task format:check` 擋，shell script、workflow、文件、設定檔與 Python 腳本由 `task repo` 擋。這兩個 step 排在最後、不等 build 成功，build 壞了也看得到排版問題。
+`task repo` 跑的是 [`hsin19/repolint`](https://github.com/hsin19/repolint)：規則與工具版本每個 repo 都一樣，要改去那裡改。
 只看 PR 帶進來的變更的放在 `pr.yml` 的 `task history`（commit 訊息格式與既有 ADR 只加不改，細則見 `tools/check-commit-msg.sh`、`tools/check-adr-append-only.sh`）。
 
 E2E 測試（`tests/TeamsGateway.Gateway.E2E`）不在這裡跑：它會真的在 Teams 發訊息，改由 `canary.yml` 每天打部署端。
@@ -93,16 +93,8 @@ runner 上只有 API key，Teams cookie 一直待在部署端。少了任一個 
 ## Dependabot auto-merge
 
 `pr.yml` 的 `auto-merge` job 在 `check` 與 `dependency-review` 都綠燈後，把 Dependabot 的 PR 交給共用的
-[`dependabot-automerge.yml`](https://github.com/hsin19/actions)，用 `secrets.AUTOMERGE_TOKEN` squash-merge。check 跑完之後
-`main` 若動過就不 merge，改讓 PR rebase 到新的 `main` 上、再過一次檢查；理由寫在那個 repo 的 README。
-
-用專用的 token 而不是預設的 `GITHUB_TOKEN`：`GITHUB_TOKEN` 做的 push 不會觸發別的 workflow，merge 之後的 `main` 就不會跑
-`check.yml`。設定方式：
-
-1. 建一把只給這個 repo 的 fine-grained personal access token，**Contents** 與 **Pull requests** 設成 read and write，
-   **不設到期日**：token 過期的話，CI 照樣綠燈，auto-merge 卻會默默停擺。
-2. 加成 **Dependabot** secret，名稱 `AUTOMERGE_TOKEN`（Settings → Secrets and variables → Dependabot）。
-   Dependabot 的 PR 讀的是 Dependabot 的 secret，不是 Actions 的。
+[`dependabot-automerge.yml`](https://github.com/hsin19/actions#dependabot-auto-merge) squash-merge。什麼情況會先 rebase 再檢查一次，
+和 `AUTOMERGE_TOKEN` 怎麼建，都寫在那個 repo 的 README。
 
 `release.yml` 用到的 action 在 `check.yml` 也都有用到，所以 PR 綠燈就涵蓋了它們的升級。要維持這樣：
 只在打 tag 時才用到的 action，第一次跑就是真的 release，那它就要放進名稱以 `-manual` 結尾的 Dependabot group，
