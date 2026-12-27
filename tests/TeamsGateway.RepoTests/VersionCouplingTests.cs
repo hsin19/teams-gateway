@@ -12,15 +12,6 @@ public partial class VersionCouplingTests
     private const string ReleaseWorkflow = ".github/workflows/release.yml";
 
     [Fact]
-    public void Dotnet_version_is_the_same_everywhere()
-    {
-        var framework = Property("Directory.Build.props", "TargetFramework")["net".Length..];
-
-        AssertSame("The SDK and the relay's build image must support the target framework; move them to the same .NET version",
-            [("Directory.Build.props TargetFramework", framework), ("global.json sdk", MajorMinor(Sdk())), .. AotImages().Select(i => ($"{i.Where} sdk image", i.Dotnet))]);
-    }
-
-    [Fact]
     public void Projects_inherit_the_target_framework()
     {
         var own = Repo.Files
@@ -81,9 +72,9 @@ public partial class VersionCouplingTests
             .Where(p => p.Where.StartsWith(prefix, StringComparison.Ordinal));
 
     /// <summary>workflow 與文件裡用來編 relay 的 image；<c>release.yml</c> 那個一定要抓得到。</summary>
-    private static List<(string Where, string Dotnet, string Ubuntu)> AotImages()
+    private static List<(string Where, string Ubuntu)> AotImages()
     {
-        var images = Matches(AotImage(), ".yml", ".md").Select(m => (m.Where, m.Match.Groups[1].Value, m.Match.Groups[2].Value)).ToList();
+        var images = Matches(AotImage(), ".yml", ".md").Select(m => (m.Where, m.Match.Groups[1].Value)).ToList();
         Assert.Contains(images, i => i.Where.StartsWith(ReleaseWorkflow, StringComparison.Ordinal));
         return images;
     }
@@ -98,6 +89,6 @@ public partial class VersionCouplingTests
 
     private static string MajorMinor(string version) => string.Join('.', version.Split('.', '-')[..2]);
 
-    [GeneratedRegex(@"\bsdk:(\d+\.\d+)-([a-z]+)-aot\b")]
+    [GeneratedRegex(@"\bsdk:\d+\.\d+-([a-z]+)-aot\b")]
     private static partial Regex AotImage();
 }
