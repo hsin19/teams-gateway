@@ -1,42 +1,42 @@
 # TeamsGateway.Gateway.E2E
 
-對**實際在跑的 gateway** 打真帳號的 live canary，驗我們跟 Teams 的溝通沒被它改版打爛。黑箱，只走 HTTP，不碰 gateway 內部——所以同一份測試能打本機或線上部署。
+A live canary against a **gateway that is really running**, with a real account. It checks that a change in Teams has not broken how we talk to it. It is a black box that only uses HTTP and touches nothing inside the gateway, so the same tests can run against a local gateway or a deployed one.
 
-## 跑
+## Running
 
-靠環境變數配置；沒設 `GATEWAY_API_KEY` 時打 gateway 的測試都會 skip（一般 `dotnet test` 不會誤跑），只剩不連線的版本解析測試。
+Environment variables configure it. Without `GATEWAY_API_KEY` every test that calls the gateway is skipped (a plain `dotnet test` does not run them by accident), and only the version parsing tests, which need no connection, are left.
 
-| 環境變數           | 預設                    | 說明                                                                                                                     |
-| ------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `GATEWAY_API_KEY`  | （無）                  | gateway 的 API key（`Bearer`）。**沒設 = skip**                                                                          |
-| `GATEWAY_BASE_URL` | `http://localhost:5199` | 打哪台 gateway。本機先用預設，CI 指到部署目標                                                                            |
-| `TEAMS_E2E_CHAT`   | 自測空群                | round-trip 發話的對話；預設只有自己的群，不吵到真群。要先在 gateway 上訂閱（`PUT /admin/subscriptions`），不然收不到推播 |
+| Environment variable | Default                 | Description                                                                                                                                                                                          |
+| -------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_API_KEY`    | (none)                  | The gateway's API key (`Bearer`). **Not set = skip**                                                                                                                                                 |
+| `GATEWAY_BASE_URL`   | `http://localhost:5199` | Which gateway to call. Locally use the default; CI points it at the deployment                                                                                                                       |
+| `TEAMS_E2E_CHAT`     | An empty test chat      | The chat for the send round trip. By default a chat with nobody else in it, so that no real chat is disturbed. Subscribe to it on the gateway first (`PUT /admin/subscriptions`), or no push arrives |
 
 ```
 GATEWAY_API_KEY=tgw_xxx dotnet test --project tests/TeamsGateway.Gateway.E2E/TeamsGateway.Gateway.E2E.csproj
 ```
 
-## 驗什麼
+## What it checks
 
-- **列對話** — 成功就隱含證明 skypetoken 換發（打得到 chatsvc）、讀路徑、回傳形狀還能反序列化進 `TeamsGateway.Contracts`（Teams 改 schema 會在這爆）。
-- **推播 + 發話 → 讀回** — 先連上 `/v1/events`（SSE），發一則帶唯一標記的訊息到自測群，10 秒內要從 SSE 收到它，再從 Teams 讀回同一則。輪詢會把 10 秒內的新訊息留給 Trouter，所以這段時間內收到就是 Trouter 推的；Trouter 壞了、只剩輪詢在補，這裡會失敗。
-- **發話的選填欄位**（ADR 0012）— 先發一則 `html` 加自訂 16 碼 `clientMessageId`，再用 `replyToId` 發一則引用它的回覆：回應的 `messageId` 就是推回來那則的 id，`clientMessageId` 原樣推回、讀回，HTML 標籤還在，引用回覆的 `qtdMsgs` 被 Teams 驗成 `Valid`（真的當成回覆）。每次多發兩則到自測群。
-- **改、刪自己發的**（ADR 0013）— 發一則再 `PUT` 改掉：推回來是同一個 id 的編輯、`clientMessageId` 還在；引用回覆改的時候再帶 `replyToId`，引用還在、仍是 `Valid`；兩則都 `DELETE`，推回來是刪除；刪掉的再改是 409、沒有的是 404。每次多發兩則到自測群，最後都刪掉。
+- **List chats**: success implies that the skypetoken exchange works (chatsvc can be reached), that the read path works, and that the response still deserializes into `TeamsGateway.Contracts` (if Teams changes its schema, it blows up here).
+- **Push + send → read back**: first connects to `/v1/events` (SSE), sends a message with a unique marker to the test chat, has to receive it over SSE within 10 seconds, and then reads the same message back from Teams. Polling leaves new messages of the last 10 seconds to Trouter, so what arrives in that time was pushed by Trouter. If Trouter is broken and only polling fills in, this fails.
+- **Optional fields when sending** (ADR 0012): first sends an `html` message with a 16-digit `clientMessageId` of its own, then a reply that quotes it with `replyToId`. The `messageId` in the response is the id of the message that is pushed back, `clientMessageId` comes back unchanged in the push and when read, the HTML tags are still there, and Teams validates the quoted reply's `qtdMsgs` as `Valid` (really treated as a reply). Each run sends two more messages to the test chat.
+- **Edit and delete its own messages** (ADR 0013): sends a message, then changes it with `PUT`: what is pushed back is an edit with the same id, and `clientMessageId` is still there. When a quoted reply is edited with `replyToId` again, the quote is still there and still `Valid`. Both are then `DELETE`d, and what is pushed back is a deletion. Editing a deleted one is 409, one that does not exist is 404. Each run sends two more messages to the test chat and deletes them at the end.
 
-## 寫新的 E2E
+## Writing a new E2E test
 
-要不要跑寫在 attribute 上，看測試就知道：
+Whether a test runs is written in its attributes, so the test itself shows it:
 
 ```csharp
-[LiveFact]                                  // 沒設 GATEWAY_API_KEY 就 skip
-[LiveFact, MinGatewayVersion("0.7.0")]      // 目標 gateway 的 /version 比 0.7.0 舊也 skip
+[LiveFact]                                  // skipped without GATEWAY_API_KEY
+[LiveFact, MinGatewayVersion("0.7.0")]      // also skipped when the target gateway's /version is older than 0.7.0
 ```
 
-- `[LiveFact]` 取代 `[Fact]`：打真的 gateway、會在 Teams 發訊息的都用它，一般 `dotnet test` 才不會誤打。
-- `[MinGatewayVersion("<版本>")]` 給新功能用：功能合併了、部署端還沒換版時，每天的 canary 不會因為舊版沒有這個功能而紅。本機 build（`0.0.0-dev+…`）一律會跑；讀不到版本（連不上、看不懂）也照跑，讓真正的錯誤露出來。出版的版本號比門檻小的話，記得把門檻改成實際出版的那一版。
+- `[LiveFact]` replaces `[Fact]`: use it for everything that calls a real gateway and sends messages in Teams, so that a plain `dotnet test` does not do so by accident.
+- `[MinGatewayVersion("<version>")]` is for new features: when a feature is merged but not deployed yet, the daily canary does not go red because the old version lacks it. A local build (`0.0.0-dev+…`) always runs. A version that cannot be read (no connection, not understood) runs too, so that the real error shows. If the released version turns out lower than the threshold, remember to change the threshold to the version that was actually released.
 
-形狀斷言共用 `packages/TeamsGateway.Contracts` 的 wire DTO：契約只有一份 source of truth，Teams 真的變了就一定被我們看到。
+Assertions about shape share the wire DTOs in `packages/TeamsGateway.Contracts`: the contract has a single source of truth, so a real change in Teams is sure to be seen.
 
-## 排程
+## Schedule
 
-`.github/workflows/canary.yml` 每天打一次部署端，設定與 secret 見 [workflow 說明](../../.github/workflows/README.md#canary)。canary 打的是**我們自己的 gateway**，runner 上不放 Teams cookie（cookie 只待在 gateway 主機）。失敗才告警。
+`.github/workflows/canary.yml` runs against the deployment once a day; its settings and secrets are in the [workflow README](../../.github/workflows/README.md#canary). The canary calls **our own gateway**, and there are no Teams cookies on the runner (they stay on the gateway's host). It only alerts on failure.

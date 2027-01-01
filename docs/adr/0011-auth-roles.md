@@ -1,38 +1,38 @@
-# ADR 0011：認證與授權分開，角色決定能用哪些端點；接上 Cloudflare Access
+# ADR 0011: Separate authentication from authorization, roles decide which endpoints can be used; connect Cloudflare Access
 
-## 決定
+## Decision
 
-- **認證（是誰）**：ASP.NET Core 的 authentication，三個 scheme，各自只認自己的 header。預設 scheme 看請求帶了哪種 header
-  轉給對應的那個（`Cf-Access-Jwt-Assertion` → `X-Admin-Token` → 其他都給 `ApiKey`），一個請求只有一種身分、只認證一次：
+- **Authentication (who it is)**: ASP.NET Core's authentication with three schemes, each accepting only its own header. The default scheme looks at which header the request carries
+  and forwards to the matching one (`Cf-Access-Jwt-Assertion` → `X-Admin-Token` → everything else to `ApiKey`). A request has only one identity and is authenticated only once:
 
-  | scheme             | 看什麼                                                                      | 產生的身分                  |
-  | ------------------ | --------------------------------------------------------------------------- | --------------------------- |
-  | `ApiKey`           | `Authorization: Bearer tgw_…` 或 `X-Api-Key`                                | key 的 id、名稱，角色 `api` |
-  | `AdminToken`       | `X-Admin-Token` 等於 `Gateway:AdminToken`（沒設就關閉）                     | 角色 `admin`                |
-  | `CloudflareAccess` | `Cf-Access-Jwt-Assertion`（`Gateway:CloudflareAccess:Issuer` 沒設就不註冊） | `email`，不給角色           |
+  | scheme             | Looks at                                                                                     | Resulting identity                |
+  | ------------------ | -------------------------------------------------------------------------------------------- | --------------------------------- |
+  | `ApiKey`           | `Authorization: Bearer tgw_…` or `X-Api-Key`                                                 | The key's id and name, role `api` |
+  | `AdminToken`       | `X-Admin-Token` equals `Gateway:AdminToken` (off when that is not set)                       | Role `admin`                      |
+  | `CloudflareAccess` | `Cf-Access-Jwt-Assertion` (not registered when `Gateway:CloudflareAccess:Issuer` is not set) | `email`, no role given            |
 
-- **這個請求的使用者**：認證完由一層 middleware 填進 scoped 的 `CurrentUser`，授權 handler 與端點都注入它。
-- **授權（能做什麼）**：端點只要求角色（`RequireAuthorization("admin")`、`RequireAuthorization("api")`），不管身分是哪個 scheme 來的。沒有身分 401，有身分但沒有那個角色 403。
-- **角色從哪來**：scheme 直接給的（API key、admin token）就用；只有 email 的身分，在端點要求的角色它還沒有時，才問 `IRoleDirectory`（現在是 `Gateway:SuperAdmins` 的 email → `admin`）。這一步在 authorization handler 裡、經過 `CurrentUser`，同一個請求只問一次。
-- `Gateway:SuperAdmins` 跟登入方式無關：Cloudflare Access（之後接其他 OIDC 也一樣）只負責確認是誰。
-- Cloudflare Access 的 JWT 用 JwtBearer 驗：只讀 `Cf-Access-Jwt-Assertion`；驗簽章、issuer、audience、期限；公鑰從 `{Issuer}/cdn-cgi/access/certs` 抓，交給 JwtBearer 的 ConfigurationManager 快取（每小時更新，遇到不認得的 kid 提早重抓、最多每分鐘一次）。設了 `Issuer` 就必須設 `Audience`，缺了 gateway 起不來。
-- `/admin` 不再只能在部署環境內部打：放在 Cloudflare Access 後面，用 super admin 的身分就能從外面用。admin token 保留給內部（bootstrap）用。
-- 修正 README「`/admin` 不要對外」。
+- **The user of this request**: after authentication, a middleware fills in the scoped `CurrentUser`, which the authorization handler and the endpoints all inject.
+- **Authorization (what it may do)**: an endpoint only requires a role (`RequireAuthorization("admin")`, `RequireAuthorization("api")`), whichever scheme the identity comes from. No identity is 401; an identity without the role is 403.
+- **Where roles come from**: what a scheme gives directly (API key, admin token) is used as it is. For an identity with only an email, `IRoleDirectory` is asked only when it does not have the role the endpoint requires yet (for now: an email in `Gateway:SuperAdmins` → `admin`). This step is in the authorization handler and goes through `CurrentUser`, and is asked only once per request.
+- `Gateway:SuperAdmins` is independent of how someone signs in: Cloudflare Access (and the same for another OIDC later) is only responsible for establishing who it is.
+- Cloudflare Access' JWT is verified with JwtBearer: it only reads `Cf-Access-Jwt-Assertion`; verifies the signature, issuer, audience, and expiry; fetches the public keys from `{Issuer}/cdn-cgi/access/certs` and leaves caching them to JwtBearer's ConfigurationManager (refreshed every hour; an unknown kid fetches them again early, at most once a minute). Once `Issuer` is set, `Audience` must be set too; without it the gateway does not start.
+- `/admin` no longer has to be called from inside the deployment only: behind Cloudflare Access, it can be used from outside with a super admin's identity. The admin token is kept for internal use (bootstrap).
+- Corrects "Do not expose `/admin`" in the README.
 
-## 背景
+## Background
 
-- `/admin` 能建 API key、匯入登入 cookie，等於整個 Teams 帳號，原本只能在部署環境內部打。
-- 只靠 Cloudflare Access 的 policy 擋（只放自己的 email）也能用，但授權就散在 Cloudflare 的設定裡：gateway 看不到是誰，Access 的 policy 被改寬了 gateway 也不知道。讓 Cloudflare 只負責認證、名單跟著 gateway 的設定走，換 IdP 也不用動授權。
-- 角色不在 `IClaimsTransformation` 裡加：它對每個認證過的請求都跑，名單之後放 DB 的話，只需要 `api` 的請求也會多查一次。放在 authorization handler，只有端點要求、身分又還沒有那個角色時才查。
-- 不驗 audience 的話，同一個 Zero Trust team 底下任何 Access app 簽出來的 JWT 都會被接受，所以 audience 必填。
-- 原本 `/v1` 用 endpoint filter、`/mcp` 用 middleware、`/admin` 用另一個 filter，各驗各的；統一成 scheme + 角色後，加一種登入方式只是多一個 scheme。
+- `/admin` can create API keys and import login cookies, which is as good as the whole Teams account, so at first it could only be called from inside the deployment.
+- Relying on Cloudflare Access' policy alone (allowing only your own email) would work too, but then authorization is scattered in Cloudflare's settings: the gateway does not see who it is, and does not know when the Access policy has been widened. With Cloudflare only responsible for authentication and the list going with the gateway's settings, changing the IdP does not touch authorization either.
+- Roles are not added in `IClaimsTransformation`: it runs for every authenticated request, so if the list moves to the DB later, requests that only need `api` would do an extra lookup too. In the authorization handler, it is only looked up when the endpoint requires a role the identity does not have yet.
+- Without verifying the audience, a JWT signed for any Access app in the same Zero Trust team would be accepted, so the audience is required.
+- Before, `/v1` used an endpoint filter, `/mcp` a middleware, and `/admin` another filter, each verifying its own. Unified as schemes + roles, another way to sign in is just one more scheme.
 
-## 代價與注意
+## Costs and caveats
 
-- 一個請求只認一種身分：同時帶 JWT 和 API key 的，只看 JWT。本來就不該同時帶兩種。
-- 認證在授權之前、對每個請求都跑：帶著 API key 打公開端點（例如 `/health`）也會查一次 key。
-- 兩條 admin 路都沒設定時，`/admin` 回 401（以前是 503「已停用」）：沒有 scheme 能給出 admin 身分。
-- 授權在 routing 之後：content type 不對的請求（例如 `/mcp` 送非 JSON）在挑 endpoint 時就回 415，輪不到 401。
-- webhook 掛在建立它的 API key 底下，所以只有 API key 的身分能登記；其他拿到 `api` 的身分（目前沒有）登記會被拒。
-- gateway 只驗 JWT 本身：除了經過 Cloudflare 之外不要有別的對外入口，不然拿到一張有效 JWT 的人可以繞過 Access 重放到它過期。
-- 只認 Cloudflare Access 的格式（header 與 certs 路徑）。之後接其他 IdP，多一個 scheme（例如標準的 OIDC JwtBearer）就好，角色與名單不用動。
+- A request has only one identity: with both a JWT and an API key, only the JWT counts. They were never meant to be sent together.
+- Authentication comes before authorization and runs for every request: calling a public endpoint (such as `/health`) with an API key looks the key up too.
+- When neither way to be admin is set, `/admin` returns 401 (it used to be 503 "disabled"): no scheme can give an admin identity.
+- Authorization comes after routing: a request with the wrong content type (for example sending something other than JSON to `/mcp`) already gets a 415 when the endpoint is picked, before a 401 could come up.
+- A webhook belongs to the API key that created it, so only the identity of an API key can register one; another identity with `api` (there is none for now) would be refused.
+- The gateway only verifies the JWT itself: let there be no way in from outside other than through Cloudflare. Otherwise someone who gets hold of a valid JWT can go around Access and replay it until it expires.
+- It only accepts Cloudflare Access' format (the header and the certs path). Connecting another IdP later takes one more scheme (for example a standard OIDC JwtBearer), and the roles and the list do not change.

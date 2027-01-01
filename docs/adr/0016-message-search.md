@@ -1,23 +1,23 @@
-# ADR 0016：歷史搜尋用資料庫的子字串比對，不建索引
+# ADR 0016: Message search uses substring matching in the database, without an index
 
-## 決定
+## Decision
 
-- 在 gateway 存下來的訊息裡搜尋：`GET /v1/messages/search` 與 MCP `search_messages`。空白分開的詞全部要出現，新的在前，用訊息 id 往舊翻頁。
-- `MessageEvents` 加一欄 `SearchText`：讀的人看得到的純文字加附件檔名，不含 HTML 標籤與引用；全形英數轉半形、英文轉小寫、空白併成一個。查詢的詞用同一套規則處理，再做子字串比對（SQLite `instr`、Postgres 由 EF 翻譯），兩種資料庫結果一樣。
-- 不建全文或 trigram 索引，照主鍵由新往舊掃，湊滿一頁就停。
-- 收到、編輯訊息時一起算好存進去。加欄位之前存的由 `SearchTextBackfillService` 啟動後在背景補：要解析 HTML，SQL 算不出來，不放在 migration 裡。
-- 一次最多 20 個詞。每個詞是查詢的一層條件，EF 用遞迴處理：實測 400 個就 stack overflow，catch 不到，整個 gateway 跟著結束。
-- 只找目前版本，不找編輯前的舊版本；刪掉的不列。
+- Search the messages the gateway has stored: `GET /v1/messages/search` and MCP `search_messages`. All the words, separated by spaces, have to occur; newest first; page back by message id.
+- `MessageEvents` gains a column `SearchText`: the plain text a reader sees plus attachment names, without HTML tags and quotes; full-width letters and digits become half-width, English becomes lowercase, and whitespace is collapsed into one. The words of a query go through the same rules and are then matched as substrings (SQLite `instr`; translated by EF for Postgres), so both databases give the same results.
+- No full-text or trigram index: scan by primary key from new to old, and stop when a page is full.
+- It is computed and stored together when a message is received or edited. For what was stored before the column was added, `SearchTextBackfillService` fills it in in the background after startup: it has to parse HTML, which SQL cannot do, so it is not in the migration.
+- At most 20 words at a time. Each word is one more level of condition in the query, and EF handles them recursively: when tried, 400 caused a stack overflow, which cannot be caught, and the whole gateway ended with it.
+- It only searches current versions, not the old versions from before an edit; deleted ones are not listed.
 
-## 背景
+## Background
 
-- 訊息與編輯歷史一直都有存，但除了查單則的編輯歷史，沒有地方讀得到。MCP 讀訊息是即時問 Teams，只能照時間翻，agent 要找「之前誰講過什麼」得一頁頁讀。
-- 中文不斷詞，常找的又是兩個字的詞。`pg_trgm`（ADR 0008 提過）與 SQLite FTS5 的 trigram 都要三個字才用得上索引，兩個字的一樣整個掃；要多裝 extension、兩種資料庫各寫一套，換不到東西。
-- 量過直接掃：SQLite 20 萬則、每則 40 字加 1.8 KB 原始 JSON，找不到（要掃完整張表）約 120 ms。個人帳號訂閱的對話離這個量還很遠。
+- Messages and their edit history have always been stored, but apart from looking up the edit history of a single message, nothing could read them. Reading messages over MCP asks Teams live and can only page by time, so an agent looking for "who said what before" had to read page by page.
+- Chinese is not split into words, and what people look for is often a word of two characters. `pg_trgm` (mentioned in ADR 0008) and SQLite FTS5's trigram both need three characters before they can use the index, and two characters scan everything just the same. Installing another extension and writing one version for each database would buy nothing.
+- A direct scan was measured: in SQLite with 200,000 messages, each with 40 characters plus 1.8 KB of original JSON, finding nothing (which scans the whole table) takes about 120 ms. The chats a personal account subscribes to are still far from that amount.
 
-## 代價與注意
+## Costs and caveats
 
-- 時間跟訊息數成正比。慢到有感覺時再加索引（或先用時間、對話縮小範圍），API 不用變。
-- 只涵蓋訂閱中的對話、訂閱時回補的那段之後的訊息。更早的要用 `GET /v1/chats/{id}/messages` 翻。
-- 升級後第一次啟動，舊訊息補完之前可能找不到。
-- 改了正規化的規則，存著的要重算：把 `SearchText` 清成 null，重啟就會重補。
+- The time is proportional to the number of messages. Add an index when it becomes noticeably slow (or narrow it down by time or chat first); the API does not have to change.
+- It only covers subscribed chats, and messages since the stretch backfilled when subscribing. For earlier ones, page with `GET /v1/chats/{id}/messages`.
+- At the first start after the upgrade, old messages may not be found until they have all been filled in.
+- When the normalization rules change, what is stored has to be computed again: clear `SearchText` to null, and a restart fills it in again.

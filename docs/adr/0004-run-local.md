@@ -1,25 +1,25 @@
-# ADR 0004：先跑在本機（不容器化、不對外）
+# ADR 0004: Run locally first (no container, not exposed)
 
-> 已被 ADR 0007 取代：本機只當開發環境、用 Aspire 跑，不再用 launchd 常駐（`ops/` 已移除）。
+> Superseded by ADR 0007: the local machine is for development only and runs with Aspire, no longer kept running by launchd (`ops/` has been removed).
 
-## 決定
+## Decision
 
-gateway 先以 macOS LaunchAgent 跑在本機 `localhost`，**不**裝 Docker、**不**開對外網域 / tunnel。客戶端與 skills 同一台機器，走 `127.0.0.1` 連。
+The gateway first runs on the local `localhost` as a macOS LaunchAgent, **without** installing Docker and **without** opening a public domain / tunnel. Clients and skills are on the same machine and connect through `127.0.0.1`.
 
-## 背景
+## Background
 
-原本考慮容器化 + Cloudflare Tunnel 對外。但盤點後：
+The original idea was a container + Cloudflare Tunnel. But after taking stock:
 
-- 目前要接 gateway 的（客戶端、skills）都在同一台 Mac，沒有對外連線需求。
-- 只為了掛著而在本機開 Docker，反而更吃資源（跟一開始「別吃幾百 MB」的初衷相反）。
+- Everything that connects to the gateway for now (clients, skills) is on the same Mac, and nothing needs to connect from outside.
+- Running Docker locally just to keep it up would use more resources, not fewer (the opposite of the original wish not to "take hundreds of MB").
 
-所以先用最輕的方式：發佈後用 launchd 跑 DLL（約 150–170MB RSS）。
+So it starts with the lightest way: publish, and have launchd run the DLL (about 150–170MB RSS).
 
-## 之後要對外時
+## When it has to be exposed later
 
-Docker 化 + Cloudflare Tunnel（或搬雲）再做。屆時：gateway 已經是純 HTTP 服務、資料都在 `.data/`（掛 volume 即可）、認證有 API key / admin token，容器化不需要改 code。那條路留著，不急。
+Do Docker + Cloudflare Tunnel (or move to the cloud) then. By that time the gateway is already a pure HTTP service, all its data is in `.data/` (mounting a volume is enough), and authentication has API keys / the admin token, so containerizing needs no code change. That road stays open; there is no hurry.
 
-## 操作
+## Operation
 
-`ops/service.sh install | bootstrap <cookies.json> | key <name> | restart | status | logs | uninstall`。
-資料（cookie / token / SQLite）在 repo `.data/`；admin token 在 `.env`（都 gitignored）。
+`ops/service.sh install | bootstrap <cookies.json> | key <name> | restart | status | logs | uninstall`.
+The data (cookies / tokens / SQLite) is in `.data/` in the repository; the admin token is in `.env` (both gitignored).

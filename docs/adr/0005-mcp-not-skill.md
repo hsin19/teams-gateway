@@ -1,24 +1,24 @@
-# ADR 0005：agent 介面用 MCP，不用 skill
+# ADR 0005: MCP as the agent interface, not a skill
 
-## 決定
+## Decision
 
-gateway 原生開一個 MCP server（`/mcp`，Streamable HTTP），把讀 / 發開成 MCP tool。**不**另外出 Claude skill。
+The gateway runs an MCP server of its own (`/mcp`, Streamable HTTP) and offers reading / sending as MCP tools. There is **no** separate Claude skill.
 
-## 為什麼
+## Why
 
-- **這些操作是純 function，沒有需要 LLM 介入的流程。** skill 的價值在於「帶著 LLM 走一套方法／判斷」；list / read / send 沒有這種東西，連「用群名找對話」都在 gateway 端解析成 function。這種東西本來就該是 typed function，skill 的指引開銷幾乎是零。
-- **MCP 是跨家標準。** 任何 MCP client（Claude Code、Claude Desktop、Cursor、其他 agent）都能接；不綁單一家。
-- **掛在 core 最省。** 官方 `ModelContextProtocol.AspNetCore`（v2）在同一個 ASP.NET 服務上開 `/mcp`，tool 直接重用 `ChatsvcClient`——同一個服務、同一把 API key，同時 MCP + REST + SSE，不用多一支 script 維護。
+- **These operations are pure functions, with no process that needs an LLM to step in.** A skill is worth having for "taking an LLM through a method / judgement"; list / read / send have nothing like that, and even "find a chat by its name" is resolved on the gateway's side as a function. Such things should be typed functions in the first place, and the guidance a skill adds would buy almost nothing.
+- **MCP is a standard across vendors.** Any MCP client (Claude Code, Claude Desktop, Cursor, other agents) can connect; it is not tied to one.
+- **Attaching it to the core is the cheapest.** The official `ModelContextProtocol.AspNetCore` (v2) opens `/mcp` on the same ASP.NET service, and the tools reuse `ChatsvcClient` directly: the same service and the same API key offer MCP + REST + SSE at once, without another script to maintain.
 
-## 分工
+## Who uses which
 
-| 介面                 | 給誰                                                                        | 性質                                                                                                                                         |
-| -------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **MCP `/mcp`**       | agent（Claude Code / Desktop / Cursor…）                                    | 請求／回應的 tool：list_chats / read_messages / send_message（後來加了 get_attachments，輸出改成給 LLM 讀的 log 式純文字，見 `docs/mcp.md`） |
-| **REST `/v1` + SSE** | 程式、常駐訂閱（背景常駐的即時監控）、Python client（後來刪了，直接打 API） | 含 SSE 長連線即時事件                                                                                                                        |
+| Interface            | For                                                                                                                                   | Nature                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **MCP `/mcp`**       | Agents (Claude Code / Desktop / Cursor…)                                                                                              | Request / response tools: list_chats / read_messages / send_message (later get_attachments was added, and the output became log-style plain text for an LLM to read, see `docs/mcp.md`) |
+| **REST `/v1` + SSE** | Programs, long-running subscribers (real-time monitoring in the background), the Python client (deleted later; call the API directly) | Includes real-time events over a long-lived SSE connection                                                                                                                              |
 
-MCP 不取代 SSE：即時長連線訂閱還是走 SSE + Python client（後來刪了，直接連 SSE）。
+MCP does not replace SSE: a long-lived real-time subscription still uses SSE + the Python client (deleted later; connect to SSE directly).
 
-## 認證
+## Authentication
 
-`/mcp` 跟 `/v1` 一樣要 API key（MCP client 以 `Authorization: Bearer tgw_...` header 帶）。gateway 用 middleware 重用 `ApiKeyService` 驗。
+`/mcp` needs an API key just like `/v1` (an MCP client sends it in the `Authorization: Bearer tgw_...` header). The gateway reuses `ApiKeyService` in a middleware to verify it.

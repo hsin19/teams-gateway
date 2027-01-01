@@ -1,20 +1,20 @@
-# 服務內部的分層
+# Layers inside a service
 
-服務底下的第一層資料夾各屬於一層，只能往下依賴；同一層的資料夾互不依賴。
+Each top-level folder of a service belongs to one layer and may only depend on layers below it. Folders in the same layer do not depend on each other.
 
-| 層   | 負責什麼                                             | 可以依賴         |
-| ---- | ---------------------------------------------------- | ---------------- |
-| 入口 | 接外面進來的請求，轉成內部的呼叫                     | 流程、元件、資料 |
-| 流程 | 把元件串起來做完一件事，包括背景服務和它們共用的狀態 | 元件、資料       |
-| 元件 | 只管一件事：接一個外部系統，或提供一種功能           | 資料             |
-| 資料 | 資料庫                                               | 無               |
+| Layer      | Responsible for                                                                                | May depend on           |
+| ---------- | ---------------------------------------------------------------------------------------------- | ----------------------- |
+| Entry      | Takes requests from outside and turns them into calls inside                                   | Flows, components, data |
+| Flows      | Joins components to get one thing done, including background services and the state they share | Components, data        |
+| Components | Each minds one thing: connects one external system, or offers one capability                   | Data                    |
+| Data       | The database                                                                                   | Nothing                 |
 
-根目錄不屬於任何一層，只放組裝（註冊服務、對應端點，什麼都能依賴）和設定（每一層都能用，自己不依賴任何資料夾）。
+The root folder belongs to no layer. It only holds the composition (registering services and mapping endpoints, which may depend on anything) and the options (every layer may use them, and they depend on no folder).
 
-哪個資料夾屬於哪一層定義在 [`SourceConventionTests.cs`](../tests/TeamsGateway.RepoTests/SourceConventionTests.cs)，違反時 `task check` 會失敗。沒列到的都當成元件，所以新資料夾一開始就是最嚴的。
+Which folder belongs to which layer is defined in [`SourceConventionTests.cs`](../tests/TeamsGateway.RepoTests/SourceConventionTests.cs), and breaking it fails `task check`. A folder that is not listed counts as a component, so a new folder starts out under the strictest rule.
 
-## 為什麼
+## Why
 
-- **元件不知道誰在用它**，才能單獨測試、單獨換掉。兩個元件要合作，寫在流程裡；元件需要上層的東西，由呼叫端當參數傳進來，或元件定義介面、讓上層實作。
-- **根目錄不放邏輯**：子 namespace 用上層的型別不必寫 `using`，元件反過來依賴它時，檢查看不到。
-- **不開 `Models/` 這種共用資料夾**：型別跟著擁有它的資料夾放。什麼都能放、誰都能用的地方，把型別搬進去就繞過分層了。對外的 DTO 在 `packages/TeamsGateway.Contracts`。
+- **A component does not know who uses it**, so it can be tested and replaced on its own. Two components that have to work together do so in a flow. When a component needs something from a layer above, the caller passes it in as a parameter, or the component defines an interface that the upper layer implements.
+- **No logic in the root folder**: a child namespace uses the types of its parent without a `using`, so the check could not see a component depending on it.
+- **No shared folder such as `Models/`**: a type lives in the folder that owns it. In a place that takes anything and is open to everyone, moving a type there would be enough to get around the layers. Public DTOs are in `packages/TeamsGateway.Contracts`.
