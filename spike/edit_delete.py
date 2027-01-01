@@ -2,22 +2,23 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：Slack 上編輯 / 刪除已送出的那則，同步到 Teams 會用到的 chatsvc 行為。只發到只有自己的測試群組。
+"""Spike: the chatsvc behavior needed to sync an edit / deletion in Slack of a sent message to Teams.
+Only sends to a test group with no one else in it.
 
-    uv run http_refresh.py                # 先換 skypetoken
-    uv run edit_delete.py [<thread id>]   # 沒給就用 .local/state.json 的 test_thread
+    uv run http_refresh.py                # get a skypetoken first
+    uv run edit_delete.py [<thread id>]   # defaults to test_thread in .local/state.json
 
-一邊連 Trouter 收推播，一邊依序：
-  E1  Text 發一則，PUT 改成另一段 Text
-  E2  RichText/Html 發一則，PUT 改成另一段 HTML
-  Q1  引用 E1 的回覆，PUT 時重帶 blockquote + qtdMsgs
-  Q2  引用 E1 的回覆，PUT 只給新文字（不帶引用）
-  D1  發一則，DELETE（不帶參數）
-  D2  發一則，DELETE ?behavior=softDelete
-  E3  Text 發一則，PUT 成 RichText/Html、不帶 clientmessageid 與 imdisplayname
-  D3  發一則、刪掉，再 PUT（刪掉的能不能改）、再 DELETE 一次
-  另外 PUT / DELETE 一個不存在的 id
-最後印出 PUT / DELETE 的回應、推播、讀回來三邊各看到什麼。
+Connects to Trouter to receive pushes and meanwhile does, in order:
+  E1  send a Text message, PUT another Text
+  E2  send a RichText/Html message, PUT other HTML
+  Q1  a reply that quotes E1, PUT with blockquote + qtdMsgs again
+  Q2  a reply that quotes E1, PUT only the new text (without the quote)
+  D1  send a message, DELETE (without parameters)
+  D2  send a message, DELETE ?behavior=softDelete
+  E3  send a Text message, PUT it as RichText/Html without clientmessageid and imdisplayname
+  D3  send a message and delete it, then PUT (can a deleted one be edited?), then DELETE again
+  also PUT / DELETE an id that doesn't exist
+At the end it prints what the PUT / DELETE responses, the pushes and reading back each show.
 """
 
 import asyncio
@@ -48,7 +49,7 @@ def only_me() -> None:
     r.raise_for_status()
     members = [m.get("id") for m in r.json().get("members", [])]
     if members != [me]:
-        raise SystemExit(f"測試群組的成員不是只有自己（{len(members)} 人），不發")
+        raise SystemExit(f"The test group has others in it ({len(members)} members), not sending")
     print("test thread ok: only me,", r.json().get("properties", {}).get("topic"))
 
 
@@ -231,7 +232,7 @@ async def main() -> None:
     ready, stop = asyncio.Event(), asyncio.Event()
     watcher = asyncio.create_task(watch(pushes, ready, stop))
     await asyncio.wait_for(ready.wait(), timeout=30)
-    await asyncio.sleep(3)  # 註冊生效
+    await asyncio.sleep(3)  # for the registration to take effect
     ids = await asyncio.to_thread(experiments)
     await asyncio.sleep(10)
     stop.set()

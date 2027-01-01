@@ -3,7 +3,7 @@ using System.Text;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>依序吐出給定的訊息（每則可再切成多段），吐完就回 Close；記下送出去的文字。</summary>
+/// <summary>Gives out the given messages in order (each can be split into fragments) and then Close; records the text sent.</summary>
 internal sealed class FakeWebSocket : WebSocket
 {
     private readonly Queue<(byte[] Bytes, bool End)> _fragments = new();
@@ -11,11 +11,11 @@ internal sealed class FakeWebSocket : WebSocket
 
     public List<string> Sent { get; } = [];
 
-    /// <summary>每則訊息一段。</summary>
+    /// <summary>One fragment per message.</summary>
     public static FakeWebSocket WithMessages(params string[] messages) =>
         WithFragments(messages.Select(m => new[] { Encoding.UTF8.GetBytes(m) }).ToArray());
 
-    /// <summary>每則訊息由給定的片段組成（最後一段標 EndOfMessage）。</summary>
+    /// <summary>Each message is made of the given fragments (the last one is marked EndOfMessage).</summary>
     public static FakeWebSocket WithFragments(params byte[][][] messages)
     {
         var ws = new FakeWebSocket();

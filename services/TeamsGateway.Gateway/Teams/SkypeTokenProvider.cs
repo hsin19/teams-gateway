@@ -8,22 +8,26 @@ using static TeamsGateway.Gateway.Teams.TeamsAuthConstants;
 
 namespace TeamsGateway.Gateway.Teams;
 
-/// <summary>一筆存下來的登入 cookie（來自瀏覽器 profile 匯出）。只需要這幾個欄位。</summary>
+/// <summary>A stored login cookie (exported from a browser profile). Only these fields are needed.</summary>
 public sealed record LoginCookie(string Name, string Value, string Domain, string? Path);
 
 /// <summary>
-/// skypetoken（chatsvc / Trouter 用）與一起換到的 MT token（<c>api/mt</c> 端點用，例如用帳號查人名）。
-/// 兩顆都約 8 小時；<see cref="ExpiresAt"/> 取兩者較早的，一起換。
+/// The skypetoken (for chatsvc / Trouter) and the MT token that comes with it (for the <c>api/mt</c> endpoints, such as
+/// finding a name by account).
+/// Both last about 8 hours; <see cref="ExpiresAt"/> is the earlier of the two, and they are renewed together.
 /// </summary>
 public sealed record SkypeToken(string Token, string SkypeId, DateTimeOffset ExpiresAt, string? MtToken = null)
 {
-    /// <summary>帳號自己的 MRI：經這個帳號發的訊息推回來時，<c>from</c> 就是它。</summary>
+    /// <summary>
+    /// The account's own MRI: when a message sent by this account is pushed back, its <c>from</c> is this.
+    /// </summary>
     public string Mri => $"8:{SkypeId}";
 }
 
 /// <summary>
-/// 用登入 cookie 經純 HTTP 換到 skypetoken，並快取到快過期才重換。整個流程不需要瀏覽器。
-/// 對應 spike/FINDINGS.md「Token（純 HTTP）」一節。
+/// Exchanges the login cookies for a skypetoken over pure HTTP, and caches it until it is about to expire. No browser
+/// is needed at any point.
+/// See spike/FINDINGS.md, "Token (pure HTTP)".
 /// </summary>
 public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTokenProvider> logger)
 {
@@ -34,12 +38,16 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
 
     public SkypeToken? Current { get => _cached; internal set => _cached = value; }
 
-    // Teams 認證健康：給 /v1/status，讓 relay 偵測 cookie 失效並告警
+    // The health of the Teams authentication: for /v1/status, so the relay notices that the cookies have expired and
+    // alerts.
     public DateTimeOffset? LastSuccessAt { get; private set; }
     public DateTimeOffset? LastFailureAt { get; private set; }
     public string? LastError { get; private set; }
 
-    /// <summary>最近一次換 token 的結果是成功（且之後沒再失敗）。從沒換過 = 尚未 bootstrap，也視為不健康。</summary>
+    /// <summary>
+    /// The latest exchange for a token succeeded (and none has failed since). Never exchanged = not bootstrapped yet,
+    /// which also counts as unhealthy.
+    /// </summary>
     public bool Healthy => LastSuccessAt is { } success && (LastFailureAt is not { } failure || success >= failure);
 
     public async Task<SkypeToken> GetAsync(CancellationToken ct = default)
@@ -63,8 +71,10 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
     }
 
     /// <summary>
-    /// 強制重換（例如打 chatsvc 收到 401 時）。帶上被拒的 <paramref name="rejectedToken"/>：好幾個請求同時 401 時，
-    /// 等鎖期間別人已經換到新的就直接用，不會每個都重跑一次登入流程（連打 login.microsoftonline.com 會被限流）。
+    /// Forces a new token (for example when chatsvc returns 401). Pass the <paramref name="rejectedToken"/>: when
+    /// several requests get a 401 at once and another one has got a new token while this one waited for the lock, that
+    /// one is used, instead of each running the whole login again (many requests in a row to login.microsoftonline.com
+    /// get throttled).
     /// </summary>
     public async Task<SkypeToken> RefreshAsync(string? rejectedToken = null, CancellationToken ct = default)
     {
@@ -83,11 +93,14 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
         }
     }
 
-    /// <summary>快取的 token 不是被拒的那個、而且還沒快過期 → 別人剛換過，不用再換。沒指定被拒的（admin 強制換）一律重換。</summary>
+    /// <summary>
+    /// The cached token is not the rejected one and is not about to expire → someone else has just renewed it, no need
+    /// to do it again. Without a rejected token (an admin forcing it) it is always renewed.
+    /// </summary>
     internal static bool CanReuse(SkypeToken? cached, string? rejectedToken, DateTimeOffset now) =>
         rejectedToken is not null && cached is { } c && c.Token != rejectedToken && c.ExpiresAt - RefreshSkew > now;
 
-    /// <summary>包住 <see cref="MintAsync"/>，記下成功 / 失敗時間給健康狀態用。</summary>
+    /// <summary>Wraps <see cref="MintAsync"/> and records when it succeeded / failed, for the health status.</summary>
     private async Task<SkypeToken> MintTrackedAsync(CancellationToken ct)
     {
         try
@@ -129,7 +142,8 @@ public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTok
             ["client_info"] = "1",
         }, origin: true, ct);
         var refreshToken = tokenResp.RootElement.GetProperty("refresh_token").GetString()!;
-        // 這一步本身就是 MT（mtsvc）服務的 token：留著給 api/mt 端點用（例如查人名），不用另外換
+        // This step's own result is the token of the MT (mtsvc) service: keep it for the api/mt endpoints (such as
+        // finding names), so it needs no exchange of its own.
         var mtToken = tokenResp.RootElement.GetProperty("access_token").GetString()!;
         var mtExpiresAt = DateTimeOffset.UtcNow.AddSeconds(
             tokenResp.RootElement.TryGetProperty("expires_in", out var expiresIn) && expiresIn.ValueKind == JsonValueKind.Number && expiresIn.TryGetInt32(out var seconds) ? seconds : 3600);

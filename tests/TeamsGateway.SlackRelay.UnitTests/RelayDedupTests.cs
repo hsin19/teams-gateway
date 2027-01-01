@@ -4,7 +4,7 @@ using TeamsGateway.SlackRelay.Flows;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>轉過的訊息再來一次：只有真的新版才更新 + 留證，重送（斷線補收）不動。</summary>
+/// <summary>A relayed message comes again: only a really new version updates it and keeps the old text in the thread; a repeat (catch-up after a disconnect) changes nothing.</summary>
 public class RelayDedupTests
 {
     private static MessageDto Msg(long version, bool edited = false, bool deleted = false) =>
@@ -22,7 +22,7 @@ public class RelayDedupTests
     public void Higher_version_is_an_edit() =>
         Assert.True(RelayWorker.IsNewer(Msg(1792640480711, edited: true), 1792640000000));
 
-    // 從 Slack 發過去的那則還沒記版本：只看編輯 / 刪除標記
+    // A message sent from Slack has no version recorded yet: only its edited / deleted flags count
     [Fact]
     public void Unknown_shown_version_needs_edit_or_delete_marker()
     {

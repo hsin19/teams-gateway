@@ -8,7 +8,7 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>快取裡有一顆還沒過期的 token，但沒有登入 cookie（重換一定失敗）。</summary>
+/// <summary>The cache has a token that hasn't expired, but there are no sign-in cookies (getting a new one always fails).</summary>
 public sealed class CachedTokenFixture : GatewayAppFixture
 {
     protected override void ConfigureGateway(IWebHostBuilder builder) =>
@@ -21,7 +21,7 @@ public sealed class CachedTokenFixture : GatewayAppFixture
 
 public sealed class AuthRefreshTests(CachedTokenFixture fx) : IClassFixture<CachedTokenFixture>
 {
-    // admin 按 refresh 是要確認 cookie 還能用：回快取的話，cookie 早就死了也照樣回 ok
+    // An admin presses refresh to see whether the cookies still work: answering from the cache would say ok long after they died
     [Fact]
     public async Task Refresh_does_not_answer_from_the_cache()
     {

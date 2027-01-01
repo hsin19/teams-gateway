@@ -2,9 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["requests"]
 # ///
-"""Spike：建一個只有自己的測試群組（已存在就沿用），用 REST 發一則訊息再讀回來。
+"""Spike: creates a test group with no one else in it (or reuses it), sends a message over REST and reads it back.
 
-uv run send.py "訊息內容"
+uv run send.py "message text"
 """
 
 import json

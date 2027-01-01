@@ -4,14 +4,17 @@ using System.Text.RegularExpressions;
 namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
-/// Teams 的表情代碼 → 顯示用的 Unicode 字元，以及 Slack 原生表情的名稱（bot 按 reaction 用）。
-/// 代碼有兩種：Skype 時代的名字（<c>heart</c>、<c>like</c>、<c>fistbump</c>…），和「Unicode 碼位_名稱」（<c>1f440_eyes</c>）；
-/// 都可能帶膚色後綴 <c>-tone1</c>～<c>-tone5</c>。對照表是照實際出現過的代碼整理的，對不到的：
-/// 顯示用原始代碼，Slack 名稱就不給（不按原生表情）。
+/// Teams' reaction codes → the Unicode character to show, and the name of Slack's native emoji (for the bot to react
+/// with).
+/// There are two kinds of code: names from the Skype days (<c>heart</c>, <c>like</c>, <c>fistbump</c>…), and "Unicode
+/// code point_name" (<c>1f440_eyes</c>);
+/// both may end in a skin tone, <c>-tone1</c> to <c>-tone5</c>. The tables were put together from codes that really
+/// appeared. For one that is not in them, the code itself is shown, and there is no Slack name (no native reaction is
+/// added).
 /// </summary>
 public static partial class TeamsEmoji
 {
-    // Skype 名字 → (Unicode, Slack 名稱)
+    // Skype name → (Unicode, Slack name)
     private static readonly Dictionary<string, (string Glyph, string Slack)> Named = new(StringComparer.OrdinalIgnoreCase)
     {
         ["like"] = ("👍", "+1"),
@@ -34,14 +37,18 @@ public static partial class TeamsEmoji
         ["crossedfingers"] = ("🤞", "crossed_fingers"),
     };
 
-    // Unicode 那種：Teams 的名稱跟 Slack 不一樣的才列；沒列的就拿 Teams 名稱試（Slack 不認得就不按）
+    // The Unicode kind: only those whose Teams name differs from Slack's are listed; for the others the Teams name is
+    // tried (and nothing is added when Slack does not know it).
     private static readonly Dictionary<string, string> SlackByCodepoints = new(StringComparer.OrdinalIgnoreCase)
     {
         ["2705"] = "white_check_mark",
         ["1f197"] = "ok",
     };
 
-    /// <summary>顯示用：對得到就是 Unicode（含膚色），對不到用原始代碼 <c>(key)</c>。</summary>
+    /// <summary>
+    /// For showing: the Unicode character (with its skin tone) when there is one, otherwise the code itself,
+    /// <c>(key)</c>.
+    /// </summary>
     public static string Glyph(string key)
     {
         var (baseKey, tone) = SplitTone(key);
@@ -52,7 +59,10 @@ public static partial class TeamsEmoji
         return $"({key})";
     }
 
-    /// <summary>Slack 原生表情名稱（<c>reactions.add</c> 用，膚色是 <c>::skin-tone-N</c>）；對不到 null。</summary>
+    /// <summary>
+    /// The name of Slack's native emoji (for <c>reactions.add</c>; a skin tone is <c>::skin-tone-N</c>); null when
+    /// there is none.
+    /// </summary>
     public static string? SlackName(string key)
     {
         var (baseKey, tone) = SplitTone(key);
@@ -61,14 +71,14 @@ public static partial class TeamsEmoji
             name = named.Slack;
         else if (CodepointRegex().Match(baseKey) is { Success: true } m)
             name = SlackByCodepoints.GetValueOrDefault(m.Groups["hex"].Value) ?? m.Groups["name"].Value.ToLowerInvariant();
-        // Teams tone1（最淺）～tone5 對 Slack 的 skin-tone-2～6
+        // Teams' tone1 (lightest) to tone5 are Slack's skin-tone-2 to 6.
         return name is null ? null : tone is { } t ? $"{name}::skin-tone-{t + 1}" : name;
     }
 
     private static (string BaseKey, int? Tone) SplitTone(string key) =>
         ToneRegex().Match(key) is { Success: true } m ? (m.Groups["base"].Value, int.Parse(m.Groups["tone"].Value)) : (key, null);
 
-    // 膚色修飾字元 U+1F3FB（最淺）～U+1F3FF
+    // The skin tone modifiers, U+1F3FB (lightest) to U+1F3FF.
     private static string ToneModifier(int? tone) => tone is { } t ? char.ConvertFromUtf32(0x1F3FB + t - 1) : "";
 
     [GeneratedRegex("^(?<base>.+)-tone(?<tone>[1-5])$", RegexOptions.IgnoreCase)]

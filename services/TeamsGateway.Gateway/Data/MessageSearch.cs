@@ -3,8 +3,10 @@ using Microsoft.EntityFrameworkCore;
 namespace TeamsGateway.Gateway.Data;
 
 /// <summary>
-/// 搜尋條件；沒給的不篩。<c>Terms</c> 先用 <see cref="MessageSearch.Reject"/> 檢查；
-/// <c>Chats</c> 是 null 才是全部，空的就什麼都找不到；<c>Before</c> 是上一頁最後一則的訊息 id。
+/// What to search for; anything not given does not filter. Check <c>Terms</c> with <see cref="MessageSearch.Reject"/>
+/// first.
+/// Only null <c>Chats</c> means all of them, an empty list finds nothing; <c>Before</c> is the id of the previous
+/// page's last message.
 /// </summary>
 public sealed record MessageQuery(
     IReadOnlyList<string> Terms,
@@ -16,14 +18,18 @@ public sealed record MessageQuery(
     string? Before = null);
 
 /// <summary>
-/// 在存下來的訊息裡找字（ADR 0016）：子字串比對，沒有索引，新的在前。訊息 id 是遞增的時間戳，照主鍵由新往舊走、湊滿一頁就停。
+/// Finds text in the stored messages (ADR 0016): substring matching without an index, newest first. Message ids are
+/// increasing timestamps, so it walks the primary key from new to old and stops once it has a full page.
 /// </summary>
 public static class MessageSearch
 {
-    /// <summary>每個詞多一層條件，EF 用遞迴處理：幾百個就 stack overflow，整個行程跟著結束，catch 不到。</summary>
+    /// <summary>
+    /// Each term adds a layer of conditions, which EF handles recursively: a few hundred overflow the stack and end the
+    /// whole process, which no catch can stop.
+    /// </summary>
     public const int MaxTerms = 20;
 
-    /// <summary>這些詞不能拿來找的原因；可以就回 null。</summary>
+    /// <summary>Why these terms cannot be searched for, or null when they can.</summary>
     public static string? Reject(IReadOnlyList<string> terms) => terms.Count switch
     {
         0 => "nothing to search for: give at least one word",
@@ -31,7 +37,7 @@ public static class MessageSearch
         _ => null,
     };
 
-    /// <returns>符合的訊息（連同對話），與後面還有沒有更舊的。</returns>
+    /// <returns>The matching messages (with their chats), and whether there are older ones after them.</returns>
     public static async Task<(IReadOnlyList<MessageEvent> Messages, bool More)> FindAsync(
         IDbContextFactory<GatewayDbContext> factory, MessageQuery query, CancellationToken ct)
     {
@@ -45,7 +51,8 @@ public static class MessageSearch
             messages = messages.Where(m => chats.Contains(m.ConversationId));
         if (query.Sender is { } sender)
         {
-            // 大小寫交給 DB：SQLite 的 lower() 只管英文字母，其他文字（É 之類）在那裡要原樣比對才找得到
+            // Case is left to the database: SQLite's lower() only knows the English letters, so anything else (such as
+            // É) has to be compared as it is there to be found.
             var lower = sender.ToLowerInvariant();
             messages = messages.Where(m => m.SenderMri == sender || m.SenderName!.Contains(sender) || m.SenderName.ToLower().Contains(lower));
         }

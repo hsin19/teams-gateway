@@ -1,11 +1,11 @@
 using TeamsGateway.Gateway;
 
-// HostAbortedException 是 WebApplicationFactory 拿到 host 後用來中止 Main 的，要放它過去。
+// WebApplicationFactory throws HostAbortedException to stop Main once it has the host; let it through.
 try
 {
     var builder = WebApplication.CreateBuilder(args);
 
-    // Aspire ServiceDefaults：OpenTelemetry、health check、HTTP resilience、service discovery
+    // Aspire ServiceDefaults: OpenTelemetry, health checks, HTTP resilience, service discovery.
     builder.AddServiceDefaults();
     builder.AddApplicationServices();
 
@@ -22,5 +22,5 @@ catch (Exception ex) when (ex is not HostAbortedException)
     return 1;
 }
 
-// 讓 functional test 的 WebApplicationFactory<Program> 參照得到
+// So that the functional tests' WebApplicationFactory<Program> can reference it.
 public sealed partial class Program;

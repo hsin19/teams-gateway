@@ -2,11 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13"]
 # ///
-"""Spike：用 profile 複本開 teams.live.com，錄下所有 HTTP / WebSocket 流量。
+"""Spike: opens teams.live.com with a copy of the profile and records all HTTP / WebSocket traffic.
 
-完整紀錄（含 token）只寫進 spike/.local/capture.jsonl，終端機只印去敏後的摘要。
+The full record (with tokens) is only written to spike/.local/capture.jsonl; the terminal shows a redacted summary.
 
-    uv run spike/capture.py [秒數]
+    uv run spike/capture.py [seconds]
 """
 
 import asyncio

@@ -2,14 +2,15 @@
 
   <PropertyGroup>
     <UserSecretsId>teams-gateway</UserSecretsId>
-    <!-- 低流量的常駐服務：workstation GC + 非並行，記憶體佔用遠低於預設的 server GC -->
+    <!-- A long-running service with low traffic: workstation GC, not concurrent, uses far less memory than the default server GC -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ContainerRepository>teams-gateway</ContainerRepository>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- cookie 的 DataProtection key、SQLite 都落這，部署端掛 volume 才能跨重啟（埠不用設：base image 預設聽 8080） -->
+    <!-- The cookies' DataProtection keys and SQLite both go here; the deployment has to mount a volume for them to
+         survive a restart (no port is needed: the base image listens on 8080 by default) -->
     <ContainerEnvironmentVariable Include="Gateway__DataDir" Value="/data" />
   </ItemGroup>
 

@@ -10,8 +10,8 @@ using TeamsGateway.Gateway.Flows;
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// 編輯歷史端點整條走 HTTP：admin 建 key → key 授權 /v1 → 路由 → EF 查 → JSON 序列化。
-/// 資料用真實程式碼路徑（MessageIngestor 的編輯 upsert）鋪，不碰 Teams。
+/// The edit history endpoint over HTTP: an admin creates a key → the key is authorized for /v1 → routing → EF query → JSON serialization.
+/// The data is laid down through the real code path (MessageIngestor's upsert of an edit), without touching Teams.
 /// </summary>
 public sealed class RevisionsEndpointTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
@@ -49,7 +49,7 @@ public sealed class RevisionsEndpointTests(GatewayAppFixture fx) : IClassFixture
         Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
     }
 
-    /// <summary>插入 v100「原文」再用 v200「改過」upsert → 走真實編輯路徑產生一筆 revision。</summary>
+    /// <summary>Inserts v100 "原文", then upserts v200 "改過" → produces one revision through the real edit path.</summary>
     private async Task SeedEditedMessageAsync(string messageId, CancellationToken ct)
     {
         await using var scope = fx.Services.CreateAsyncScope();

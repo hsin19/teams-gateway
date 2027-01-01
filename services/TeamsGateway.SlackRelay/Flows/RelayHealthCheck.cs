@@ -7,17 +7,22 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
-/// relay 的 <c>/health</c>：真的在轉送才算健康——設定齊全（不齊的話 worker 不啟動），而且連著事件來源。
-/// 開了發話（ADR 0012）時，Socket Mode 也要連著：relay 的工作包含發話，斷了要看得出來。
-/// 剛啟動（從 Slack 回補對應時還沒連）、斷線重連的空檔都回 Unhealthy；要等多久才算出事由探測的那端決定。
-/// 不看 Slack Web API：一時不通由單則重試處理，不代表 relay 壞了。
+/// The relay's <c>/health</c>: healthy only when it is really relaying, that is, the settings are complete (otherwise
+/// the worker does not start) and the event source is connected.
+/// With sending on (ADR 0012), Socket Mode has to be connected too: sending is part of the relay's work, so a break has
+/// to be visible.
+/// Right after startup (not connected yet while it loads the links back from Slack) and between a break and the
+/// reconnect it is Unhealthy; how long that may last before something is wrong is up to whoever probes.
+/// It does not look at the Slack Web API: a short outage is handled by retrying each message, and does not mean that
+/// the relay is broken.
 /// </summary>
 public sealed class RelayHealthCheck(IEventSource source, ISlackSocket socket, IOptions<RelayOptions> options) : IHealthCheck
 {
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         var slack = options.Value.Slack;
-        // 路由不完整的警告 worker 啟動時記過了，這裡每次探測都算一次，不再記
+        // The worker logged the warnings about incomplete routes at startup; this runs on every probe, so it does not
+        // log them again.
         var routes = RouteTable.Build(slack.Routes, NullLogger.Instance);
         var result = !RouteTable.HasDestination(slack, routes)
             ? HealthCheckResult.Unhealthy("Relay:Slack:BotToken or a channel is not configured; the relay is not relaying")

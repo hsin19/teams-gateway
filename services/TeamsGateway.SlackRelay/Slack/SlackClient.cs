@@ -8,9 +8,12 @@ using System.Text.Json.Serialization.Metadata;
 namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
-/// Slack Web API：發訊息 / 原地更新 / thread 回覆 / 取 permalink / 加入頻道 / 讀歷史 / 上傳圖片。
-/// 轉過去的訊息會夾一個 metadata（Teams 訊息 id），讓重啟時能從 Slack 歷史重建對應；表情留言夾事件序號，重送時認得出貼過了。
-/// 有圖的訊息改用 blocks：文字 section + 每張圖一個 image block（引用先上傳好的 Slack 檔案）。
+/// The Slack Web API: post a message / update in place / reply in a thread / get a permalink / join a channel / read
+/// the history / upload an image.
+/// A relayed message carries metadata (the Teams message id), from which a restart can rebuild the links out of Slack's
+/// history; a reaction note carries the event number, so that one sent again is recognized as posted.
+/// A message with images uses blocks: text sections + an image block per image (which refers to a Slack file uploaded
+/// before).
 /// </summary>
 public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
 {
@@ -20,16 +23,20 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     private const string ArchiveEventType = "teams_archive";
     private const int SectionMaxChars = 3000;
 
-    // 剛上傳的檔 Slack 可能還沒處理完，這時引用它的 image block 會回 invalid_blocks
+    // Slack may not have finished processing a file that was just uploaded, and then an image block that refers to it
+    // returns invalid_blocks.
     internal TimeSpan[] FileNotReadyDelays { get; init; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
-    // version：目前顯示的是 Teams 哪一版（毫秒時間戳，原文 = 訊息 id、編輯後 = 編輯時間），重啟回補後留證才標得出時間
+    // version: which Teams version is shown now (a timestamp in milliseconds: the original = the message id, an edit =
+    // the time of the edit), so that after loading back on a restart, a version kept in the thread can still show its
+    // time.
     private static SlackMetadata? Meta(string? teamsId, long? version, string? chat, bool fromSelf) =>
         teamsId is null ? null : new SlackMetadata(MetaEventType, new SlackRelayPayload(teamsId, version, Chat: chat, FromSelf: fromSelf ? true : null));
 
     /// <summary>
-    /// 發訊息（<paramref name="teamsId"/> / <paramref name="version"/> / <paramref name="chat"/> / <paramref name="fromSelf"/> 夾進 metadata、
-    /// <paramref name="images"/> 是已上傳的 Slack file id）；回傳貼成的 ts，失敗 null。
+    /// Posts a message (<paramref name="teamsId"/> / <paramref name="version"/> / <paramref name="chat"/> /
+    /// <paramref name="fromSelf"/> go into the metadata, and <paramref name="images"/> are the ids of uploaded Slack
+    /// files); returns the ts it was posted as, or null on failure.
     /// </summary>
     public async Task<string?> PostMessageAsync(
         string channel, string text, string? teamsId, long? version, IReadOnlyList<string> images, CancellationToken ct, string? chat = null, bool fromSelf = false)
@@ -39,30 +46,38 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return result?.Ts;
     }
 
-    /// <summary>原地更新一則訊息（編輯用；Slack 自帶 "edited"）。回傳有沒有更新成。</summary>
+    /// <summary>
+    /// Updates a message in place (for edits; Slack adds "edited" itself). Returns whether it was updated.
+    /// </summary>
     public async Task<bool> UpdateMessageAsync(
         string channel, string ts, string text, string teamsId, long? version, IReadOnlyList<string> images, CancellationToken ct, string? chat = null, bool fromSelf = false) =>
         await SendAsync("chat.update", channel, text, images, clearBlocks: true,
             (t, blocks) => new SlackMessageRequest(channel, t, blocks, Ts: ts, Metadata: Meta(teamsId, version, chat, fromSelf)), ct) is not null;
 
     /// <summary>
-    /// 編輯前把舊版留在那則的 thread，夾著 Teams id 與舊版的版本：逾時重試時 <see cref="ReadArchivedVersionAsync"/> 認得出貼過了。
-    /// 回傳有沒有貼成。
+    /// Before an edit, keeps the old version in the message's thread, with the Teams id and the old version's number:
+    /// when a timeout is retried, <see cref="ReadArchivedVersionAsync"/> recognizes that it is there already.
+    /// Returns whether it was posted.
     /// </summary>
     public async Task<bool> PostArchiveAsync(string channel, string threadTs, string text, IReadOnlyList<string> images, string teamsId, long version, CancellationToken ct) =>
         await SendAsync("chat.postMessage", channel, text, images, clearBlocks: false,
             (t, blocks) => new SlackMessageRequest(channel, t, blocks, ThreadTs: threadTs,
                 Metadata: new SlackMetadata(ArchiveEventType, new SlackRelayPayload(teamsId, version))), ct) is not null;
 
-    /// <summary>在某則訊息的 thread 底下留表情留言，夾著 gateway 的事件序號 <paramref name="seq"/>（見 <see cref="ReadReactionSeqsAsync"/>）；回傳有沒有貼成。</summary>
+    /// <summary>
+    /// Leaves a reaction note in a message's thread, with the gateway's event number <paramref name="seq"/> (see
+    /// <see cref="ReadReactionSeqsAsync"/>); returns whether it was posted.
+    /// </summary>
     public async Task<bool> PostReactionNoteAsync(string channel, string threadTs, string text, long? seq, CancellationToken ct) =>
         await SendAsync("chat.postMessage", channel, text, [], clearBlocks: false,
             (t, blocks) => new SlackMessageRequest(channel, t, blocks, ThreadTs: threadTs,
                 Metadata: seq is null ? null : new SlackMetadata(ReactionEventType, new SlackRelayPayload(null, null, seq))), ct) is not null;
 
     /// <summary>
-    /// 上傳一張圖但不分享到任何頻道（留 private），回傳 file id 給 image block 的 <c>slack_file</c> 引用；失敗 null。
-    /// 三步：<c>files.getUploadURLExternal</c> → POST 檔案內容 → <c>files.completeUploadExternal</c>。需要 <c>files:write</c>。
+    /// Uploads an image without sharing it to any channel (it stays private), and returns the file id for an image
+    /// block's <c>slack_file</c>; null on failure.
+    /// Three steps: <c>files.getUploadURLExternal</c> → POST the file's content → <c>files.completeUploadExternal</c>.
+    /// Needs <c>files:write</c>.
     /// </summary>
     public async Task<string?> UploadFileAsync(byte[] bytes, string filename, CancellationToken ct)
     {
@@ -99,7 +114,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>某則訊息的 permalink（貼進訊息裡 Slack 會 unfurl 成原生引用）；取不到回 null，Slack 不通丟例外。</summary>
+    /// <summary>
+    /// A message's permalink (Slack unfurls it into a native quote inside a message); null when there is none to be
+    /// had, an exception when Slack is down.
+    /// </summary>
     public async Task<string?> GetPermalinkAsync(string channel, string ts, CancellationToken ct)
     {
         var url = $"chat.getPermalink?channel={Uri.EscapeDataString(channel)}&message_ts={Uri.EscapeDataString(ts)}";
@@ -109,10 +127,13 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// bot 在某則訊息按 / 收回一個原生表情（需要 <c>reactions:write</c>）。已經按過 / 本來就沒按當成成功；
-    /// 回傳 false = Slack 不認得這個表情名稱（<c>invalid_name</c>）。其他失敗都丟例外（限流、Slack 自己出錯是
-    /// <see cref="SlackTransientException"/>）：發話的狀態表情是防重送的依據，不能默默失敗。
-    /// 只是顯示的呼叫端自己吞掉：鏡像 Teams 表情、自訂的已送出顯示表情。
+    /// The bot adds / removes a native emoji on a message (needs <c>reactions:write</c>). Added already / not there
+    /// anyway counts as success;
+    /// false = Slack does not know this emoji name (<c>invalid_name</c>). Any other failure throws (rate limiting and
+    /// Slack's own errors a <see cref="SlackTransientException"/>): preventing duplicates when sending relies on the
+    /// status emoji, so it must not fail silently.
+    /// Callers for which it is only for show swallow it themselves: mirroring Teams reactions, and the custom sent
+    /// emoji.
     /// </summary>
     public async Task<bool> ReactAsync(string channel, string ts, string name, bool add, CancellationToken ct)
     {
@@ -130,11 +151,11 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         throw new InvalidOperationException($"Slack {method} failed: {error}");
     }
 
-    // ---- Slack → Teams 發話（ADR 0012）用到的 ----
+    // ---- For sending from Slack to Teams (ADR 0012) ----
 
     /// <summary>
-    /// bot 自己是誰（<c>auth.test</c>，見 <see cref="SlackBotIdentity"/>）。查不到丟例外。
-    /// 用 GET：唯讀，resilience 對 GET 才會自動重試一時的錯誤。
+    /// Who the bot itself is (<c>auth.test</c>, see <see cref="SlackBotIdentity"/>). Throws when it cannot be found.
+    /// Uses GET: it only reads, and resilience only retries passing errors by itself for GET.
     /// </summary>
     public async Task<BotIdentity> GetBotIdentityAsync(CancellationToken ct)
     {
@@ -147,7 +168,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         throw new InvalidOperationException($"Slack auth.test failed: {error}");
     }
 
-    /// <summary>只有 <paramref name="user"/> 看得到的訊息（<c>chat.postEphemeral</c>）；在 thread 裡要帶 <paramref name="threadTs"/>。</summary>
+    /// <summary>
+    /// A message only <paramref name="user"/> can see (<c>chat.postEphemeral</c>); in a thread it needs
+    /// <paramref name="threadTs"/>.
+    /// </summary>
     internal async Task<bool> PostEphemeralAsync(string channel, string user, string text, IReadOnlyList<SlackBlock>? blocks, string? threadTs, CancellationToken ct)
     {
         using var resp = await http.PostAsJsonAsync("chat.postEphemeral", new EphemeralRequest(channel, user, text, blocks, threadTs),
@@ -161,7 +185,8 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 經按鈕事件的 <c>response_url</c> 改掉或刪掉那則 ephemeral（ephemeral 只能這樣改）。
+    /// Changes or deletes the ephemeral message through the button event's <c>response_url</c> (the only way to change
+    /// an ephemeral one).
     /// </summary>
     internal async Task RespondAsync(string responseUrl, ResponseUrlRequest body, CancellationToken ct)
     {
@@ -180,8 +205,9 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         && (uri.Host == "slack.com" || uri.Host.EndsWith(".slack.com", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// 讀頻道裡的一則訊息，thread 裡的回覆要給 <paramref name="threadTs"/>（history 讀不到 thread 裡的）。
-    /// 那則不在（或 thread 不在）回 null；其他讀不到的情況丟例外。
+    /// Reads one message in a channel; a reply in a thread needs <paramref name="threadTs"/> (history does not have
+    /// what is in threads).
+    /// Null when the message (or the thread) is not there; any other failure to read throws.
     /// </summary>
     internal async Task<HistoryMessage?> GetMessageAsync(string channel, string ts, string? threadTs, CancellationToken ct)
     {
@@ -196,8 +222,9 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 一則訊息連同上面的表情（<c>reactions.get</c>，需要 <c>reactions:read</c>）；那則不在、沒權限回 null，
-    /// 一時讀不到丟 <see cref="SlackTransientException"/>：當成沒有的話，從 Slack 發出去的那則會被當成 Teams 的新訊息再貼一次。
+    /// A message with its reactions (<c>reactions.get</c>, needs <c>reactions:read</c>); null when it is not there or
+    /// not permitted, and a <see cref="SlackTransientException"/> when it cannot be read for a moment: if that counted
+    /// as "not there", a message sent from Slack would be taken for a new Teams message and posted again.
     /// </summary>
     internal async Task<HistoryMessage?> GetReactionsAsync(string channel, string ts, CancellationToken ct)
     {
@@ -213,7 +240,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>Slack 使用者的顯示名稱（<c>users.info</c>，需要 <c>users:read</c>）；查不到回 null，Slack 不通丟例外。</summary>
+    /// <summary>
+    /// A Slack user's display name (<c>users.info</c>, needs <c>users:read</c>); null when it cannot be found, an
+    /// exception when Slack is down.
+    /// </summary>
     public async Task<string?> GetUserNameAsync(string user, CancellationToken ct)
     {
         using var resp = await http.GetAsync($"users.info?user={Uri.EscapeDataString(user)}", ct);
@@ -225,7 +255,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>Socket Mode 的連線網址（<c>apps.connections.open</c>，要用 app-level token，不是 bot token）。失敗回 null，Slack 不通丟例外。</summary>
+    /// <summary>
+    /// The URL of the Socket Mode connection (<c>apps.connections.open</c>, which takes the app-level token, not the
+    /// bot token). Null on failure, an exception when Slack is down.
+    /// </summary>
     public async Task<Uri?> OpenSocketAsync(string appToken, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, "apps.connections.open");
@@ -240,7 +273,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>頻道名稱（不含 <c>#</c>）；需要 <c>channels:read</c>（private 頻道 <c>groups:read</c>），查不到回 null，Slack 不通丟例外。</summary>
+    /// <summary>
+    /// A channel's name (without <c>#</c>); needs <c>channels:read</c> (<c>groups:read</c> for a private channel). Null
+    /// when it cannot be found, an exception when Slack is down.
+    /// </summary>
     public async Task<string?> GetChannelNameAsync(string channel, CancellationToken ct)
     {
         using var resp = await http.GetAsync($"conversations.info?channel={Uri.EscapeDataString(channel)}", ct);
@@ -253,7 +289,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>bot 加入頻道（才讀得到歷史；public 頻道用 <c>channels:join</c>）。已在裡面也回 ok。</summary>
+    /// <summary>
+    /// The bot joins a channel (only then can it read the history; <c>channels:join</c> for public ones). Being in it
+    /// already is ok too.
+    /// </summary>
     public async Task JoinChannelAsync(string channel, CancellationToken ct)
     {
         using var resp = await http.PostAsJsonAsync("conversations.join", new JoinRequest(channel), SlackJsonContext.Default.JoinRequest, ct);
@@ -265,21 +304,25 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         }
         catch (SlackTransientException ex)
         {
-            error = ex.Error; // 多半早就在裡面了：這次沒加成，歷史照讀
+            error = ex.Error; // most likely it joined long ago: this join failed, but still read the history
         }
         if (error is not null)
             logger.LogWarning("Slack conversations.join failed (channel={Channel}): {Error}", channel, error);
     }
 
     /// <summary>
-    /// 這則是不是 <paramref name="botId"/> 貼的。下面讀 metadata 的都只認自己的 bot：讀歷史帶了 <c>include_all_metadata</c>，
-    /// 同一個頻道裡別的 app（例如本機開發用的另一個 bot）夾的同格式 metadata 也會讀到。<paramref name="botId"/> 是 null（查不到自己是誰）就不分。
+    /// Whether <paramref name="botId"/> posted this message. Everything below that reads metadata only accepts our own
+    /// bot's: the history is read with <c>include_all_metadata</c>, so metadata in the same format from another app in
+    /// the channel (such as another bot for local development) is read too. A null <paramref name="botId"/> (who we are
+    /// is unknown) makes no distinction.
     /// </summary>
     internal static bool IsFrom(HistoryMessage m, string? botId) => botId is null || m.BotId == botId;
 
     /// <summary>
-    /// 讀頻道歷史，撈出我們轉過（帶 metadata）的訊息：(Teams id, ts, 當前文字, 版本, 對話)。往回翻到 <paramref name="oldestUnixSeconds"/>。
-    /// 讀到一半失敗時回已經讀到的；要拿「沒有」當依據的呼叫端給 <paramref name="throwIfTransient"/>。
+    /// Reads a channel's history and picks the messages we relayed (with metadata): (Teams id, ts, current text,
+    /// version, chat). Pages back to <paramref name="oldestUnixSeconds"/>.
+    /// When it fails halfway, it returns what it has read; callers that rely on "there is none" pass
+    /// <paramref name="throwIfTransient"/>.
     /// </summary>
     public async Task<IReadOnlyList<RelayedMessage>> ReadRelayedAsync(
         string channel, long oldestUnixSeconds, string? botId, CancellationToken ct, bool throwIfTransient = false)
@@ -292,7 +335,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return found;
     }
 
-    /// <summary>頻道裡最新一則我們轉過的訊息，不限時間往回找（最多 20 頁）；一則都沒有回 null。</summary>
+    /// <summary>
+    /// The newest message we relayed in a channel, looking back without a time limit (20 pages at most); null when
+    /// there is none.
+    /// </summary>
     public async Task<RelayedMessage?> ReadNewestRelayedAsync(string channel, string? botId, CancellationToken ct)
     {
         await foreach (var m in ReadPagesAsync("conversations.history", channel, "", OnReadError.Stop, ct))
@@ -301,13 +347,20 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return null;
     }
 
-    /// <summary>自己 bot 轉的、metadata 帶齊 Teams id / 版本 / 對話的才算；缺欄位的（很早期的 relay 轉的）不認。</summary>
+    /// <summary>
+    /// Only what our own bot relayed, with the Teams id / version / chat all in its metadata, counts; with a field
+    /// missing (relayed by a very early relay) it does not.
+    /// </summary>
     private static RelayedMessage? AsRelayed(HistoryMessage m, string? botId) =>
         IsFrom(m, botId) && m is { Ts: { } ts, Metadata: { EventType: MetaEventType, EventPayload: { TeamsId: { } tid, Version: { } version, Chat: { } chat } } }
             ? new RelayedMessage(tid, ts, m.Text ?? "", version, chat)
             : null;
 
-    /// <summary>某則訊息 thread 裡已經貼過的表情留言的事件序號（<see cref="PostReactionNoteAsync"/> 夾的 metadata）；一時讀不到丟例外，沒權限之類就是空的。</summary>
+    /// <summary>
+    /// The event numbers of the reaction notes already in a message's thread (in the metadata of
+    /// <see cref="PostReactionNoteAsync"/>); throws when it cannot be read for a moment, and is empty when it is not
+    /// permitted or the like.
+    /// </summary>
     public async Task<IReadOnlyCollection<long>> ReadReactionSeqsAsync(string channel, string threadTs, string? botId, CancellationToken ct)
     {
         var seqs = new HashSet<long>();
@@ -318,19 +371,27 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 在人從 Slack 發的那則（ADR 0012）的 thread 貼 Teams 上的新版（「Edited / Deleted in Teams」），夾著 Teams id 與版本：
-    /// 重啟後 gateway 重送同一個編輯時，<see cref="ReadEditNoteVersionAsync"/> 認得出貼過了。回傳有沒有貼成。
+    /// Posts Teams' new version in the thread of a message a person sent from Slack (ADR 0012) ("Edited / Deleted in
+    /// Teams"), with the Teams id and the version:
+    /// when the gateway sends the same edit again after a restart, <see cref="ReadEditNoteVersionAsync"/> recognizes
+    /// that it is posted. Returns whether it was posted.
     /// </summary>
     public async Task<bool> PostEditNoteAsync(string channel, string threadTs, string text, IReadOnlyList<string> images, string teamsId, long? version, CancellationToken ct) =>
         await SendAsync("chat.postMessage", channel, text, images, clearBlocks: false,
             (t, blocks) => new SlackMessageRequest(channel, t, blocks, ThreadTs: threadTs,
                 Metadata: new SlackMetadata(EditNoteEventType, new SlackRelayPayload(teamsId, version))), ct) is not null;
 
-    /// <summary>那則 thread 裡已經貼過的 Teams 新版裡最新的版本（<see cref="PostEditNoteAsync"/> 夾的）；沒貼過回 null。</summary>
+    /// <summary>
+    /// The newest version among the new Teams versions already posted in the thread (from
+    /// <see cref="PostEditNoteAsync"/>); null when there is none.
+    /// </summary>
     public Task<long?> ReadEditNoteVersionAsync(string channel, string threadTs, string teamsId, string? botId, CancellationToken ct) =>
         ReadNoteVersionAsync(EditNoteEventType, channel, threadTs, teamsId, botId, ct);
 
-    /// <summary>那則 thread 裡已經留證的舊版裡最新的版本（<see cref="PostArchiveAsync"/> 夾的）；沒有回 null。</summary>
+    /// <summary>
+    /// The newest version among the old ones already kept in the thread (from <see cref="PostArchiveAsync"/>); null
+    /// when there is none.
+    /// </summary>
     public Task<long?> ReadArchivedVersionAsync(string channel, string threadTs, string teamsId, string? botId, CancellationToken ct) =>
         ReadNoteVersionAsync(ArchiveEventType, channel, threadTs, teamsId, botId, ct);
 
@@ -344,25 +405,33 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return newest;
     }
 
-    /// <summary>翻頁讀到一半失敗時怎麼辦：把「讀不到」當成「沒有」會重複貼，所以每個呼叫端都要選。</summary>
+    /// <summary>
+    /// What to do when paging fails halfway: taking "could not be read" for "not there" would post twice, so every
+    /// caller has to choose.
+    /// </summary>
     private enum OnReadError
     {
-        /// <summary>停在已讀到的地方：有多少用多少（啟動時的回補）。</summary>
+        /// <summary>Stop where it got to, and use what there is (loading back at startup).</summary>
         Stop,
 
-        /// <summary>等一下就會好的丟例外；沒權限之類重試也讀不到的，跟 <see cref="Stop"/> 一樣：不能因為查不了就不貼。</summary>
+        /// <summary>
+        /// Throw for what will pass; what a retry cannot read either, such as no permission, is the same as
+        /// <see cref="Stop"/>: not being able to check is no reason not to post.
+        /// </summary>
         ThrowIfTransient,
 
-        /// <summary>都丟例外，只有那則（那串 thread）不在才算沒有。</summary>
+        /// <summary>Always throw; only when the message (the thread) is not there does it count as none.</summary>
         Throw,
     }
 
-    /// <summary><c>conversations.history</c> / <c>conversations.replies</c> 共用的翻頁（帶 metadata）。</summary>
+    /// <summary>
+    /// The paging shared by <c>conversations.history</c> / <c>conversations.replies</c> (with metadata).
+    /// </summary>
     private async IAsyncEnumerable<HistoryMessage> ReadPagesAsync(
         string method, string channel, string query, OnReadError onError, [EnumeratorCancellation] CancellationToken ct, int pages = 20)
     {
         string? cursor = null;
-        for (var page = 0; page < pages; page++) // 上限保護
+        for (var page = 0; page < pages; page++) // a limit, as protection
         {
             var url = $"{method}?channel={Uri.EscapeDataString(channel)}{(query.Length > 0 ? "&" + query : "")}&limit=200&include_all_metadata=true"
                       + (string.IsNullOrEmpty(cursor) ? "" : $"&cursor={Uri.EscapeDataString(cursor)}");
@@ -393,7 +462,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         }
     }
 
-    /// <summary>文字切成 mrkdwn section（每塊上限 3000 字）+ 每張圖一個引用 Slack 檔案的 image block。</summary>
+    /// <summary>
+    /// Splits the text into mrkdwn sections (3000 characters each at most) + an image block per image that refers to a
+    /// Slack file.
+    /// </summary>
     internal static IReadOnlyList<SlackBlock> ImageBlocks(string text, IReadOnlyList<string> fileIds)
     {
         var blocks = new List<SlackBlock>();
@@ -403,7 +475,8 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
         return blocks;
     }
 
-    // Slack 那邊暫時性的錯誤（https://docs.slack.dev/apis/web-api/#errors）：重試會好，不能當成這則送不出去
+    // Slack's passing errors (https://docs.slack.dev/apis/web-api/#errors): a retry will help, so this does not mean
+    // that the message cannot be sent.
     private static readonly HashSet<string> TransientErrors = ["ratelimited", "internal_error", "fatal_error", SlackTransientException.ServiceUnavailable, "request_timeout"];
 
     private static void ThrowIfTransient(HttpResponseMessage resp, string method, string? error)
@@ -413,8 +486,9 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 讀 Web API 的回應，每個呼叫都要經過這裡。先看狀態碼：限流、5xx 常是 Slack 前面的 proxy 回的，body 不一定是 JSON，
-    /// 死在解析上會被當成重試也沒用的錯誤，那則訊息就放棄了。
+    /// Reads a Web API response; every call has to go through here. The status code first: rate limiting and 5xx often
+    /// come from the proxy in front of Slack, and the body need not be JSON.
+    /// Failing at parsing it would be taken for an error that no retry helps with, and the message would be given up.
     /// </summary>
     private static async Task<T?> ReadAsync<T>(HttpResponseMessage resp, string method, JsonTypeInfo<T> type, CancellationToken ct)
     {
@@ -426,9 +500,12 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     }
 
     /// <summary>
-    /// 送一則訊息：有圖就帶 blocks（文字 section + image block），沒圖只帶 text。
-    /// 圖剛上傳完 Slack 可能回 invalid_blocks，等一下重試；一直不行就拿掉圖、文字補註記改送純文字，至少內容送得到。
-    /// 限流、Slack 自己出錯丟 <see cref="SlackTransientException"/> 讓呼叫端重試；其他錯誤（頻道不存在、沒權限…）重試也沒用，記 error 回 null。
+    /// Sends a message: with images it has blocks (text sections + image blocks), without them just text.
+    /// For images that were just uploaded Slack may return invalid_blocks, so it waits and retries; when that keeps
+    /// failing it drops the images, adds a note to the text and sends plain text, so that at least the content gets
+    /// there.
+    /// Rate limiting and Slack's own errors throw a <see cref="SlackTransientException"/> for the caller to retry; for
+    /// any other error (no such channel, no permission…) a retry is no use, so it logs an error and returns null.
     /// </summary>
     private async Task<PostResponse?> SendAsync(
         string method, string channel, string text, IReadOnlyList<string> images, bool clearBlocks,
@@ -463,7 +540,10 @@ public sealed class SlackClient(HttpClient http, ILogger<SlackClient> logger)
     public readonly record struct RelayedMessage(string TeamsId, string Ts, string Text, long Version, string Chat);
 }
 
-/// <summary>Slack 回了暫時性的錯誤（限流、Slack 自己出錯），重試會好。<see cref="RetryAfter"/> 是 Slack 要我們等多久（有給的話）。</summary>
+/// <summary>
+/// Slack returned a passing error (rate limiting, or an error of its own), and a retry will help.
+/// <see cref="RetryAfter"/> is how long Slack asks us to wait (when it says so).
+/// </summary>
 public sealed class SlackTransientException(string method, string error, TimeSpan? retryAfter)
     : Exception($"Slack {method} failed: {error}")
 {
@@ -475,6 +555,9 @@ public sealed class SlackTransientException(string method, string error, TimeSpa
 
     internal const string ServiceUnavailable = "service_unavailable";
 
-    /// <summary>Slack 收到、處理時出錯（<c>internal_error</c> 之類），不是整個不通：可能是這一則的內容造成的。</summary>
+    /// <summary>
+    /// Slack received it and failed while handling it (<c>internal_error</c> and the like), not a complete outage: this
+    /// message's content may be the cause.
+    /// </summary>
     public bool Reported => !RateLimited && error != ServiceUnavailable;
 }

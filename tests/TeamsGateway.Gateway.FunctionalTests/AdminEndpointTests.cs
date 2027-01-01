@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// /admin 端點整條走 HTTP（不碰 Teams 的那些）。fixture 關掉了 reflection 序列化，所以這裡也驗證回應型別都進了 source-gen context，
-/// 而且 JSON 長相跟改用具名 record 之前一樣。
+/// The /admin endpoints over HTTP (those that don't touch Teams). The fixture turns reflection serialization off, so this also checks that every response type is in the source-gen context
+/// and that the JSON looks the same as before named records were used.
 /// </summary>
 public sealed class AdminEndpointTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
@@ -82,8 +82,8 @@ public sealed class AdminEndpointTests(GatewayAppFixture fx) : IClassFixture<Gat
         var ct = TestContext.Current.CancellationToken;
         var status = await (await fx.CreateApiClientAsync(ct)).GetFromJsonAsync<JsonElement>("/v1/status", ct);
 
-        Assert.Equal("failed", status.GetProperty("teamsAuth").GetString()); // 還沒換過 token = 不健康
+        Assert.Equal("failed", status.GetProperty("teamsAuth").GetString()); // no token exchanged yet = not healthy
         Assert.True(status.TryGetProperty("tokenExpiresAt", out _));
-        Assert.Equal(JsonValueKind.Null, status.GetProperty("accountMri").ValueKind); // 沒有 token 就不知道是哪個帳號
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("accountMri").ValueKind); // without a token there is no telling which account it is
     }
 }

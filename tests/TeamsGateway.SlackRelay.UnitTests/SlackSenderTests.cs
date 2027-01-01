@@ -9,7 +9,7 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>Slack → Teams 發話的流程：@bot → 確認 → Send / Cancel / Retry（ADR 0012）。Slack 與 gateway 都是假的。</summary>
+/// <summary>The flow of sending from Slack to Teams: @bot → confirmation → Send / Cancel / Retry (ADR 0012). Slack and the gateway are both fake.</summary>
 public partial class SlackSenderTests
 {
     private const string Chat = "19:a@thread.v2";
@@ -21,7 +21,7 @@ public partial class SlackSenderTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // @bot 在句子中間是在討論 bot 本身：不理
+    // @bot within a sentence is talk about the bot itself: ignore it
     [Fact]
     public async Task Mention_in_the_middle_is_ignored()
     {
@@ -32,7 +32,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postEphemeral");
     }
 
-    // 不在白名單的人：說明，不給按鈕
+    // Someone not on the allowlist: explain, without buttons
     [Fact]
     public async Task Someone_not_on_the_list_is_told_so()
     {
@@ -46,7 +46,7 @@ public partial class SlackSenderTests
         Assert.False(ephemeral.TryGetProperty("blocks", out _));
     }
 
-    // 頂層、頻道只對到一個對話：確認寫明群名與預覽，按鈕只帶頻道與 ts
+    // Top level, in a channel that belongs to one chat: the confirmation names the group and shows a preview, and the buttons only carry the channel and ts
     [Fact]
     public async Task Top_level_mention_asks_for_confirmation()
     {
@@ -63,7 +63,7 @@ public partial class SlackSenderTests
         Assert.Equal("cancel", buttons[1].GetProperty("action_id").GetString());
     }
 
-    // 讀那則來做預覽失敗：預覽改用事件裡的文字，確認照樣出來（按 Send 時本來就會再讀一次）
+    // Reading the message for the preview fails: preview the text in the event instead, and still show the confirmation (Send reads it again anyway)
     [Fact]
     public async Task Preview_falls_back_to_the_event_text_when_reading_fails()
     {
@@ -76,7 +76,7 @@ public partial class SlackSenderTests
         Assert.Contains("> hello", blocks[0].GetProperty("text").GetProperty("text").GetString());
     }
 
-    // 頻道沒連到 Teams 對話：說真正的原因，不要被讀訊息的錯誤蓋掉（那種錯誤重試也沒用）
+    // The channel isn't connected to a Teams chat: give the real reason, not hidden behind the error from reading the message (retrying that wouldn't help)
     [Fact]
     public async Task Unlinked_channel_is_reported_even_when_reading_fails()
     {
@@ -89,7 +89,7 @@ public partial class SlackSenderTests
         Assert.Contains("isn't linked", ephemeral.GetProperty("text").GetString());
     }
 
-    // DefaultChannel 收所有對話：頂層不知道送哪個，請改在 thread 裡發
+    // DefaultChannel takes every chat: at the top level it isn't clear which one to send to, so ask to send from a thread
     [Fact]
     public async Task Top_level_in_the_default_channel_cannot_send()
     {
@@ -105,7 +105,7 @@ public partial class SlackSenderTests
         Assert.Contains("Reply in the thread", ephemeral.GetProperty("text").GetString());
     }
 
-    // 按 Send：重讀那則、轉成 HTML、clientMessageId 是 ts 去掉小數點；⏳ → 已送出，確認收掉，頂層那則記進對應表
+    // Send: reads the message again, turns it into HTML, and uses the ts without its dot as clientMessageId; ⏳ → sent, the confirmation goes away, and a top-level message goes into the links
     [Fact]
     public async Task Send_posts_html_and_marks_the_message_sent()
     {
@@ -126,7 +126,7 @@ public partial class SlackSenderTests
         Assert.Equal(("C1", Ts, false), (link?.Channel, link?.Ts, link?.ByBot));
     }
 
-    // thread 裡、上層是轉過來的 Teams 訊息：送到 metadata 裡的對話，當成那則的引用回覆（頻道對到多個對話也行）
+    // In a thread whose parent is a relayed Teams message: sent to the chat in the metadata as a quoted reply to it (also when the channel belongs to several chats)
     [Fact]
     public async Task Reply_in_a_teams_thread_becomes_a_quote_reply()
     {
@@ -137,10 +137,10 @@ public partial class SlackSenderTests
         var post = Assert.Single(s.Gateway.Requests, r => r.Method == "POST");
         Assert.Equal($"/v1/chats/{Chat}/messages", post.Path);
         Assert.Equal("1793210000000", JsonDocument.Parse(post.Body).RootElement.GetProperty("replyToId").GetString());
-        Assert.Null(s.Links.Lookup(TeamsId)); // thread 裡發的推回來時由 bot 貼，照 metadata 對應
+        Assert.Null(s.Links.Lookup(TeamsId)); // one sent in a thread is posted by the bot when it is pushed back, and linked by its metadata
     }
 
-    // thread 上層是從 Slack 發過去的那則（bot 按了 📤）：它在 Teams 上就是一則訊息，回它要引用它，不是送一則普通訊息
+    // The thread's parent was sent from Slack (the bot added 📤): it is a message in Teams, so a reply has to quote it, not go out as an ordinary message
     [Fact]
     public async Task Reply_under_a_message_sent_from_slack_quotes_it()
     {
@@ -157,7 +157,7 @@ public partial class SlackSenderTests
         Assert.Equal("1793200000000", JsonDocument.Parse(post.Body).RootElement.GetProperty("replyToId").GetString());
     }
 
-    // 上層那則在 Teams 上找不到（在那邊刪了）：不改送普通訊息，說明不送
+    // The parent can't be found in Teams (deleted there): don't send an ordinary message instead; say that it isn't sent
     [Fact]
     public async Task Reply_under_a_sent_message_missing_from_teams_is_refused()
     {
@@ -171,7 +171,7 @@ public partial class SlackSenderTests
         Assert.Contains("Couldn't find this thread's message in Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 找到比那則 Slack 訊息還早的就停：不停的話，每次都把整個對話翻完
+    // Stop once messages are older than the Slack message: otherwise the whole chat is paged through every time
     [Fact]
     public async Task Looking_for_a_sent_message_stops_before_the_slack_message()
     {
@@ -188,7 +188,7 @@ public partial class SlackSenderTests
         Assert.Contains("Couldn't find this thread's message in Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 到 Teams 查上層那則一時失敗：不知道要引用哪則，不送，給 Retry
+    // Looking up the parent in Teams fails for a moment: it isn't clear what to quote, so don't send, and offer Retry
     [Fact]
     public async Task Lookup_failure_for_a_sent_parent_offers_a_retry()
     {
@@ -204,7 +204,7 @@ public partial class SlackSenderTests
         Assert.Equal("retry", last.GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // thread 上層是別的 bot 轉的 Teams 訊息（共用頻道時）：它的 metadata 不採信，也不能改照頻道的規則送去別的對話，直接說明不送
+    // The thread's parent is a Teams message relayed by another bot (in a shared channel): its metadata isn't trusted, and it must not go to another chat by the channel's rule either, so just say that it isn't sent
     [Fact]
     public async Task Reply_under_another_bots_message_is_refused()
     {
@@ -217,7 +217,7 @@ public partial class SlackSenderTests
         Assert.Contains("another Slack app", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // thread 上層是自己 bot 轉的，但 metadata 沒有對話 id：頻道只對到一個對話也不照它猜，直接說明不送
+    // The thread's parent was relayed by our own bot but its metadata has no chat id: even when the channel belongs to one chat, don't guess from that; just say that it isn't sent
     [Fact]
     public async Task Reply_under_a_relayed_message_without_chat_is_refused()
     {
@@ -231,7 +231,7 @@ public partial class SlackSenderTests
         Assert.Contains("which chat", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // @bot 時也一樣：確認那則直接說明，沒有 Send 按鈕
+    // The same at @bot: the confirmation explains it directly, without a Send button
     [Fact]
     public async Task Mention_under_another_bots_message_gets_no_send_button()
     {
@@ -245,7 +245,7 @@ public partial class SlackSenderTests
         Assert.False(ephemeral.TryGetProperty("blocks", out _));
     }
 
-    // 確認之後那則被刪了：Slack 會回別則，核對 ts 後不送
+    // The message is deleted after the confirmation: Slack returns another one, and after comparing the ts it isn't sent
     [Fact]
     public async Task Deleted_message_is_not_sent()
     {
@@ -257,7 +257,7 @@ public partial class SlackSenderTests
         Assert.Contains("gone", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // thread 整個不在了也是被刪掉，跟「Slack 一時讀不到」不一樣：後者才該叫人重試
+    // When the whole thread is gone it was deleted too, unlike "Slack can't be read right now": only the latter should ask for a retry
     [Fact]
     public async Task Message_in_a_deleted_thread_is_reported_as_gone()
     {
@@ -270,7 +270,7 @@ public partial class SlackSenderTests
         Assert.Contains("gone", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 白名單裡的人按的，但那則是別人寫的：不能用他的名義送出去
+    // Pressed by someone on the allowlist, but another person wrote the message: it must not go out under this person's name
     [Fact]
     public async Task Message_written_by_someone_else_is_not_sent()
     {
@@ -281,7 +281,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
     }
 
-    // 已經有 bot 的已送出表情（連點、重送事件）：不再送
+    // The bot's sent emoji is already there (a double click, a repeated event): don't send again
     [Fact]
     public async Task Already_sent_message_is_not_sent_again()
     {
@@ -293,7 +293,7 @@ public partial class SlackSenderTests
         Assert.Contains("already sent", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 停在 ⏳ 卻沒人在送（上次送到一半 relay 重啟）：先到對話裡找，已經在就補成已送出、不再送
+    // Stuck at ⏳ with nobody sending (the relay restarted halfway last time): look in the chat first, and if it is there mark it as sent and don't send again
     [Fact]
     public async Task Leftover_hourglass_that_reached_teams_is_not_sent_again()
     {
@@ -309,7 +309,7 @@ public partial class SlackSenderTests
         Assert.Contains("already sent", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 停在 ⏳、對話裡也沒有：上次根本沒送出去，照常送
+    // Stuck at ⏳ and not in the chat either: it was never sent last time, so send as usual
     [Fact]
     public async Task Leftover_hourglass_that_never_reached_teams_is_sent()
     {
@@ -321,7 +321,7 @@ public partial class SlackSenderTests
         Assert.Single(s.Gateway.Requests, r => r.Method == "POST");
     }
 
-    // 別人按（不在白名單）：不送
+    // Pressed by someone else (not on the allowlist): don't send
     [Fact]
     public async Task Click_by_someone_not_on_the_list_sends_nothing()
     {
@@ -332,7 +332,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "POST");
     }
 
-    // gateway 回 4xx：確定沒送，⚠️ 加 Retry
+    // The gateway returns 4xx: certainly not sent, so ⚠️ and Retry
     [Fact]
     public async Task Refused_send_offers_a_retry()
     {
@@ -347,7 +347,7 @@ public partial class SlackSenderTests
         Assert.Equal("retry", last.GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // gateway 沒給結果（5xx / 逾時）但對話裡已經有這個 clientMessageId：算送到了，不給 Retry（Teams 不去重，重送會變兩則）
+    // No result from the gateway (5xx / timeout), but the chat already has this clientMessageId: it was delivered, so no Retry (Teams doesn't deduplicate, and sending again makes two)
     [Fact]
     public async Task Unanswered_send_found_in_the_chat_counts_as_sent()
     {
@@ -363,7 +363,7 @@ public partial class SlackSenderTests
         Assert.NotNull(s.Links.Lookup(TeamsId));
     }
 
-    // 沒給結果、對話裡也還沒有：給 Retry，Retry 會先再查一次
+    // No result, and not in the chat yet either: offer Retry, which looks again first
     [Fact]
     public async Task Unanswered_send_missing_from_the_chat_offers_a_checked_retry()
     {
@@ -377,7 +377,7 @@ public partial class SlackSenderTests
         Assert.Contains("Retry checks the chat again", Responses(s)[^1].GetProperty("blocks")[0].GetProperty("text").GetProperty("text").GetString());
     }
 
-    // 查詢失敗時保留 ⏳；Retry 先重新查對話，不可直接再 POST
+    // Keep ⏳ when the lookup fails; Retry has to look in the chat again first and must not POST right away
     [Fact]
     public async Task Unknown_send_outcome_is_preserved_and_retry_checks_before_posting()
     {
@@ -404,14 +404,14 @@ public partial class SlackSenderTests
 
         await s.Sender.OnActionAsync(Click("retry", $"C1|{Ts}|"), Ct);
 
-        // 再查一次也失敗：還是不知道，照樣留著 Retry（重新 @bot 會是新的 ts，等於跳過檢查）
+        // The second lookup fails too: still unknown, so keep Retry (a new @bot would have a new ts, which would skip the check)
         Assert.Single(s.Gateway.Requests, r => r.Method == "POST");
         var last = Responses(s)[^1];
         Assert.Contains("checking the chat failed", last.GetProperty("blocks")[0].GetProperty("text").GetProperty("text").GetString());
         Assert.Equal("retry", last.GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // SSE 先確認成功時，稍後回來的空查詢不能把已送出的訊息降成失敗
+    // SSE confirmed the delivery first: an empty lookup that comes back later must not turn the sent message into a failure
     [Fact]
     public async Task Verification_cannot_downgrade_a_concurrently_confirmed_send()
     {
@@ -445,7 +445,7 @@ public partial class SlackSenderTests
         Assert.NotNull(s.Links.Lookup(TeamsId));
     }
 
-    // 上次結果不明、當時查不到而標了 ⚠️；按 Retry 時那則已經出現在對話裡：補成已送出，不再送（Teams 不去重）
+    // The outcome was unknown last time and the lookup found nothing, so it got ⚠️; by the time Retry is pressed it has shown up in the chat: mark it as sent and don't send again (Teams doesn't deduplicate)
     [Fact]
     public async Task Retry_after_a_warning_finds_a_late_send_instead_of_sending_again()
     {
@@ -461,7 +461,7 @@ public partial class SlackSenderTests
         Assert.Contains("already sent", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 讀 Slack 一時失敗不是「那則被刪了」：什麼都不送，給 Retry
+    // Slack can't be read for a moment, which doesn't mean "it was deleted": send nothing and offer Retry
     [Fact]
     public async Task Slack_read_failure_offers_a_retry_instead_of_saying_the_message_is_gone()
     {
@@ -479,7 +479,7 @@ public partial class SlackSenderTests
         Assert.Equal("retry", last.GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // 送出中的過場訊息附 Check again：relay 送到一半重啟時，使用者還有路可走（按了會先查再送）
+    // The interim message while sending has Check again: if the relay restarts halfway, the user still has a way on (it looks first and then sends)
     [Fact]
     public async Task Sending_notice_offers_a_check_again_button()
     {
@@ -492,7 +492,7 @@ public partial class SlackSenderTests
         Assert.Equal(("retry", "Check again"), (button.GetProperty("action_id").GetString(), button.GetProperty("text").GetProperty("text").GetString()));
     }
 
-    // 推回來可能比 API 回應早到：那時就要認得是自己發的，不然 Slack 上會多貼一則
+    // The push back may come before the API's response: it has to be recognized as our own by then, or Slack gets an extra message
     [Fact]
     public async Task Echo_that_arrives_before_the_response_is_not_reposted()
     {
@@ -513,7 +513,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 連點 Send：兩次都在按上 ⏳ 之前讀到那則，只看表情擋不住，Teams 上就變兩則
+    // Send is pressed twice quickly: both read the message before ⏳ is added, so the emoji alone can't stop the second, and Teams would get two
     [Fact]
     public async Task Double_click_sends_once()
     {
@@ -528,7 +528,7 @@ public partial class SlackSenderTests
         Assert.Single(s.Gateway.Requests, r => r.Method == "POST");
     }
 
-    // thread 裡發的：推回來（送到了）但換表情失敗，發話那邊的查詢又查不到：不能標失敗、說可以重送
+    // Sent in a thread: pushed back (delivered), but changing the emoji failed, and the sending side's lookup finds nothing: don't mark it as failed or say it can be sent again
     [Fact]
     public async Task Delivered_thread_send_is_not_marked_failed_when_its_emoji_failed()
     {
@@ -561,7 +561,7 @@ public partial class SlackSenderTests
         Assert.Contains("Sent to Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 推回那邊正在換成已送出表情（拿著鎖）時，發話那邊的空查詢進到標失敗：要等它做完、看到已確認就收手
+    // While the push back is changing to the sent emoji (holding the lock), the sending side's empty lookup gets to marking it as failed: it has to wait for that, see that it is confirmed, and stop
     [Fact]
     public async Task Failure_marking_waits_for_an_in_flight_confirmation()
     {
@@ -597,7 +597,7 @@ public partial class SlackSenderTests
             new Dictionary<string, string> { [Chat] = "C1" }, null, Ct);
         await confirming.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         releaseVerification.SetResult();
-        // 讓發話那邊走到標失敗、卡在鎖上。來不及走到也不會誤判失敗，只是這次沒測到競態（拿掉鎖的 mutation 實測抓得到）
+        // Lets the sending side get to marking it as failed and wait for the lock. If it doesn't get there in time the test doesn't fail wrongly, it just misses the race this once (a mutation that removes the lock really is caught)
         await Task.Delay(200, Ct);
         releaseConfirm.SetResult();
         await Task.WhenAll(sending, echo).WaitAsync(TimeSpan.FromSeconds(10), Ct);
@@ -607,7 +607,7 @@ public partial class SlackSenderTests
         Assert.NotNull(s.Links.Lookup(TeamsId));
     }
 
-    // 送到了但換表情失敗：一定要回話，而且不能給 Retry（訊息已經在 Teams 上，Teams 不去重）
+    // Delivered, but changing the emoji failed: always answer, and without Retry (the message is in Teams, and Teams doesn't deduplicate)
     [Fact]
     public async Task Sent_message_is_reported_even_when_its_status_emoji_fails()
     {
@@ -623,7 +623,7 @@ public partial class SlackSenderTests
         Assert.False(last.TryGetProperty("blocks", out _));
     }
 
-    // gateway 拒絕、⚠️ 又按不上：還是要給 Retry，不能停在「Sending…」
+    // The gateway refuses and ⚠️ can't be added either: still offer Retry, don't stay at "Sending…"
     [Fact]
     public async Task Refused_send_offers_a_retry_even_when_the_warning_emoji_fails()
     {
@@ -637,7 +637,7 @@ public partial class SlackSenderTests
         Assert.Equal("retry", Responses(s)[^1].GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // ⏳ 按不上：什麼都不送，給 Retry
+    // ⏳ can't be added: send nothing and offer Retry
     [Fact]
     public async Task Failure_to_mark_sending_sends_nothing_and_offers_a_retry()
     {
@@ -651,7 +651,7 @@ public partial class SlackSenderTests
         Assert.Equal("retry", Responses(s)[^1].GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // Cancel：收掉確認，什麼都不送
+    // Cancel: the confirmation goes away and nothing is sent
     [Fact]
     public async Task Cancel_removes_the_confirmation()
     {
@@ -663,7 +663,7 @@ public partial class SlackSenderTests
         Assert.True(Assert.Single(Responses(s)).GetProperty("delete_original").GetBoolean());
     }
 
-    // Socket Mode 沒及時 ack 會重送同一個事件：只回一次確認
+    // Socket Mode sends the same event again when it isn't acked in time: only one confirmation
     [Fact]
     public async Task Redelivered_event_is_handled_once()
     {
@@ -687,7 +687,7 @@ public partial class SlackSenderTests
          "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"user","user_id":"UBOT"},{"type":"text","text":" hello"}]}]}]}
         """;
 
-    // thread 上層換成自己從 Slack 發過去的那則：人發的、bot 按了 📤，沒有 metadata
+    // Makes the thread's parent a message we sent from Slack: written by a person, with the bot's 📤 and no metadata
     private static void UseSentParent(Setup s)
     {
         var read = s.Slack.Respond!;

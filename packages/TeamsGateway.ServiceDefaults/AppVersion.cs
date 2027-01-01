@@ -3,9 +3,10 @@ using System.Reflection;
 namespace Microsoft.Extensions.Hosting;
 
 /// <summary>
-/// 這支程式的版本，取自 build 時 SDK 壓進的 <see cref="AssemblyInformationalVersionAttribute"/>：
-/// release 帶 <c>-p:Version</c>，後面接 Source Link 從 git 拿到的 commit。commit 縮成 7 碼，例如 <c>0.3.0+33be044</c>；
-/// 本機 build 是 <c>0.0.0-dev+…</c>（根目錄 <c>Directory.Build.props</c>）。
+/// This program's version, from the <see cref="AssemblyInformationalVersionAttribute"/> the SDK puts in at build time:
+/// a release passes <c>-p:Version</c>, followed by the commit Source Link gets from git. The commit is cut to 7
+/// characters, for example <c>0.3.0+33be044</c>; a local build is <c>0.0.0-dev+…</c> (<c>Directory.Build.props</c> in
+/// the root).
 /// </summary>
 public static class AppVersion
 {

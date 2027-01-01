@@ -42,14 +42,14 @@ public class ApiKeyServiceTests
         Assert.True(await service.RevokeAsync(key.Id, TestContext.Current.CancellationToken));
 
         Assert.Null(await service.ValidateAsync(raw, TestContext.Current.CancellationToken));
-        Assert.False(await service.RevokeAsync(key.Id, TestContext.Current.CancellationToken)); // 重複撤銷
+        Assert.False(await service.RevokeAsync(key.Id, TestContext.Current.CancellationToken)); // revoked twice
     }
 
     [Fact]
     public async Task List_orders_by_created_at()
     {
-        // 回歸：ListAsync 用 OrderBy(CreatedAt)，CreatedAt 是 DateTimeOffset。
-        // SQLite 不能對 DateTimeOffset 做 ORDER BY，converter 沒設好這裡會丟 500。
+        // Regression: ListAsync uses OrderBy(CreatedAt), and CreatedAt is a DateTimeOffset.
+        // SQLite can't ORDER BY a DateTimeOffset, so without the right converter this throws a 500.
         using var db = new TestDb();
         var service = new ApiKeyService(db);
         await service.CreateAsync("a", ct: TestContext.Current.CancellationToken);

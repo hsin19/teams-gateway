@@ -3,23 +3,32 @@ using System.Runtime.CompilerServices;
 namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
-/// relay 收事件的來源（ADR 0006）：背後是 SSE 還是 broker 由 <c>Relay:Source</c> 決定，呼叫端只管轉送。
-/// 約定「拿下一筆 = 上一筆處理完」：source 在這時推進自己的游標（SSE 的 <c>Last-Event-ID</c>、broker 的 commit）。
-/// 斷線重連、退避也在 source 裡，呼叫端拿到的是一條不會斷的串流。順序只保證在同一個對話內。
+/// Where the relay's events come from (ADR 0006): <c>Relay:Source</c> decides whether SSE or a broker is behind it, and
+/// the caller only relays.
+/// The agreement is that taking the next one = the last one is done: that is when the source moves its own cursor
+/// (SSE's <c>Last-Event-ID</c>, a broker's commit).
+/// Reconnecting and backing off are in the source too, so the caller gets a stream that never breaks. The order is only
+/// guaranteed within one chat.
 /// </summary>
 public interface IEventSource
 {
-    /// <param name="chats">只收這些 Teams 對話；null = 全部。</param>
-    /// <param name="resumeAfter">剛啟動、source 自己沒有游標時，從這則 Teams 訊息之後續接；null = 從現在開始。</param>
+    /// <param name="chats">Only these Teams chats; null = all.</param>
+    /// <param name="resumeAfter">Right after startup, when the source has no cursor of its own, resume after this Teams
+    /// message; null = from now.</param>
     IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, string? resumeAfter, CancellationToken ct);
 
-    /// <summary>現在連著來源嗎（給 <c>/health</c>）：還沒開始讀、斷線後退避重連的空檔都是 false。</summary>
+    /// <summary>
+    /// Whether it is connected to the source right now (for <c>/health</c>): false both before reading starts and while
+    /// backing off after a break.
+    /// </summary>
     bool Connected { get; }
 }
 
 /// <summary>
-/// 從 gateway 的 SSE（<c>/v1/events</c>）收事件。游標是 <c>Last-Event-ID</c>（處理完的最後一個事件序號），斷線就帶它重連；
-/// 剛啟動、還沒有序號時，從呼叫端給的那則 Teams 訊息之後續接（<c>afterMessage</c>）。重送的事件由呼叫端照版本 / 序號去重。
+/// Takes events from the gateway's SSE (<c>/v1/events</c>). The cursor is <c>Last-Event-ID</c> (the number of the last
+/// event that is done), which a reconnect after a break gives back;
+/// right after startup, without a number yet, it resumes after the Teams message the caller gives
+/// (<c>afterMessage</c>). The caller removes duplicates of events sent again, by version / number.
 /// </summary>
 public sealed class SseEventSource(GatewayEventStream stream, ILogger<SseEventSource> logger) : IEventSource
 {
@@ -28,7 +37,7 @@ public sealed class SseEventSource(GatewayEventStream stream, ILogger<SseEventSo
 
     public bool Connected => stream.Connected;
 
-    /// <summary>斷線後第一次重連前等多久（測試調短）。</summary>
+    /// <summary>How long to wait before the first reconnect after a break (shortened in tests).</summary>
     internal TimeSpan FirstBackoff { get; init; } = MinBackoff;
 
     public async IAsyncEnumerable<StreamEvent> ReadAsync(IReadOnlyCollection<string>? chats, string? resumeAfter, [EnumeratorCancellation] CancellationToken ct)
@@ -47,7 +56,7 @@ public sealed class SseEventSource(GatewayEventStream stream, ILogger<SseEventSo
                     try
                     {
                         if (!await events.MoveNextAsync())
-                            break; // 對方關掉連線：照樣退避後重連
+                            break; // the other side closed the connection: back off and reconnect as usual
                         evt = events.Current;
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -59,9 +68,9 @@ public sealed class SseEventSource(GatewayEventStream stream, ILogger<SseEventSo
                         logger.LogWarning(ex, "Gateway SSE connection dropped; reconnecting in {Seconds}s", backoff.TotalSeconds);
                         break;
                     }
-                    backoff = FirstBackoff; // 收得到就重置退避
+                    backoff = FirstBackoff; // something arrives, so the backoff starts over
                     yield return evt;
-                    lastId = evt.Id ?? lastId; // 呼叫端來拿下一筆 = 這筆處理完（或放棄）了，才往前推
+                    lastId = evt.Id ?? lastId; // the caller taking the next one = this one is done (or given up), and only then does it move
                 }
             }
 

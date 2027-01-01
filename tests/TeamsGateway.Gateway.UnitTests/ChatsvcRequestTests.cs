@@ -8,7 +8,7 @@ using TeamsGateway.Gateway.Data;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>打 chatsvc 的那幾步：token 被拒、翻頁找訊息、發話的 id。</summary>
+/// <summary>The steps of calling chatsvc: a refused token, paging to find a message, the id of a send.</summary>
 public sealed class ChatsvcRequestTests : IDisposable
 {
     private const string Conv = "19:x@thread.v2";
@@ -23,7 +23,7 @@ public sealed class ChatsvcRequestTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // 好幾個請求同時 401：等的期間別人已經換到新的就用它，不能每個都重跑登入（會被限流）。這裡沒有 cookie，真的去重換就會丟例外
+    // Several requests get a 401 at once: if another one got a new token while this one waited, use it. They can't all sign in again (that gets rate limited). There are no cookies here, so really signing in would throw
     [Fact]
     public async Task Unauthorized_request_reuses_a_token_minted_meanwhile()
     {
@@ -40,7 +40,7 @@ public sealed class ChatsvcRequestTests : IDisposable
         Assert.Equal(["old", "new"], used);
     }
 
-    // 訊息 id 是發話時間、翻頁看的是 version，不保證同一個時鐘：差幾秒不能就當成翻過頭
+    // A message id is its send time while paging goes by version, and they don't necessarily share a clock: a few seconds' difference doesn't mean paging went past it
     [Fact]
     public async Task Finding_a_message_allows_for_clock_differences()
     {
@@ -52,7 +52,7 @@ public sealed class ChatsvcRequestTests : IDisposable
         Assert.Equal($"{id}", (await chatsvc.FindMessageAsync(Conv, $"{id}", Ct))?.Id);
     }
 
-    // 沒指定 clientMessageId 時不能用時間戳：同一毫秒的兩則會撞號，網頁版畫成一則
+    // Without a clientMessageId it can't be a timestamp: two messages in the same millisecond would collide, and the web client draws them as one
     [Fact]
     public async Task Generated_client_message_ids_are_not_timestamps()
     {
@@ -61,7 +61,7 @@ public sealed class ChatsvcRequestTests : IDisposable
         var first = await chatsvc.SendMessageAsync(Conv, "hi", "me", Ct);
         var second = await chatsvc.SendMessageAsync(Conv, "hi", "me", Ct);
 
-        Assert.Equal(19, first.ClientMessageId.Length); // 毫秒時間戳是 13 碼
+        Assert.Equal(19, first.ClientMessageId.Length); // a millisecond timestamp has 13 digits
         Assert.NotEqual(first.ClientMessageId, second.ClientMessageId);
     }
 

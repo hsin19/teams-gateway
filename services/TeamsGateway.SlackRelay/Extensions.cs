@@ -11,8 +11,9 @@ public static class Extensions
     {
         builder.Services.AddOptions<RelayOptions>().BindConfiguration("Relay");
 
-        // SSE 是長連線，刻意不走 IHttpClientFactory——ServiceDefaults 對 factory client 預設套的
-        // resilience handler 有 ~30s timeout 會掐斷串流。單一 app-lifetime 的 HttpClient 正合適。
+        // SSE is a long connection and deliberately does not go through IHttpClientFactory: the resilience handler
+        // ServiceDefaults adds to factory clients has a timeout of ~30s, which would cut the stream. One HttpClient for
+        // the app's lifetime is just right.
         builder.Services.AddSingleton(sp =>
         {
             var gateway = sp.GetRequiredService<IOptions<RelayOptions>>().Value.Gateway;
@@ -26,16 +27,18 @@ public static class Extensions
             return new GatewayEventStream(http, sp.GetRequiredService<ILogger<GatewayEventStream>>());
         });
 
-        // 收事件的來源（ADR 0006）：換傳輸 = 多一個 IEventSource 實作 + Relay:Source，RelayWorker 不用改
+        // Where events come from (ADR 0006): another transport = one more IEventSource implementation + Relay:Source,
+        // without changing RelayWorker.
         var source = builder.Configuration["Relay:Source"] ?? "Sse";
         if (!string.Equals(source, "Sse", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Unsupported Relay:Source '{source}' (only Sse is supported)");
         builder.Services.AddSingleton<IEventSource, SseEventSource>();
 
-        // 只進 /health；/alive 照 ServiceDefaults 只看 process 有沒有回應
+        // Only in /health; /alive, as ServiceDefaults has it, only looks at whether the process responds.
         builder.Services.AddHealthChecks().AddCheck<RelayHealthCheck>("relay");
 
-        // Slack 是短請求，走 factory：resilience 的 transient retry 反而有用
+        // Slack calls are short requests, so they use the factory: there, resilience's retries of passing errors do
+        // help.
         builder.Services.AddHttpClient<SlackClient>((sp, http) =>
         {
             var slack = sp.GetRequiredService<IOptions<RelayOptions>>().Value.Slack;
@@ -44,7 +47,8 @@ public static class Extensions
                 http.DefaultRequestHeaders.Authorization = new("Bearer", slack.BotToken);
         });
 
-        // 查 gateway /v1/status、/v1/chats、代抓圖片 /v1/media、發話的短請求，走 factory（發話是 POST，resilience 不會重送）
+        // Short requests to the gateway use the factory: /v1/status, /v1/chats, images through /v1/media, and sending
+        // (a POST, which resilience does not send again).
         builder.Services.AddHttpClient<GatewayStatusClient>(ConfigureGateway);
         builder.Services.AddHttpClient<GatewayMediaClient>(ConfigureGateway);
         builder.Services.AddHttpClient<GatewaySendClient>(ConfigureGateway);
@@ -55,7 +59,8 @@ public static class Extensions
         builder.Services.AddSingleton<SendTracker>();
         builder.Services.AddHostedService<RelayWorker>();
 
-        // Slack → Teams 發話（ADR 0012）：沒設 Relay:Slack:AppToken 時 Socket Mode 不連，其他照常
+        // Sending from Slack to Teams (ADR 0012): without Relay:Slack:AppToken Socket Mode does not connect, and the
+        // rest works as usual.
         builder.Services.AddSingleton<ISlackEnvelopeHandler, SlackSender>();
         builder.Services.AddSingleton<SlackSocketMode>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<SlackSocketMode>());

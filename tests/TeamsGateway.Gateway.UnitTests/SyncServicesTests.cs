@@ -15,10 +15,10 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>回補、輪詢、慢更新整條跑一遍，chatsvc 是假的（<see cref="FakeChatsvc"/>）。</summary>
+/// <summary>Runs backfill, polling and slow sync from end to end against a fake chatsvc (<see cref="FakeChatsvc"/>).</summary>
 public sealed class SyncServicesTests : IDisposable
 {
-    private const string Broken = "19:a-broken@thread.v2"; // 排在前面
+    private const string Broken = "19:a-broken@thread.v2"; // comes first in order
     private const string Conv = "19:b@thread.v2";
 
     private readonly TestDb _db = new();
@@ -45,7 +45,7 @@ public sealed class SyncServicesTests : IDisposable
         _services = services.BuildServiceProvider();
     }
 
-    // chatsvc 給的是新→舊：照原樣發出去，訂閱者那邊（Slack）順序會顛倒
+    // chatsvc returns newest → oldest: publishing in that order would turn the messages upside down for subscribers (Slack)
     [Theory]
     [InlineData("backfill")]
     [InlineData("poll")]
@@ -60,7 +60,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Equal(_chatsvc.Messages[Conv].Select(m => m.Id).Reverse(), await PublishedAsync());
     }
 
-    // 帳號被踢出某個群（403）：排在它後面的對話照樣要輪到
+    // The account was removed from a group (403): the chats after it still get their turn
     [Theory]
     [InlineData("poll")]
     [InlineData("reconcile")]
@@ -75,7 +75,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Single(await PublishedAsync());
     }
 
-    // 取消訂閱的對話不再追（帳號所在的群不只訂閱的那些）
+    // Chats that were unsubscribed are no longer followed (the account is in more groups than the subscribed ones)
     [Theory]
     [InlineData("poll")]
     [InlineData("reconcile")]
@@ -89,7 +89,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Empty(await PublishedAsync());
     }
 
-    // Trouter 推的是帳號所有的對話：沒訂閱的不能入庫，更不能發給訂閱者
+    // Trouter pushes every chat of the account: one that isn't subscribed must not be stored, let alone sent to subscribers
     [Fact]
     public async Task Pushes_from_unsubscribed_chats_are_dropped()
     {
@@ -104,7 +104,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Equal(0, await db.MessageEvents.CountAsync(Ct));
     }
 
-    // 不支援的類型不能默默消失：訂閱中的對話要計數（加人之類也算，正在輸入不是訊息、不算），沒訂閱的不關 gateway 的事
+    // An unsupported type must not vanish silently: it is counted for subscribed chats (including someone being added; typing isn't a message and doesn't count), and for others it is no business of the gateway's
     [Theory]
     [InlineData("RichText/Media_Card", true, 1)]
     [InlineData("ThreadActivity/AddMember", true, 1)]
@@ -134,7 +134,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Equal(0, await db.MessageEvents.CountAsync(Ct));
     }
 
-    // 剛發的先留給 Trouter：輪詢搶先抓到的話，會誤報成 Trouter 漏接
+    // A message just sent is left to Trouter first: if polling grabbed it, it would be wrongly reported as missed by Trouter
     [Fact]
     public async Task Poll_leaves_fresh_messages_to_trouter()
     {
@@ -146,7 +146,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Empty(await PublishedAsync());
     }
 
-    // 第一次訂閱補的是歷史，不是漏接：只存，不洗進訂閱者
+    // A first subscription fills in history, not a gap: only store it, don't flood subscribers with it
     [Fact]
     public async Task First_backfill_stores_history_without_publishing()
     {
@@ -160,7 +160,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Equal(1, await db.MessageEvents.CountAsync(Ct));
     }
 
-    // 抓滿上限 = 最舊那段可能沒抓到：水位線一動，那段就再也不會補
+    // Reaching the limit = the oldest part may not have been fetched: once the watermark moves, that part is never caught up
     [Theory]
     [InlineData("backfill")]
     [InlineData("poll")]
@@ -174,7 +174,7 @@ public sealed class SyncServicesTests : IDisposable
         Assert.Equal(before, await SyncedThroughAsync());
     }
 
-    // 剛發的訊息 chatsvc 歷史可能還讀不到：水位線要往回留一段，下次重疊抓
+    // chatsvc's history may not have a message just sent yet: the watermark has to stay a little behind so the next fetch overlaps
     [Fact]
     public async Task Backfill_watermark_leaves_time_for_new_messages_to_settle()
     {
@@ -210,7 +210,7 @@ public sealed class SyncServicesTests : IDisposable
 
     private async Task<DateTimeOffset?> AddConversationAsync(string id, int? syncedMinutesAgo, bool subscribed = true)
     {
-        // DB 只存到毫秒
+        // The DB only stores milliseconds
         DateTimeOffset? synced = syncedMinutesAgo is { } m
             ? DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddMinutes(-m).ToUnixTimeMilliseconds())
             : null;
@@ -234,7 +234,7 @@ public sealed class SyncServicesTests : IDisposable
         return ($"{time.ToUnixTimeMilliseconds()}", time);
     }
 
-    /// <summary>照對話回訊息（新→舊，跟真的一樣）；沒設的對話回 403。</summary>
+    /// <summary>Returns messages by chat (newest → oldest, like the real one); 403 for a chat that isn't set up.</summary>
     private sealed class FakeChatsvc : HttpMessageHandler
     {
         public Dictionary<string, (string Id, DateTimeOffset Time)[]> Messages { get; } = [];

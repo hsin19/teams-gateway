@@ -6,8 +6,9 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// 慢更新：定期重掃訂閱對話近期的訊息，把漏接的編輯 / 刪除補進 DB（推播不一定會把每個編輯推來）。
-/// 靠 version upsert——同 id 但 version 更大才更新，所以重掃很便宜。
+/// Slow update: regularly rescans the subscribed chats' recent messages and stores the edits / deletions that were
+/// missed (not every edit is pushed).
+/// It relies on the upsert by version, which only updates the same id with a higher version, so a rescan is cheap.
 /// </summary>
 public sealed class ReconcileService(
     IServiceProvider services,
@@ -21,7 +22,7 @@ public sealed class ReconcileService(
             return;
         var interval = TimeSpan.FromMinutes(minutes);
 
-        if (!await DelayAsync(interval, stoppingToken)) // 第一輪也等一個 interval，讓啟動回補先跑
+        if (!await DelayAsync(interval, stoppingToken)) // the first round waits an interval too, to let the startup backfill go first
             return;
 
         while (!stoppingToken.IsCancellationRequested)
@@ -76,7 +77,7 @@ public sealed class ReconcileService(
             metrics.Delivered(IngestSource.Reconcile, result, item.Dto);
             if (result is IngestResult.Updated)
                 changed++;
-            else if (result is IngestResult.Inserted) // 新訊息要靠慢更新才抓到 = Trouter 跟輪詢都漏了
+            else if (result is IngestResult.Inserted) // a new message that only a slow update found = both Trouter and polling missed it
                 logger.LogWarning("Trouter missed a message, caught by reconcile: {Conversation} message {MessageId} ({Time:u}, {From})",
                     id, item.Dto.Id, item.Dto.Time, item.Dto.FromName);
         }

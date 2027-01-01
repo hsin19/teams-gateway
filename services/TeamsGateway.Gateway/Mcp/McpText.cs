@@ -8,13 +8,15 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Mcp;
 
 /// <summary>
-/// MCP tool 的輸出：給 LLM 讀的純文字，一則一行、像 log；程式要結構化資料走 REST <c>/v1</c>（ADR 0005）。
-/// Teams HTML 轉純文字與附件抽取在 <see cref="TeamsMessageText"/>（<c>Apis/</c> 的引用預覽也共用）。
+/// What the MCP tools output: plain text for an LLM, one message per line, like a log; a program that wants structured
+/// data uses REST <c>/v1</c> (ADR 0005).
+/// Turning Teams HTML into plain text and extracting attachments is in <see cref="TeamsMessageText"/> (shared with the
+/// quote previews of <c>Apis/</c>).
 /// </summary>
 internal static partial class McpText
 {
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
-    // 給 until 用：帶毫秒，同一秒內的訊息才不會被跳過
+    // For until: with milliseconds, so that messages in the same second are not skipped.
     private const string CursorFormat = "yyyy-MM-dd'T'HH:mm:ss.fffzzz";
 
     public static string Transcript(string chatId, MessageWindow window, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
@@ -30,7 +32,10 @@ internal static partial class McpText
         return text.ToString();
     }
 
-    /// <summary>搜尋結果，新的在前。帶訊息 id（接著翻、回覆用）；太長的只留找到的詞附近。</summary>
+    /// <summary>
+    /// The search results, newest first. They have message ids (to page on and to reply); of a long one, only the part
+    /// around the terms that were found.
+    /// </summary>
     public static string SearchResults(IReadOnlyList<(string? Topic, MessageDto Message)> found, bool more, IReadOnlyList<string> terms, TimeZoneInfo zone)
     {
         var text = new StringBuilder();
@@ -47,7 +52,10 @@ internal static partial class McpText
 
     private const int ExcerptLength = 300;
 
-    /// <summary>併成一行；超過 <see cref="ExcerptLength"/> 就只留第一個找到的詞附近。</summary>
+    /// <summary>
+    /// Joins it into one line; longer than <see cref="ExcerptLength"/>, only the part around the first term that was
+    /// found stays.
+    /// </summary>
     internal static string Excerpt(string body, IReadOnlyList<string> terms)
     {
         var line = LineBreakRegex().Replace(body, " ");
@@ -56,7 +64,7 @@ internal static partial class McpText
         var hit = terms.Select(t => line.IndexOf(t, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
         var start = Math.Clamp(hit - ExcerptLength / 3, 0, line.Length - ExcerptLength);
         var end = start + ExcerptLength;
-        // 不切在 emoji 之類的 surrogate pair 中間
+        // Does not cut a surrogate pair such as an emoji in half.
         if (start > 0 && char.IsLowSurrogate(line[start]))
             start--;
         if (end < line.Length && char.IsLowSurrogate(line[end]))
@@ -64,7 +72,10 @@ internal static partial class McpText
         return $"{(start > 0 ? "…" : "")}{line[start..end]}{(end < line.Length ? "…" : "")}";
     }
 
-    /// <summary>最近有動靜的在前，只留前 <paramref name="limit"/> 個：帳號裡大半是好幾年沒動的對話，全列會吃掉幾萬 token。</summary>
+    /// <summary>
+    /// The most recently active first, only the first <paramref name="limit"/>: most chats of an account have been
+    /// still for years, and listing them all would take tens of thousands of tokens.
+    /// </summary>
     public static string Chats(IReadOnlyList<ConversationDto> chats, TimeZoneInfo zone, int limit, int offset = 0)
     {
         offset = Math.Max(0, offset);
@@ -85,7 +96,10 @@ internal static partial class McpText
         return text.ToString();
     }
 
-    /// <summary>一則一行；內容有多行時後續行縮排兩格，所以新的一則一定從時間開頭。</summary>
+    /// <summary>
+    /// One message per line; more lines of content are indented by two spaces, so a new message always starts with the
+    /// time.
+    /// </summary>
     internal static string Line(MessageDto m, TimeZoneInfo zone, Func<string, string?>? nameOf = null, bool ids = false)
     {
         var head = $"{Format(m.Time, zone, TimeFormat)} {Sender(m)}{(ids ? $" #{m.Id}" : "")}";
@@ -105,7 +119,10 @@ internal static partial class McpText
 
     public static IEnumerable<string> QuotedAuthorMris(MessageDto m) => TeamsMessageText.QuotedAuthorMris(m);
 
-    /// <summary>時區：UTC offset（<c>+08:00</c>、<c>UTC+8</c>）或 IANA 名稱（要主機有時區資料）。</summary>
+    /// <summary>
+    /// A time zone: a UTC offset (<c>+08:00</c>, <c>UTC+8</c>) or an IANA name (which needs time zone data on the
+    /// host).
+    /// </summary>
     public static TimeZoneInfo ParseZone(string spec)
     {
         spec = spec.Trim();
@@ -137,8 +154,8 @@ internal static partial class McpText
     }
 
     /// <summary>
-    /// tool 的時間參數：帶 offset 的 ISO 8601（<c>2026-10-27T09:00:00+08:00</c>、結尾 <c>Z</c>），
-    /// 或不帶 offset 的 <c>2026-10-27 09:00</c>（當成 <paramref name="zone"/> 的時間）。
+    /// A tool's time parameter: ISO 8601 with an offset (<c>2026-10-27T09:00:00+08:00</c>, or ending in <c>Z</c>), or
+    /// <c>2026-10-27 09:00</c> without one (taken as a time in <paramref name="zone"/>).
     /// </summary>
     public static DateTimeOffset? ParseTime(string? value, TimeZoneInfo zone, string name)
     {
@@ -158,7 +175,7 @@ internal static partial class McpText
             }
             catch (ArgumentException)
             {
-                // 日光節約跳過、不存在的那段時間：當成讀不懂
+                // A time that daylight saving skips and that does not exist: treated as not understood.
             }
         }
         throw new McpException($"Can't read {name} '{value}': use ISO 8601 such as 2026-10-27T09:00:00+08:00, or 2026-10-27 09:00 in the given timezone");

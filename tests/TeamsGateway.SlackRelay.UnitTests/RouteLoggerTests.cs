@@ -7,7 +7,7 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>啟動時印的路由：查得到名稱就 <c>名稱 (id)</c>，查不到只印 id。</summary>
+/// <summary>The routes printed at startup: <c>name (id)</c> when the name can be found, otherwise just the id.</summary>
 public class RouteLoggerTests
 {
     private const string Chat = "19:aaa@thread.v2";
@@ -23,7 +23,7 @@ public class RouteLoggerTests
         Assert.Equal(("teams-gateway test (19:aaa@thread.v2)", "#teams-test (C1)"), Assert.Single(lines));
     }
 
-    // gateway 查不到（null）、1:1 沒有名稱、Slack 沒給 channels:read：都退回只印 id
+    // The gateway can't find it (null), a 1:1 chat has no name, Slack wasn't given channels:read: all fall back to just the id
     [Fact]
     public void Missing_names_fall_back_to_ids()
     {
@@ -37,7 +37,7 @@ public class RouteLoggerTests
         Assert.Equal([(Chat, "C1"), ("19:bbb@unq.gbl.spaces", "C2")], oneOnOne);
     }
 
-    // 有 Routes 時只訂閱表內的對話，DefaultChannel 用不到：只在沒有 Routes 時列出來
+    // With Routes, only the chats in the table are subscribed and DefaultChannel isn't used: it is only listed when there are no Routes
     [Fact]
     public void Default_channel_is_listed_only_without_routes()
     {
@@ -59,7 +59,7 @@ public class RouteLoggerTests
         Assert.Equal("teams-test", await Client(slack).GetChannelNameAsync("C1", TestContext.Current.CancellationToken));
     }
 
-    // 還沒給 channels:read（或頻道不存在）：回 null，呼叫端只印 id
+    // channels:read hasn't been granted (or the channel doesn't exist): returns null, and the caller prints just the id
     [Fact]
     public async Task Channel_name_is_null_without_scope()
     {
@@ -72,7 +72,7 @@ public class RouteLoggerTests
     private static SlackClient Client(RecordingSlack slack) =>
         new(new HttpClient(slack) { BaseAddress = new Uri("https://slack.com/api/") }, NullLogger<SlackClient>.Instance);
 
-    // 只是印 log：查名稱失敗的例外冒出去，BackgroundService 掛掉會把整個 relay 停掉
+    // It is only a log line: if the exception from a failed name lookup got out, the BackgroundService would die and take the whole relay down
     [Fact]
     public async Task Failing_lookup_does_not_fault_the_service()
     {

@@ -3,7 +3,7 @@ using TeamsGateway.SlackRelay.Formatting;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>Slack 訊息 → 送到 Teams 的 HTML（ADR 0012）。</summary>
+/// <summary>Slack message → the HTML sent to Teams (ADR 0012).</summary>
 public class SlackRichTextTests
 {
     private const string Bot = "UBOT";
@@ -12,7 +12,7 @@ public class SlackRichTextTests
 
     private static string? ChannelName(string id) => id == "C9" ? "general" : null;
 
-    // rich_text 的結構都轉成對應的 HTML；開頭的 @bot 與它後面的空白拿掉，句子中間的 @人換成名字
+    // Every rich_text structure becomes the matching HTML; the leading @bot and the whitespace after it are removed, and a @person within a sentence becomes the name
     [Fact]
     public void Rich_text_becomes_html_without_the_leading_mention()
     {
@@ -44,7 +44,7 @@ public class SlackRichTextTests
             html);
     }
 
-    // 沒有 blocks（極少數）：退回 mrkdwn 的 text，<…> 的 @、#、連結都轉，Slack 的 entity 還原後再跳脫
+    // Without blocks (very rare): fall back to the mrkdwn text. The @, # and links in <…> are all converted, and Slack's entities are decoded and then escaped again
     [Fact]
     public void Mrkdwn_text_is_the_fallback_without_blocks()
     {
@@ -52,7 +52,7 @@ public class SlackRichTextTests
             SlackRichText.ToHtml("<@UBOT> hi <https://x.com|site> &amp; <@U2> <#C9|general> <!here>\nbye", null, Bot, UserName, ChannelName));
     }
 
-    // 只有 @bot、沒有內容：轉出來是空的，不送
+    // Only @bot with nothing after it: the result is empty and isn't sent
     [Fact]
     public void Only_the_mention_is_blank()
     {
@@ -62,7 +62,7 @@ public class SlackRichTextTests
         Assert.False(SlackRichText.IsBlank("<p>hi</p>"));
     }
 
-    // 開頭是 @bot 才算要發；在句子中間是在討論 bot 本身
+    // Only a leading @bot means "send this"; within a sentence it is talk about the bot itself
     [Theory]
     [InlineData("<@UBOT> hi", true)]
     [InlineData("  <@UBOT|teams-relay> hi", true)]
@@ -72,12 +72,12 @@ public class SlackRichTextTests
     public void Only_a_leading_mention_counts(string? text, bool expected) =>
         Assert.Equal(expected, SlackRichText.StartsWithMention(text, Bot));
 
-    // 確認訊息裡的預覽：拿掉 @bot 的原文，每行放進 Slack 的引用
+    // The preview in the confirmation: the original text without @bot, each line in a Slack quote
     [Fact]
     public void Preview_quotes_the_text_without_the_mention() =>
         Assert.Equal("> hi *there*\n> second", SlackRichText.Preview("<@UBOT> hi *there*\nsecond", Bot));
 
-    // 太長截斷：確認訊息的 section 上限 3000 字，超過整則貼不出來
+    // Cut when too long: a confirmation's section is limited to 3000 characters, and beyond that the whole message can't be posted
     [Fact]
     public void Long_preview_is_truncated()
     {

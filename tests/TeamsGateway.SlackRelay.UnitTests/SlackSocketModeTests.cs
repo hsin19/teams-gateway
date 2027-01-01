@@ -9,7 +9,7 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>Socket Mode 的 envelope、ack 與重連（ADR 0012）。連線本身要真的 Slack，這裡換成 <see cref="FakeWebSocket"/>。</summary>
+/// <summary>Socket Mode's envelopes, acks and reconnects (ADR 0012). The connection itself needs the real Slack; here it is a <see cref="FakeWebSocket"/>.</summary>
 public class SlackSocketModeTests
 {
     [Fact]
@@ -48,7 +48,7 @@ public class SlackSocketModeTests
         Assert.Null(SlackSocketMode.Parse("not json"u8));
     }
 
-    // response_url 帶著 bot token 打出去：只接受 Slack 自己的主機
+    // response_url is called with the bot token: only Slack's own hosts are accepted
     [Theory]
     [InlineData("https://hooks.slack.com/actions/T/1/x", true)]
     [InlineData("http://hooks.slack.com/actions/T/1/x", false)]
@@ -56,7 +56,7 @@ public class SlackSocketModeTests
     [InlineData("https://evil.example/hooks.slack.com", false)]
     public void Only_slack_response_urls_are_used(string url, bool expected) => Assert.Equal(expected, SlackClient.IsSlackUrl(url));
 
-    // 帶著 bot token 的 client：不是 Slack 的網址一個請求都不能送出去
+    // The client with the bot token must not send a single request to a URL that isn't Slack's
     [Fact]
     public async Task Response_outside_slack_is_never_sent()
     {
@@ -67,7 +67,7 @@ public class SlackSocketModeTests
         Assert.Empty(slack.Requests);
     }
 
-    // Slack 要 3 秒內收到 ack，而處理會打 Slack / gateway：前一則還卡著，下一則也要馬上 ack
+    // Slack wants an ack within 3 seconds, and handling calls Slack / the gateway: the next one has to be acked at once even while the previous one is stuck
     [Fact]
     public async Task Envelopes_are_acked_without_waiting_for_the_handler()
     {
@@ -79,7 +79,7 @@ public class SlackSocketModeTests
         Assert.Equal(["""{"envelope_id":"e1"}""", """{"envelope_id":"e2"}"""], ws.Sent);
     }
 
-    // 連不上時越等越久；連上過（收過 hello）就從短的重新等起
+    // Waits longer and longer while it can't connect; after a real connection (hello was received) it starts from short waits again
     [Fact]
     public async Task Backoff_grows_until_a_connection_was_greeted()
     {

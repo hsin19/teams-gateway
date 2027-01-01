@@ -6,7 +6,10 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.SlackRelay.Gateway;
 
-/// <summary>SSE 的一個事件：訊息或表情變動擇一（C# 15 Union）。<see cref="Id"/> 是 gateway 的事件序號，重連時當 <c>Last-Event-ID</c> 帶回去。</summary>
+/// <summary>
+/// An SSE event: either a message or a change of reaction (a C# 15 union). <see cref="Id"/> is the gateway's event
+/// number, given back as <c>Last-Event-ID</c> when reconnecting.
+/// </summary>
 public readonly record struct StreamEvent(string? Id, EventPayload Payload)
 {
     public StreamEvent(string? id, MessageDto? message = null, ReactionDto? reaction = null)
@@ -17,24 +20,28 @@ public readonly record struct StreamEvent(string? Id, EventPayload Payload)
 }
 
 /// <summary>
-/// 連 gateway 的 <c>GET /v1/events</c>（SSE），解析出 <see cref="StreamEvent"/>。
-/// 一次連線 yield 到斷為止；重連與 <c>Last-Event-ID</c> 的續接由呼叫端（<see cref="SseEventSource"/>）掌控。
+/// Connects to the gateway's <c>GET /v1/events</c> (SSE) and parses it into <see cref="StreamEvent"/>s.
+/// One connection yields until it breaks; reconnecting and resuming with <c>Last-Event-ID</c> are up to the caller
+/// (<see cref="SseEventSource"/>).
 /// </summary>
 public sealed class GatewayEventStream(HttpClient http, ILogger<GatewayEventStream> logger, TimeSpan? idleTimeout = null)
 {
-    // gateway 閒置時每 20s 送心跳：這麼久什麼都沒收到 = 連線半死（對方睡眠 / NAT 砍掉），丟例外讓呼叫端重連。
-    // 少了這個，half-open 的 TCP 會讓 ReadLineAsync 永遠卡住，relay 默默停擺
+    // The gateway sends a heartbeat every 20s when idle: nothing at all for this long = the connection is half dead
+    // (the other side sleeps / a NAT cut it), so throw for the caller to reconnect.
+    // Without this, a half-open TCP connection would leave ReadLineAsync hanging forever, and the relay would silently
+    // stop.
     private readonly TimeSpan _idleTimeout = idleTimeout ?? TimeSpan.FromSeconds(60);
 
     private volatile bool _connected;
 
     /// <summary>
-    /// 現在正連著 gateway 的 SSE（給 <c>/health</c>）。半死的連線最多閒置逾時之後就會丟例外、變回 false，
-    /// 不會一直掛著 true。
+    /// Connected to the gateway's SSE right now (for <c>/health</c>). A half-dead connection throws after the idle
+    /// timeout at most and turns this to false, so it does not stay true.
     /// </summary>
     public bool Connected => _connected;
 
-    /// <param name="afterMessage">沒有 <paramref name="lastEventId"/> 時（剛重啟），從這則 Teams 訊息之後續接。</param>
+    /// <param name="afterMessage">Without <paramref name="lastEventId"/> (right after a restart), resume after this
+    /// Teams message.</param>
     public async IAsyncEnumerable<StreamEvent> ConnectAsync(
         string? chats, string? lastEventId, string? afterMessage, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -67,7 +74,8 @@ public sealed class GatewayEventStream(HttpClient http, ILogger<GatewayEventStre
             while (!ct.IsCancellationRequested)
             {
                 string? line;
-                // 每次讀各自計時：只算「等 gateway」的時間，呼叫端處理訊息（傳圖到 Slack 等）花多久都不算
+                // Each read has its own timer: only the time spent waiting for the gateway counts, not how long the
+                // caller takes to handle a message (uploading images to Slack and so on).
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 idle.CancelAfter(_idleTimeout);
                 try
@@ -79,16 +87,16 @@ public sealed class GatewayEventStream(HttpClient http, ILogger<GatewayEventStre
                     throw new TimeoutException($"No data from the gateway SSE for {_idleTimeout.TotalSeconds:0}s (not even a heartbeat); treating it as disconnected");
                 }
                 if (line is null)
-                    break; // 連線被對方關掉
+                    break; // the other side closed the connection
 
                 if (line.Length == 0)
                 {
-                    // 事件邊界：收完一個事件
+                    // The end of an event: it is complete.
                     var parsed = data.Length == 0 ? null : eventType switch
                     {
                         EventKinds.Message when TryParse(data.ToString(), ContractsJsonContext.Default.MessageDto) is { } message => new StreamEvent(eventId, message),
                         EventKinds.Reaction when TryParse(data.ToString(), ContractsJsonContext.Default.ReactionDto) is { } reaction => new StreamEvent(eventId, reaction),
-                        _ => (StreamEvent?)null, // 不認得的事件種類：略過
+                        _ => (StreamEvent?)null, // an unknown kind of event: skip it
                     };
                     eventType = null;
                     eventId = null;
@@ -103,7 +111,7 @@ public sealed class GatewayEventStream(HttpClient http, ILogger<GatewayEventStre
                 else if (line.StartsWith("data:", StringComparison.Ordinal))
                     data.Append(line["data:".Length..].TrimStart());
                 else if (line.StartsWith("id:", StringComparison.Ordinal))
-                    eventId = line["id:".Length..].Trim(); // 事件序號，不是訊息 id（編輯會沿用訊息 id）
+                    eventId = line["id:".Length..].Trim(); // the event number, not the message id (which an edit reuses)
             }
         }
         finally

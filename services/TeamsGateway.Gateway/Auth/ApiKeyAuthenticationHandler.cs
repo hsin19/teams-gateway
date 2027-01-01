@@ -6,10 +6,11 @@ using Microsoft.Extensions.Options;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// API key（<c>Authorization: Bearer tgw_...</c> 或 <c>X-Api-Key</c>）。認得的 key 給 <see cref="GatewayRoles.Api"/>，
-/// 不是唯讀的再給 <see cref="GatewayRoles.Send"/>，並帶上能碰哪些對話（<see cref="ChatAccess"/>）；
-/// 還有 key 的 id（<see cref="CurrentUser.ApiKeyId"/>：SSE 確認沒被撤銷、webhook 依 key 分開管）。
-/// 不是 <c>tgw_</c> 開頭的不歸它管（NoResult），留給其他 scheme。
+/// An API key (<c>Authorization: Bearer tgw_...</c> or <c>X-Api-Key</c>). A known key gets
+/// <see cref="GatewayRoles.Api"/>, one that is not read-only also <see cref="GatewayRoles.Send"/>, along with the chats
+/// it can touch (<see cref="ChatAccess"/>) and the key's id (<see cref="CurrentUser.ApiKeyId"/>: SSE checks that it has
+/// not been revoked, and webhooks are kept apart by key).
+/// Anything that does not start with <c>tgw_</c> is not its business (NoResult) and is left to the other schemes.
 /// </summary>
 public sealed class ApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, ApiKeyService keys)

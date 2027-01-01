@@ -2,11 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：不靠瀏覽器，自己連 Trouter、註冊推播、收訊息事件。
+"""Spike: connects to Trouter without a browser, registers for pushes and receives message events.
 
-    uv run trouter_client.py [秒數]
+    uv run trouter_client.py [seconds]
 
-連上並註冊後會往測試群組發一則訊息，確認推播有進來。
+Once connected and registered, it sends a message to the test group to check that the push arrives.
 """
 
 import asyncio
@@ -121,7 +121,7 @@ async def main(seconds: int) -> None:
 
                 if not sent and time.monotonic() - start > 10:
                     sent = True
-                    log("=== 往測試群組發訊息 ===")
+                    log("=== sending a message to the test group ===")
                     subprocess.run([sys.executable, "send.py", "trouter client 推播測試"], capture_output=True)
         finally:
             ping_task.cancel()

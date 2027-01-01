@@ -2,9 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13"]
 # ///
-"""Spike 共用：用 profile 複本開 Chromium，透過 CDP 操作。
+"""Shared by the spikes: starts Chromium with a copy of the profile and controls it through CDP.
 
-profile 一律用 spike/.local/profile（從 teams skill 的 pw-profile 複製），不碰原本那份。
+The profile is always spike/.local/profile (copied from the teams skill's pw-profile); the original is never touched.
 """
 
 import asyncio
@@ -39,7 +39,7 @@ def copy_profile(refresh: bool = False) -> Path:
 
 
 class Chrome:
-    """開一個 Chromium，連上 browser 層的 CDP websocket。"""
+    """Starts Chromium and connects to the browser-level CDP websocket."""
 
     def __init__(self, headless: bool = True, profile: Path | None = None):
         self.headless = headless

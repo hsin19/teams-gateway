@@ -3,8 +3,9 @@ using Microsoft.AspNetCore.DataProtection;
 namespace TeamsGateway.Gateway.Events;
 
 /// <summary>
-/// webhook 的 HMAC 密鑰加密後才存（跟登入 cookie 一樣用 DataProtection），DB 檔外流不等於能偽造簽章。
-/// 存的值帶 <see cref="Prefix"/>，認得出是這種格式。
+/// A webhook's HMAC key is encrypted before it is stored (with DataProtection, like the login cookies), so a leaked
+/// database file is not enough to forge signatures.
+/// A stored value starts with <see cref="Prefix"/>, which tells that it has this format.
 /// </summary>
 public sealed class WebhookSecretProtector(IDataProtectionProvider dp)
 {

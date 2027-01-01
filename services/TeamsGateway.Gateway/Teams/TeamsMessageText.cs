@@ -6,10 +6,13 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.Teams;
 
 /// <summary>
-/// 把 Teams 的 <c>RichText/Html</c> 訊息抽出純文字與附件清單（給 MCP log 輸出與發話引用預覽共用）：
-/// 回覆引用 → <c>[re 作者: "前 60 字…"]</c>、@提及 → <c>@名字</c>、表情符號圖 → 它的 alt、
-/// 圖片 → <c>[image #訊息id]</c>、其他附件 → <c>[file: 檔名 #訊息id]</c>（id 給 get_attachments 用）。
-/// 跟 relay 的 TeamsText 解析同一種 HTML，但那邊輸出 Slack mrkdwn（要跳脫、有粗體語法），這裡是純文字，所以各寫各的。
+/// Extracts the plain text and the attachments from a Teams <c>RichText/Html</c> message (shared by the MCP log output
+/// and the preview of a quote when sending):
+/// a quoted reply → <c>[re author: "first 60 characters…"]</c>, an @mention → <c>@name</c>, an emoji image → its alt,
+/// an image → <c>[image #messageid]</c>, any other attachment → <c>[file: name #messageid]</c> (the id is for
+/// get_attachments).
+/// The relay's TeamsText parses the same HTML, but outputs Slack mrkdwn (with escaping and bold syntax) while this is
+/// plain text, so each is written on its own.
 /// </summary>
 internal static partial class TeamsMessageText
 {
@@ -40,23 +43,31 @@ internal static partial class TeamsMessageText
 
     private const int SentQuotePreviewLength = 120;
 
-    /// <summary>引用這則時附的預覽：跟 MCP 讀到的一樣是純文字，太長截斷。</summary>
+    /// <summary>
+    /// The preview that goes with a quote of this message: plain text as MCP reads it, cut when too long.
+    /// </summary>
     internal static string QuotePreview(MessageDto quoted)
     {
         var text = Body(quoted);
         return text.Length > SentQuotePreviewLength ? $"{Head(text, SentQuotePreviewLength)}…" : text;
     }
 
-    /// <summary>開頭最多 <paramref name="length"/> 個字元，不切在 emoji 之類的 surrogate pair 中間。</summary>
+    /// <summary>
+    /// At most the first <paramref name="length"/> characters, without cutting a surrogate pair such as an emoji in
+    /// half.
+    /// </summary>
     internal static string Head(string text, int length) =>
         text.Length <= length ? text : text[..(length > 0 && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
 
-    /// <summary>這則是引用回覆的話，它引用的是哪一則；編輯時要原樣帶回去，不然會變成普通訊息。</summary>
+    /// <summary>
+    /// When this message is a quoted reply, the message it quotes. An edit has to give it back unchanged, or the
+    /// message becomes an ordinary one.
+    /// </summary>
     internal static QuotedMessage? QuoteOf(MessageDto m)
     {
         if (!IsHtml(m))
             return null;
-        // 屬性分開找，不管順序：順序是各個 Teams client 自己決定的
+        // Looks for each attribute on its own, in any order: every Teams client picks its own order.
         foreach (Match quote in BlockquoteRegex().Matches(m.Content ?? ""))
         {
             var (tag, inner) = (quote.Value[..(quote.Groups[1].Index - quote.Index)], quote.Groups[1].Value);
@@ -67,7 +78,7 @@ internal static partial class TeamsMessageText
         return null;
     }
 
-    /// <summary>這則自己寫的純文字：不含引用、圖片與附件標記。</summary>
+    /// <summary>The plain text this message wrote itself: without quotes, images and attachment marks.</summary>
     internal static string OwnText(MessageDto m)
     {
         var content = (m.Content ?? "").ReplaceLineEndings("\n");
@@ -75,9 +86,10 @@ internal static partial class TeamsMessageText
     }
 
     /// <summary>
-    /// 這則訊息自己的圖片網址，照出現順序：內嵌的 Teams 媒體圖（引用裡的、表情符號的 CDN 圖不算）加上圖片附件的預覽圖
-    /// （只在 OneDrive、沒有預覽圖的用分享連結）。
-    /// 只收 gateway 代抓得到的網址（<see cref="MediaClient.IsAllowed"/>）。
+    /// The URLs of this message's own images, in order: inline Teams media images (not those inside a quote, nor emoji
+    /// images from the CDN), then the previews of image attachments (the share link for those only on OneDrive without
+    /// a preview).
+    /// Only URLs the gateway can fetch (<see cref="MediaClient.IsAllowed"/>).
     /// </summary>
     public static IReadOnlyList<string> ImageUrls(MessageDto m)
     {
@@ -90,10 +102,13 @@ internal static partial class TeamsMessageText
         return urls.Distinct().ToList();
     }
 
-    /// <summary>不是圖片的附件（圖片附件算進 <see cref="ImageUrls"/>）。</summary>
+    /// <summary>Attachments that are not images (image attachments are in <see cref="ImageUrls"/>).</summary>
     public static IReadOnlyList<AttachmentDto> Files(MessageDto m) => (m.Attachments ?? []).Where(a => !IsImage(a)).ToList();
 
-    /// <summary>引用裡發話者的帳號（MRI），拿去查現在的名字：HTML 裡寫的名字可能是舊的，甚至是 "Display Name"。</summary>
+    /// <summary>
+    /// The accounts (MRIs) of the quoted senders, to look up their current names: the name in the HTML may be old, or
+    /// even "Display Name".
+    /// </summary>
     public static IEnumerable<string> QuotedAuthorMris(MessageDto m) =>
         IsHtml(m) && !string.IsNullOrEmpty(m.Content)
             ? BlockquoteRegex().Matches(m.Content).Select(q => QuotedAuthorMri(q.Groups[1].Value)).OfType<string>()
@@ -102,13 +117,17 @@ internal static partial class TeamsMessageText
     private static bool IsHtml(MessageDto m) => m.Type != "Text";
 
     /// <summary>
-    /// 圖片附件：圖片類型，而且代抓得到——有預覽圖（在 Teams 媒體），或沒有預覽圖、只放在 OneDrive 但有 <c>1drv.ms</c> 分享連結。
-    /// 其他附件的預覽圖是空字串。
+    /// An image attachment: of an image type, and one that can be fetched, because it has a preview (in Teams media)
+    /// or, without a preview, is on OneDrive with a <c>1drv.ms</c> share link.
+    /// Other attachments have an empty preview URL.
     /// </summary>
     private static bool IsImage(AttachmentDto a) =>
         a.Type is not null && ImageFileTypes.Contains(a.Type) && ImageUrl(a) is not null;
 
-    /// <summary>附件圖要抓的網址：有預覽圖用預覽圖，不然用 OneDrive 分享連結；兩個都沒有回 null。</summary>
+    /// <summary>
+    /// The URL to fetch an attached image from: the preview if there is one, else the OneDrive share link; null with
+    /// neither.
+    /// </summary>
     private static string? ImageUrl(AttachmentDto a) =>
         !string.IsNullOrEmpty(a.PreviewUrl) ? a.PreviewUrl
         : Uri.TryCreate(a.ShareUrl, UriKind.Absolute, out var share) && OneDriveShares.IsShareLink(share) ? a.ShareUrl
@@ -189,7 +208,7 @@ internal static partial class TeamsMessageText
     [GeneratedRegex(@"\bitemid=""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ItemIdRegex();
 
-    // 到同名的結尾標籤為止：預覽裡可能還有 <b>、<span>
+    // Up to the closing tag of the same name: the preview may have <b> or <span> in it.
     [GeneratedRegex(@"<(\w+)\b[^>]*\bitemprop=""preview""[^>]*>(.*?)</\1\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex PreviewRegex();
 

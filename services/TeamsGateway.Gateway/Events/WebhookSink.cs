@@ -8,10 +8,12 @@ using TeamsGateway.Gateway.Data;
 namespace TeamsGateway.Gateway.Events;
 
 /// <summary>
-/// webhook sink（ADR 0006）：每個 webhook 有自己的游標（<see cref="WebhookSubscription.DeliveredSeq"/>），
-/// 從游標往後讀內部 log、依序 POST，成功才推進；失敗就退避後重送同一筆、不跳過（at-least-once，
-/// 接收端照 <c>X-TeamsGateway-Seq</c> 去重）。一個目標掛了只卡它自己。
-/// 落後超過 <c>EventRetentionDays</c> 就停用：不讓一個死掉的目標撐著事件 log 無限長大。
+/// The webhook sink (ADR 0006): each webhook has its own cursor (<see cref="WebhookSubscription.DeliveredSeq"/>). It
+/// reads the internal log on from it, POSTs in order, and moves it only on success; on failure it backs off and sends
+/// the same event again, without skipping (at least once; the receiver removes duplicates by
+/// <c>X-TeamsGateway-Seq</c>). A target that is down only holds up itself.
+/// Further behind than <c>EventRetentionDays</c>, it is disabled: a dead target must not make the event log grow
+/// without end.
 /// </summary>
 public sealed class WebhookSink(
     GatewayEventBus bus,
@@ -23,20 +25,23 @@ public sealed class WebhookSink(
 {
     public const string SinkName = "Webhook";
 
-    /// <summary>投遞用的 named HttpClient（連線時檢查目標 IP，見 <see cref="WebhookTargetGuard"/>）。</summary>
+    /// <summary>
+    /// The named HttpClient for deliveries (it checks the target's IP when connecting, see
+    /// <see cref="WebhookTargetGuard"/>).
+    /// </summary>
     public const string HttpClientName = "webhook";
 
     private const int Batch = 100;
     private static readonly TimeSpan MinBackoff = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
 
-    // 沒有新事件也定期醒來：到期的重試、剛登記的 webhook
+    // Wakes up regularly without new events too: for retries that are due and webhooks just registered.
     private static readonly TimeSpan IdleWake = TimeSpan.FromMinutes(1);
 
-    // webhook id → 下次重試的時間與目前的退避；只在投遞迴圈裡讀寫
+    // webhook id → the time of the next retry and the current backoff; only read and written in the delivery loop.
     private readonly Dictionary<Guid, (DateTimeOffset At, TimeSpan Backoff)> _retry = [];
 
-    // webhook id → 正在送的那一趟（送到最新、或送失敗為止）；只在投遞迴圈裡讀寫
+    // webhook id → the run in progress (until it is up to date or fails); only read and written in the delivery loop.
     private readonly Dictionary<Guid, Task<bool>> _inFlight = [];
 
     public string Name => SinkName;
@@ -56,7 +61,8 @@ public sealed class WebhookSink(
                 logger.LogError(ex, "Webhook dispatch failed");
             }
 
-            // 有新事件、有一趟送完（它可能還有新的要送，或要排重試）、或有重試到期，就再派一次
+            // Dispatch again on a new event, when a run ends (it may have more to send, or a retry to schedule), or
+            // when a retry is due.
             notified ??= subscription.WaitAsync(Timeout.InfiniteTimeSpan, stoppingToken);
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var wake = Task.Delay(NextWake(), timer.Token);
@@ -66,7 +72,8 @@ public sealed class WebhookSink(
                 notified = null;
         }
 
-        // 關機：stoppingToken 已經取消了正在送的那幾趟，等它們收掉，不留在背景碰 DB
+        // Shutting down: stoppingToken has canceled the runs in progress; wait for them to end, rather than leave them
+        // touching the database in the background.
         await Task.WhenAll(_inFlight.Values.Cast<Task>()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
@@ -80,8 +87,10 @@ public sealed class WebhookSink(
     }
 
     /// <summary>
-    /// 收掉送完的那幾趟（送失敗的排重試），再讓沒在送、也沒在退避中的 webhook 各自開一趟送到最新。
-    /// 不等任何一趟送完：一個目標很慢（還沒失敗、也還沒逾時）只卡它自己，其他 webhook 的新事件照樣即時送。
+    /// Collects the runs that ended (and schedules a retry for those that failed), then starts a run up to the newest
+    /// event for every webhook that is neither sending nor backing off.
+    /// It waits for none of them: a target that is slow (not failed, not timed out yet) only holds up itself, and the
+    /// other webhooks still get new events right away.
     /// </summary>
     internal async Task DispatchAsync(CancellationToken ct)
     {
@@ -104,17 +113,18 @@ public sealed class WebhookSink(
 
         var hooks = await ActiveHooksAsync(factory, ct);
         foreach (var gone in _retry.Keys.Except(hooks.Select(h => h.Id)).ToList())
-            _retry.Remove(gone); // 刪掉 / 停用的不用再排重試
+            _retry.Remove(gone); // deleted / disabled: no more retries
 
-        // 游標只有自己那一趟會推進，所以等它送完才重讀、開下一趟
+        // Only a webhook's own run moves its cursor, so read it again and start the next run only after that one ends.
         foreach (var hook in hooks)
             if (!_inFlight.ContainsKey(hook.Id) && (!_retry.TryGetValue(hook.Id, out var r) || r.At <= now))
                 _inFlight[hook.Id] = DrainAsync(hook, ct);
     }
 
     /// <summary>
-    /// 把一個 webhook 從它的游標送到最新：成功一筆記一筆（重啟後不重送），對話不符的直接略過。
-    /// 送失敗就停在那筆、回 false，下次從同一筆重送。
+    /// Sends one webhook everything from its cursor to the newest: each success is recorded at once (not sent again
+    /// after a restart), and events of other chats are skipped.
+    /// On a failure it stops at that event and returns false; next time it starts with the same one.
     /// </summary>
     internal async Task<bool> DrainAsync(WebhookSubscription hook, CancellationToken ct)
     {
@@ -148,14 +158,16 @@ public sealed class WebhookSink(
         }
     }
 
-    /// <summary>要投遞的 webhook：啟用中，而且登記它的 API key 沒被撤銷。</summary>
+    /// <summary>
+    /// The webhooks to deliver to: active, and the API key that registered them has not been revoked.
+    /// </summary>
     internal static async Task<List<WebhookSubscription>> ActiveHooksAsync(IDbContextFactory<GatewayDbContext> factory, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         return await db.WebhookSubscriptions.Where(w => w.Active && w.ApiKey!.RevokedAt == null).AsNoTracking().ToListAsync(ct);
     }
 
-    /// <summary>POST 一個事件；成功回 null，失敗回原因（給 log）。</summary>
+    /// <summary>POSTs one event; returns null on success, and the reason on failure (for the log).</summary>
     private async Task<string?> PostAsync(WebhookSubscription hook, PublishedEvent evt, CancellationToken ct)
     {
         var body = Encoding.UTF8.GetBytes(evt.Payload);
@@ -180,7 +192,10 @@ public sealed class WebhookSink(
         }
     }
 
-    /// <summary>送不出去：落後超過保留天數就停用，否則記一筆等重試。</summary>
+    /// <summary>
+    /// It could not be delivered: disable the webhook when it is further behind than the retention days, otherwise log
+    /// it and wait for the retry.
+    /// </summary>
     private async Task FailedAsync(WebhookSubscription hook, PublishedEvent evt, string error, CancellationToken ct)
     {
         var retention = TimeSpan.FromDays(options.Value.EventRetentionDays);

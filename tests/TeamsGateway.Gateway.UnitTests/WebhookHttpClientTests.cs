@@ -4,7 +4,7 @@ using TeamsGateway.Gateway.Events;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>webhook 用的 HttpClient 實際組出來的樣子：目標網址是訂閱者自己填的，擋內網（<see cref="WebhookTargetGuard"/>）只在直接連線時有效。</summary>
+/// <summary>The HttpClient for webhooks as it is really put together: subscribers fill in the target URL themselves, and the block on internal networks (<see cref="WebhookTargetGuard"/>) only works on direct connections.</summary>
 public class WebhookHttpClientTests
 {
     [Fact]
@@ -14,23 +14,23 @@ public class WebhookHttpClientTests
 
         var primary = Assert.IsType<SocketsHttpHandler>(Handlers(services)[^1]);
 
-        Assert.False(primary.AllowAutoRedirect); // 公開的網址可以 redirect 到內網
-        Assert.False(primary.UseProxy);          // 走 proxy 的話檢查到的是 proxy 的 IP
+        Assert.False(primary.AllowAutoRedirect); // a public URL can redirect to the internal network
+        Assert.False(primary.UseProxy);          // with a proxy, the IP checked would be the proxy's
         Assert.NotNull(primary.ConnectCallback);
     }
 
-    // 預設的 circuit breaker 是整個 client 共用：一個掛掉的目標會連累其他目標。重送由 WebhookSink 管
+    // The default circuit breaker is shared by the whole client: one dead target would drag the others down. WebhookSink handles resending
     [Fact]
     public void Webhooks_do_not_share_the_default_resilience()
     {
         using var services = Services();
 
         Assert.DoesNotContain(Handlers(services), h => h.GetType().Name.Contains("Resilience", StringComparison.Ordinal));
-        Assert.Contains(Handlers(services, "other"), h => h.GetType().Name.Contains("Resilience", StringComparison.Ordinal)); // 認得出來才算數
+        Assert.Contains(Handlers(services, "other"), h => h.GetType().Name.Contains("Resilience", StringComparison.Ordinal)); // only counts if it can be recognized
     }
 
     [Theory]
-    [InlineData(null, true)] // 沒設 = 開
+    [InlineData(null, true)] // not set = on
     [InlineData("true", true)]
     [InlineData("false", false)]
     public void Webhook_sink_can_be_turned_off(string? enabled, bool expected)

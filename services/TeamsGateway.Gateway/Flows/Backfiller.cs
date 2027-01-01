@@ -6,8 +6,9 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// 把某個對話的歷史訊息回補進 DB。訂閱時補滿一週；之後（重啟 / 睡眠後）從 <see cref="Conversation.SyncedThrough"/> 補缺口。
-/// 搜尋只找得到存下來的（ADR 0016）。
+/// Backfills a chat's past messages into the database. Subscribing fills a whole week; later (after a restart / sleep)
+/// it fills the gap from <see cref="Conversation.SyncedThrough"/>.
+/// Search only finds what is stored (ADR 0016).
 /// </summary>
 public sealed class Backfiller(
     ChatsvcClient chatsvc,
@@ -19,12 +20,17 @@ public sealed class Backfiller(
 {
     internal int MaxMessages { get; init; } = 5000;
 
-    /// <summary>剛發的訊息 chatsvc 歷史可能還讀不到：水位線往回留這麼多，下次重疊抓（upsert 會去重）。</summary>
+    /// <summary>
+    /// chatsvc's history may not have a message that was just sent yet: the watermark stays this far behind, and the
+    /// next fetch overlaps (the upsert removes duplicates).
+    /// </summary>
     internal static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(10);
 
     /// <param name="publishGap">
-    /// 補「上次之後的缺口」時要不要 publish 給訂閱者。重啟補缺口要（那些是停機時漏掉的即時訊息，不發就永遠不會轉出去）；
-    /// 首次訂閱補滿 window 一律不發（那是歷史，不該洗進訂閱者）。
+    /// Whether to publish to subscribers when filling the gap since last time. After a restart, yes (those are live
+    /// messages missed while it was down, and would never be passed on otherwise);
+    /// filling the whole window on a first subscription never publishes (that is history, and should not flood
+    /// subscribers).
     /// </param>
     public async Task BackfillAsync(string conversationId, bool publishGap, CancellationToken ct = default)
     {
@@ -41,9 +47,9 @@ public sealed class Backfiller(
             if (result is IngestResult.Unchanged)
                 continue;
             stored++;
-            if (publish) // 首次訂閱的歷史只存不發，不算進「送達」
+            if (publish) // a first subscription's history is stored without publishing, so it does not count as delivered
                 metrics.Delivered(IngestSource.Backfill, result, item.Dto);
-            if (publish && result is IngestResult.Inserted) // 補缺口抓到的新訊息 = 停機期間漏接
+            if (publish && result is IngestResult.Inserted) // a new message found while filling a gap = missed while it was down
                 logger.LogWarning("Missed while down, caught by backfill: {Conversation} message {MessageId} ({Time:u}, {From})",
                     conversationId, item.Dto.Id, item.Dto.Time, item.Dto.FromName);
         }
@@ -58,7 +64,8 @@ public sealed class Backfiller(
     }
 
     /// <summary>
-    /// 從哪裡開始補：有水位線（而且在 window 內）就從水位線補缺口，否則補滿 window、只存不發（從沒同步過 = 首次訂閱）。
+    /// Where to start from: with a watermark (inside the window), fill the gap from it; otherwise fill the whole window
+    /// and only store it (never synced = a first subscription).
     /// </summary>
     internal static async Task<(DateTimeOffset Since, bool IsGap)> ResolveSinceAsync(
         IDbContextFactory<GatewayDbContext> factory, string conversationId, DateTimeOffset window, CancellationToken ct)
@@ -68,7 +75,9 @@ public sealed class Backfiller(
         return synced is { } s && s > window ? (s, true) : (window, false);
     }
 
-    /// <summary>記下這個對話已完整同步到 <paramref name="through"/>；只往前推。</summary>
+    /// <summary>
+    /// Records that this chat is fully synced up to <paramref name="through"/>; only ever moves forward.
+    /// </summary>
     internal static async Task MarkSyncedAsync(
         IDbContextFactory<GatewayDbContext> factory, string conversationId, DateTimeOffset through, CancellationToken ct)
     {

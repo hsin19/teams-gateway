@@ -7,9 +7,12 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
-/// 送到 Teams 之後在 Slack 上改、刪（ADR 0013）。不自動同步：Teams 那邊是對外的，順手改個錯字不該直接改過去。
-/// 回只有本人看得到的確認，按了才改 / 刪 Teams 上那則。改、刪重送都安全，失敗給 Retry。
-/// Teams 推回來時頂層發的那則不再貼「Edited / Deleted in Teams」：轉送那邊看 Slack 上已經是這個樣子就不貼（<see cref="RelayWorker"/>）。
+/// Editing or deleting on Slack after sending to Teams (ADR 0013). It is not synced automatically: the Teams side faces
+/// other people, and fixing a typo in passing should not go straight there.
+/// It answers with a confirmation only the author can see, and only changes / deletes the Teams message when a button
+/// is pressed. Sending either again is safe, so a failure offers Retry.
+/// When Teams pushes it back, a message posted at the top level gets no "Edited / Deleted in Teams": relaying sees that
+/// Slack looks like that already and does not post (<see cref="RelayWorker"/>).
 /// </summary>
 public sealed partial class SlackSender
 {
@@ -21,9 +24,12 @@ public sealed partial class SlackSender
     private const string Tombstone = "tombstone";
 
     /// <summary>
-    /// 頻道裡的訊息被改 / 刪（<c>message.channels</c>）。只理會轉送的頻道、白名單裡的人、已經送到 Teams 的那幾則。
-    /// 有回覆的頂層訊息被刪時，Slack 送的是 <c>message_changed</c>、新版是 <c>tombstone</c>，一樣當成刪除；
-    /// 之後那則 thread 有動靜時 Slack 還會再送（舊版也是 tombstone），不再問。
+    /// A message in a channel was edited / deleted (<c>message.channels</c>). Only for channels that are relayed,
+    /// people on the allow list, and messages that were sent to Teams.
+    /// When a top-level message with replies is deleted, Slack sends <c>message_changed</c> with a <c>tombstone</c> as
+    /// the new version, which counts as a deletion too;
+    /// Slack sends it again whenever something happens in that thread later (with a tombstone as the old version too),
+    /// and then it does not ask again.
     /// </summary>
     internal async Task OnMessageChangedAsync(SlackEvent evt, CancellationToken ct)
     {
@@ -33,16 +39,19 @@ public sealed partial class SlackSender
         if (evt.Subtype == MessageDeleted || evt.Message?.Subtype == Tombstone)
             await OnDeletedAsync(channel, evt.PreviousMessage, evt.DeletedTs ?? evt.Message?.Ts, bot, ct);
         else if (evt.Message is { Edited: not null } edited && edited.Text != evt.PreviousMessage?.Text)
-            await OnEditedAsync(channel, edited, evt.PreviousMessage, bot, ct); // 沒有 edited 的是 Slack 自己補的（連結預覽之類），內容沒變
+            await OnEditedAsync(channel, edited, evt.PreviousMessage, bot, ct); // without edited, Slack changed it itself (a link preview and so on), and the content is the same
     }
 
-    /// <summary>還沒按 Send 的改了就改了（按 Send 時本來就讀最新的）；已經送出去的才問要不要也改 Teams 上那則。</summary>
+    /// <summary>
+    /// An edit before Send is pressed is just that (Send reads the newest version anyway); only for a message that was
+    /// sent does it ask whether to change the Teams one too.
+    /// </summary>
     private async Task OnEditedAsync(string channel, HistoryMessage edited, HistoryMessage? before, string bot, CancellationToken ct)
     {
         if (edited is not { User: { } user, Ts: { } ts } || !IsSender(user))
             return;
         var threadTs = (edited.ThreadTs ?? before?.ThreadTs) is { } t && t != ts ? t : null;
-        // 事件裡的那份不保證帶表情：重讀一次看送過了沒
+        // The copy in the event is not guaranteed to have the reactions: read it again to see whether it was sent.
         HistoryMessage? current;
         try
         {
@@ -63,8 +72,10 @@ public sealed partial class SlackSender
     }
 
     /// <summary>
-    /// 刪掉的讀不到了，只能看事件裡刪之前那份：作者、在不在 thread、有沒有已送出表情。那份沒附表情時，
-    /// 開頭不是 @bot 的一定沒送過，是的話到 Teams 查一次，免得問一則根本沒送出去的。
+    /// A deleted message can no longer be read, so there is only the copy from before in the event: its author, whether
+    /// it is in a thread, whether it has the sent emoji. When that copy has no reactions, a message without @bot at the
+    /// start was certainly never sent, and one with it is looked up in Teams once, so as not to ask about one that was
+    /// never sent.
     /// </summary>
     private async Task OnDeletedAsync(string channel, HistoryMessage? before, string? ts, string bot, CancellationToken ct)
     {
@@ -91,7 +102,8 @@ public sealed partial class SlackSender
             MessageDto? sent;
             try
             {
-                // 按 Update 時才讀內容：確認前又改了就送最後那版
+                // The content is only read when Update is pressed: edited again before confirming, the last version is
+                // sent.
                 message = await slack.GetMessageAsync(r.Channel, r.Ts, r.ThreadTs, ct);
                 if (message is null || message.User != user)
                 {
@@ -138,8 +150,9 @@ public sealed partial class SlackSender
                 return;
             }
 
-            // Teams 的編輯整則換掉，原本的引用要再帶，不然變成普通訊息。引用看 Teams 上那則現在引用誰：
-            // Slack 上的 thread 上層可能已經刪了，從那邊推不回來
+            // An edit in Teams replaces the whole message, so its quote has to be given again, or it becomes an
+            // ordinary message. Which one it quotes comes from the Teams message as it is now:
+            // the thread's parent on Slack may have been deleted, so it cannot be worked out from there.
             var replyToId = TeamsText.Quotes(sent.Content).Select(q => q.Id).FirstOrDefault();
             var outcome = await gateway.EditAsync(target.Chat!, sent.Id, new EditMessageRequest(Html: html, ReplyToId: replyToId), ct);
             if (outcome.Ok)
@@ -189,7 +202,10 @@ public sealed partial class SlackSender
                 await RespondChangeFailedAsync(responseUrl, r, "Not deleted in Teams", outcome, DeleteAction, ct);
         });
 
-    /// <summary>白名單、同一則同時只處理一個（跟發話共用，送到一半不能改 / 刪）。</summary>
+    /// <summary>
+    /// The allow list, and only one action at a time for a message (shared with sending: it cannot be edited / deleted
+    /// halfway through).
+    /// </summary>
     private async Task WithMessageLockAsync(string user, MessageRef r, string responseUrl, CancellationToken ct, Func<Task> change)
     {
         if (!IsSender(user))
@@ -211,8 +227,9 @@ public sealed partial class SlackSender
     }
 
     /// <summary>
-    /// 從這則 Slack 訊息送出去的那則：送去的對話（跟發話時同一套規則），與 Teams 上的那則（用 clientMessageId 找，重啟過也找得到；
-    /// 沒有是 null）。查不了丟例外。
+    /// The message sent from this Slack message: the chat it went to (by the same rules as sending), and the message in
+    /// Teams (found by clientMessageId, also after a restart; null when there is none). Throws when it cannot be
+    /// checked.
     /// </summary>
     private async Task<(SendTarget Target, MessageDto? Sent)> FindSentFromSlackAsync(MessageRef r, CancellationToken ct)
     {
@@ -234,7 +251,10 @@ public sealed partial class SlackSender
         }
     }
 
-    /// <summary>改、刪重送都安全：連不上、5xx 給 Retry；請求本身被拒（4xx）重試也沒用，只說明。</summary>
+    /// <summary>
+    /// Both editing and deleting are safe to send again: no connection or a 5xx offers Retry; when the request itself
+    /// was refused (4xx), retrying is no use, so it only explains.
+    /// </summary>
     private Task RespondChangeFailedAsync(string responseUrl, MessageRef r, string title, ChangeOutcome outcome, string retryAction, CancellationToken ct)
     {
         logger.LogWarning("{Title}: Slack message {Channel}/{Ts}: {Error}", title, r.Channel, r.Ts, outcome.Error);

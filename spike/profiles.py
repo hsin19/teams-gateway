@@ -2,12 +2,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：用帳號（MRI）查顯示名稱——網頁版看到不認識的人時打的 mt/beta/users/fetchShortProfile。
+"""Spike: looks up display names by account (MRI): mt/beta/users/fetchShortProfile, which the web client calls
+when it sees someone it doesn't know.
 
     uv run profiles.py 8:live:xxx 8:live:yyy
 
-token 照 http_refresh.py 的流程換；這支 API 要 MT 服務的 Bearer token
-（換 skypetoken 時第一步 authorization_code 拿到的那顆）。
+Gets its token as http_refresh.py does; this API needs the MT service's Bearer token
+(the one from authorization_code, the first step of getting a skypetoken).
 """
 
 import json
@@ -35,7 +36,7 @@ PROFILES = (
 
 
 def tokens() -> tuple[str, str]:
-    """(MT 的 access token, skypetoken)"""
+    """(MT access token, skypetoken)"""
     s = session()
     verifier, challenge = pkce()
     code = silent_authorize(s, challenge)
@@ -107,7 +108,7 @@ def shape(x):
 if __name__ == "__main__":
     mris = sys.argv[1:]
     mt, skype = tokens()
-    for label, bearer in (("只帶 skypetoken", None), ("skypetoken + MT Bearer", mt)):
+    for label, bearer in (("skypetoken only", None), ("skypetoken + MT Bearer", mt)):
         r = fetch(mris, skype, bearer)
         print(f"\n[{label}] HTTP {r.status_code}")
         if not r.ok:

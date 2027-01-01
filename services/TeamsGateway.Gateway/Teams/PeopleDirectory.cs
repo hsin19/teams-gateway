@@ -4,19 +4,25 @@ using System.Net.Http.Json;
 
 namespace TeamsGateway.Gateway.Teams;
 
-/// <summary>用帳號（MRI）查 Teams 上現在的顯示名稱。</summary>
+/// <summary>Finds the current display names in Teams by account (MRI).</summary>
 public interface IPeopleDirectory
 {
-    /// <summary>查得到的才在結果裡；查不到、或查詢失敗就少那幾個，不丟例外。</summary>
+    /// <summary>
+    /// Only those that were found are in the result; the ones not found, or whose query failed, are missing from it,
+    /// without an exception.
+    /// </summary>
     Task<IReadOnlyDictionary<string, string>> DisplayNamesAsync(IReadOnlyCollection<string> mris, CancellationToken ct);
 }
 
 /// <summary>
-/// 打網頁版遇到不認識的人時用的 <c>mt/beta/users/fetchShortProfile</c>（spike/profiles.py）：一次查多個，
-/// 要 MT 的 Bearer token 加 skypetoken（只帶 skypetoken 會 401）。查到的記一天——名字很少改，同一個人不重複查。
-/// 呼叫端（ingest）在寫入這則訊息之前等它（不握寫入鎖，不擋其他訊息）：每次查詢限 <see cref="Budget"/>，超過就當查不到，
-/// 這則的事件不會因為查名字晚太久。
-/// 換 token 不限時——換到一半取消可能弄丟輪換過的登入 cookie，而且 token 本來別人也要用。
+/// Calls <c>mt/beta/users/fetchShortProfile</c>, which the web version uses for people it does not know
+/// (spike/profiles.py): several at once, with the MT Bearer token and the skypetoken (the skypetoken alone gets a 401).
+/// What was found is kept for a day, since names rarely change, and nobody is looked up twice.
+/// The caller (ingest) waits for it before writing the message (without holding the write lock, so it does not block
+/// other messages): each query is limited to <see cref="Budget"/>, and beyond that counts as not found, so the
+/// message's event is not held up long by a name.
+/// Getting a token has no time limit: canceling it halfway could lose login cookies that were just rotated, and others
+/// need the token anyway.
 /// </summary>
 public sealed class PeopleDirectory(IHttpClientFactory httpFactory, SkypeTokenProvider tokens, ILogger<PeopleDirectory> logger) : IPeopleDirectory
 {
@@ -50,7 +56,7 @@ public sealed class PeopleDirectory(IHttpClientFactory httpFactory, SkypeTokenPr
             var http = httpFactory.CreateClient(nameof(PeopleDirectory));
             var token = await tokens.GetAsync(ct);
             var fetched = await FetchWithinBudgetAsync(http, token, missing, ct);
-            if (fetched is null) // 401：token 過期，換一次再試
+            if (fetched is null) // 401: the token expired, get a new one and try once more
             {
                 token = await tokens.RefreshAsync(token.Token, ct);
                 fetched = await FetchWithinBudgetAsync(http, token, missing, ct) ?? new Dictionary<string, string>();
@@ -78,7 +84,10 @@ public sealed class PeopleDirectory(IHttpClientFactory httpFactory, SkypeTokenPr
         return await FetchAsync(http, token, mris, budget.Token);
     }
 
-    /// <summary>打一次 fetchShortProfile；401 回 null 讓呼叫端換 token 重試。token 沒帶 MT token（舊的）就查不了，回空的。</summary>
+    /// <summary>
+    /// Calls fetchShortProfile once; a 401 returns null, for the caller to get a new token and retry. Without an MT
+    /// token (an old one) it cannot query, and returns an empty result.
+    /// </summary>
     internal static async Task<IReadOnlyDictionary<string, string>?> FetchAsync(
         HttpClient http, SkypeToken token, IReadOnlyCollection<string> mris, CancellationToken ct)
     {

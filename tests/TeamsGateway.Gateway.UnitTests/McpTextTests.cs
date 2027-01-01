@@ -8,13 +8,13 @@ namespace TeamsGateway.Gateway.UnitTests;
 public class McpTextTests
 {
     private static readonly TimeZoneInfo Taipei = McpText.ParseZone("+08:00");
-    private static readonly DateTimeOffset At = new(2026, 1, 1, 23, 30, 0, TimeSpan.Zero); // +08:00 的早上 7:30
+    private static readonly DateTimeOffset At = new(2026, 1, 1, 23, 30, 0, TimeSpan.Zero); // 7:30 in the morning at +08:00
 
     private static MessageDto Msg(string content, string type = "RichText/Html", bool edited = false, bool deleted = false,
         IReadOnlyList<AttachmentDto>? attachments = null, DateTimeOffset? at = null) =>
         new("1767310200000", "19:abc@thread.v2", "8:live:grandma", "Grandma", type, content, 1, at ?? At, 1767310200000, edited, deleted, attachments);
 
-    // 回覆引用：作者用 MRI 查到的現在名字（HTML 裡的可能是舊的），引用內容 decode 完放引號裡，接著是這則自己的內容
+    // Quoted reply: the author's current name, looked up by MRI (the one in the HTML may be old), then the decoded quote in quotation marks, then this message's own content
     [Fact]
     public void Line_renders_reply_quote_then_own_text()
     {
@@ -31,7 +31,7 @@ public class McpTextTests
         Assert.Equal("2026-01-02 07:30:00 Grandma: [re Uncle Bob: \"Don't forget your umbrella & jacket\"] Thanks for the reminder!", line);
     }
 
-    // 查不到名字就用 HTML 裡的；引用太長截斷
+    // Without a name from the lookup, the HTML's is used; a long quote is cut short
     [Fact]
     public void Long_quote_is_truncated_and_falls_back_to_html_author()
     {
@@ -43,7 +43,7 @@ public class McpTextTests
         Assert.Equal($"[re Mei: \"{new string('x', 60)}…\"] ok", body);
     }
 
-    // 編輯引用回覆時要把引用帶回去。屬性順序是各個 Teams client 自己決定的；預覽裡可能還有標籤
+    // An edit of a quoted reply has to carry the quote along. Each Teams client orders the attributes its own way, and the preview may still contain tags
     [Theory]
     [InlineData("""itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1767306600000" """)]
     [InlineData("""itemid="1767306600000" itemscope="" itemtype="http://schema.skype.com/Reply" """)]
@@ -58,7 +58,7 @@ public class McpTextTests
 
     [Theory]
     [InlineData("<p>ok</p>")]
-    [InlineData("""<blockquote><strong itemprop="mri" itemid="8:live:mei">Mei</strong></blockquote><p>ok</p>""")] // 自己打的引用格式，不是回覆
+    [InlineData("""<blockquote><strong itemprop="mri" itemid="8:live:mei">Mei</strong></blockquote><p>ok</p>""")] // a quote typed by hand, not a reply
     public void Message_that_is_not_a_reply_has_no_quote(string content) => Assert.Null(TeamsMessageText.QuoteOf(Msg(content)));
 
     [Fact]
@@ -69,7 +69,7 @@ public class McpTextTests
         Assert.Equal(new string('x', 119) + "…", preview);
     }
 
-    // 段落 → 換行，後續行縮排兩格；@提及、表情符號圖的 alt、HTML entity 都轉成看得懂的字
+    // Paragraphs → line breaks, with later lines indented by two; @mentions, the alt of emoji images and HTML entities all become readable text
     [Fact]
     public void Multiline_text_with_mentions_and_emoji_is_indented()
     {
@@ -83,7 +83,7 @@ public class McpTextTests
         Assert.Equal("2026-01-02 07:30:00 Grandma: Good morning @Ming have you eaten?\n  Stay happy & healthy 🌸", line);
     }
 
-    // 圖片：自己的 Teams 媒體圖 + 圖片附件算進數量（引用裡的、非 Teams 媒體的不算），其他附件逐一列檔名
+    // Images: our own Teams media images and image attachments are counted (those in a quote or outside Teams media aren't); other attachments are listed by file name
     [Fact]
     public void Images_and_files_become_markers_with_message_id()
     {
@@ -95,19 +95,19 @@ public class McpTextTests
         AttachmentDto[] attachments =
         [
             new("good-morning.jpg", "jpg", "https://us-api.asm.skype.com/v1/objects/0-b/views/imgo", "https://1drv.ms/i/c/x/abc"),
-            new("recipe.pdf", "pdf", "", "https://1drv.ms/b/c/x/def"), // 非圖片的預覽圖是空字串
+            new("recipe.pdf", "pdf", "", "https://1drv.ms/b/c/x/def"), // a non-image has an empty preview image
         ];
         var msg = Msg(content, attachments: attachments);
 
         Assert.Equal(
             ["https://us-api.asm.skype.com/v1/objects/0-a/views/imgo", "https://us-api.asm.skype.com/v1/objects/0-b/views/imgo"],
             McpText.ImageUrls(msg));
-        // 引用裡只有圖、沒有作者也沒有字：不留空的 [re]
+        // The quote has only images, with neither author nor text: don't leave an empty [re]
         Assert.Equal("[2 images #1767310200000] [file: recipe.pdf #1767310200000] Good morning pictures for everyone", McpText.Body(msg));
     }
 
-    // 只放在 OneDrive 的附件圖（沒有預覽圖）有 1drv.ms 分享連結就算圖片，get_attachments 經 /v1/media 抓得到；
-    // 分享連結不是 1drv.ms 的抓不到，還是列成檔案
+    // An attached image that is only in OneDrive (no preview image) counts as an image if it has a 1drv.ms share link, since get_attachments can fetch it through /v1/media;
+    // with any other share link it can't be fetched, so it is still listed as a file
     [Fact]
     public void OneDrive_only_image_counts_as_an_image()
     {
@@ -122,7 +122,7 @@ public class McpTextTests
         Assert.Equal("[image #1767310200000] [file: other.png #1767310200000]", McpText.Body(msg));
     }
 
-    // 只附檔、沒有文字
+    // Only a file, no text
     [Fact]
     public void Attachment_only_message_has_just_the_marker()
     {
@@ -138,14 +138,14 @@ public class McpTextTests
         Assert.Equal("2026-01-02 07:30:00 Grandma: (deleted)", McpText.Line(Msg("", deleted: true), Taipei));
     }
 
-    // 純文字訊息不是 HTML：角括號原樣保留
+    // A plain text message isn't HTML: angle brackets stay as they are
     [Fact]
     public void Plain_text_message_is_not_parsed_as_html()
     {
         Assert.Equal("love you all <3", McpText.Body(Msg("love you all <3", type: "Text")));
     }
 
-    // 標頭寫對話與時區；範圍內還有更舊的時，最後一行給下一次的 until（帶毫秒，同一秒的不會漏）
+    // The header gives the chat and time zone; when there are older messages in the range, the last line gives the until for the next call (with milliseconds, so none in the same second is missed)
     [Fact]
     public void Transcript_has_header_and_more_cursor()
     {
@@ -191,7 +191,7 @@ public class McpTextTests
             McpText.Chats(chats, Taipei, limit: 30));
     }
 
-    // 帳號裡多的是好幾年沒動的對話：只留最近有動靜的 limit 個，標頭寫總數、最後一行帶下一頁 offset
+    // Most of an account's chats haven't moved in years: only the limit most recently active ones are kept, the header gives the total, and the last line the offset of the next page
     [Fact]
     public void Chats_keep_only_the_most_recent_up_to_limit()
     {
@@ -211,7 +211,7 @@ public class McpTextTests
             McpText.Chats(chats, Taipei, limit: 2));
     }
 
-    // 用上一頁的 offset 可繼續列出較舊對話，包括沒有 topic 的對話
+    // The previous page's offset goes on to older chats, including those without a topic
     [Fact]
     public void Chats_offset_pages_include_older_chats_without_topics()
     {
@@ -230,7 +230,7 @@ public class McpTextTests
             McpText.Chats(chats, Taipei, limit: 2, offset: 2));
     }
 
-    // 時區：offset 幾種寫法都收；查不到的回 McpException（訊息才會傳到 agent）
+    // Time zones: several ways of writing an offset are accepted; an unknown one gives an McpException (only then does the message reach the agent)
     [Theory]
     [InlineData("+08:00", 8 * 60)]
     [InlineData("+0800", 8 * 60)]
@@ -247,7 +247,7 @@ public class McpTextTests
     public void ParseZone_rejects_unknown_names() =>
         Assert.Throws<McpException>(() => McpText.ParseZone("Nowhere/Nothing"));
 
-    // 時間參數：帶 offset 的照它的，不帶的當成指定時區的時間
+    // Time parameters: one with an offset uses it, one without is taken in the given time zone
     [Theory]
     [InlineData("2026-01-02T07:30:00+08:00")]
     [InlineData("2026-01-01T23:30:00Z")]

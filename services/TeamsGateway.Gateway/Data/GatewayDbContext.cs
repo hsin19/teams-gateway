@@ -3,15 +3,18 @@ using Microsoft.EntityFrameworkCore;
 namespace TeamsGateway.Gateway.Data;
 
 /// <summary>
-/// gateway 的 model。實際建的是 provider 對應的子類別（<see cref="SqliteGatewayDbContext"/> / <see cref="PostgresGatewayDbContext"/>）：
-/// EF 的 migration 綁 provider，靠 context 型別分辨是哪一套（ADR 0009）。程式各處照樣用 <c>IDbContextFactory&lt;GatewayDbContext&gt;</c>。
+/// The gateway's model. What is created is the provider's subclass (<see cref="SqliteGatewayDbContext"/> /
+/// <see cref="PostgresGatewayDbContext"/>): EF migrations are tied to a provider, and the context type tells which set
+/// is meant (ADR 0009). The rest of the program still uses <c>IDbContextFactory&lt;GatewayDbContext&gt;</c>.
 /// </summary>
 public abstract class GatewayDbContext(DbContextOptions options) : DbContext(options)
 {
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
-        // SQLite 沒有時間型別，EF 預設存帶 offset 的 TEXT，連 ORDER BY / 比較都不支援：存成 Unix 毫秒（INTEGER）。
-        // Postgres 用原生的 timestamptz，但 Npgsql 只收 offset 0 的 DateTimeOffset，寫入前一律轉 UTC
+        // SQLite has no time type. EF's default is TEXT with an offset, which does not even support ORDER BY /
+        // comparisons, so it is stored as Unix milliseconds (INTEGER).
+        // Postgres uses its own timestamptz, but Npgsql only takes a DateTimeOffset with offset 0, so everything is
+        // converted to UTC before it is written.
         if (Database.IsSqlite())
             builder.Properties<DateTimeOffset>().HaveConversion<UnixMillisecondsConverter>();
         else if (Database.IsNpgsql())
@@ -35,7 +38,7 @@ public abstract class GatewayDbContext(DbContextOptions options) : DbContext(opt
             e.HasKey(m => m.Id);
             e.HasIndex(m => new { m.ConversationId, m.SequenceId });
             e.HasIndex(m => m.ReceivedAt);
-            e.HasIndex(m => new { m.SenderMri, m.ReceivedAt }); // 查按表情的人叫什麼（最近一則訊息的名字）
+            e.HasIndex(m => new { m.SenderMri, m.ReceivedAt }); // to find the name of someone who reacted (from their latest message)
             e.HasOne(m => m.Conversation).WithMany(c => c.Messages).HasForeignKey(m => m.ConversationId);
         });
 
@@ -48,8 +51,8 @@ public abstract class GatewayDbContext(DbContextOptions options) : DbContext(opt
         b.Entity<PublishedEvent>(e =>
         {
             e.HasKey(p => p.Seq);
-            e.HasIndex(p => p.PublishedAt); // 定期清舊事件用
-            e.HasIndex(p => p.MessageId);   // SSE 用 afterMessage 續接時找訊息第一次發出的事件
+            e.HasIndex(p => p.PublishedAt); // for removing old events regularly
+            e.HasIndex(p => p.MessageId);   // SSE continuing with afterMessage looks up the event that first published the message
         });
 
         b.Entity<ApiKey>(e =>
@@ -69,8 +72,10 @@ public abstract class GatewayDbContext(DbContextOptions options) : DbContext(opt
     }
 }
 
-/// <summary>SQLite 的 context（本機開發預設），migration 在 <c>Data/Migrations/Sqlite</c>。</summary>
+/// <summary>
+/// The SQLite context (the default for local development), with its migrations in <c>Data/Migrations/Sqlite</c>.
+/// </summary>
 public sealed class SqliteGatewayDbContext(DbContextOptions<SqliteGatewayDbContext> options) : GatewayDbContext(options);
 
-/// <summary>Postgres 的 context，migration 在 <c>Data/Migrations/Postgres</c>。</summary>
+/// <summary>The Postgres context, with its migrations in <c>Data/Migrations/Postgres</c>.</summary>
 public sealed class PostgresGatewayDbContext(DbContextOptions<PostgresGatewayDbContext> options) : GatewayDbContext(options);

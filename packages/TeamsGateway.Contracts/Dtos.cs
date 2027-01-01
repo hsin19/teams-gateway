@@ -2,13 +2,16 @@ using System.Text.Json.Serialization;
 
 namespace TeamsGateway.Contracts;
 
-/// <summary>對外的對話資訊。</summary>
+/// <summary>A chat, as the API shows it.</summary>
 public sealed record ConversationDto(string Id, string? Topic, string? ThreadType, DateTimeOffset? LastMessageTime);
 
 /// <summary>
-/// 對外的一則訊息。<c>Version</c> 在訊息有任何變動時遞增（新訊息 = Id，有人按表情也會）；內容有沒有改看 <c>Edited</c> / <c>Deleted</c>。
-/// <c>Attachments</c> 是用「附加檔案」傳的檔（不在 <c>Content</c> 裡；只附檔時 <c>Content</c> 是空的）。
-/// <c>ClientMessageId</c> 是發送端給的 id（Teams 原樣保存）：經 gateway 發的就是 <see cref="SendMessageResult.ClientMessageId"/>，用來認出自己發的那則。
+/// A message, as the API shows it. <c>Version</c> goes up with any change to the message (a new message has its Id; a
+/// reaction counts too); whether the content changed is in <c>Edited</c> / <c>Deleted</c>.
+/// <c>Attachments</c> are the files sent with "Attach file" (not in <c>Content</c>, which is empty when there is only a
+/// file).
+/// <c>ClientMessageId</c> is the id the sender gave it (Teams keeps it as it is): for a message sent through the
+/// gateway it is <see cref="SendMessageResult.ClientMessageId"/>, which is how a sender recognizes its own.
 /// </summary>
 public sealed record MessageDto(
     string Id,
@@ -26,49 +29,59 @@ public sealed record MessageDto(
     string? ClientMessageId = null);
 
 /// <summary>
-/// 訊息附件（個人版 Teams 存在發送者的 OneDrive）。<c>PreviewUrl</c> 是 Teams 產的預覽圖（圖片才有，有些只在 OneDrive 的圖沒有），
-/// 跟內嵌圖片一樣要經 <c>/v1/media</c> 代抓；<c>ShareUrl</c> 是 OneDrive 分享連結（<c>https://1drv.ms/…</c>），
-/// 沒有預覽圖的圖也能把它交給 <c>/v1/media</c> 抓原檔。
+/// A message's attachment (personal Teams stores it in the sender's OneDrive). <c>PreviewUrl</c> is the preview Teams
+/// makes (images only, and some that are only on OneDrive have none), fetched through <c>/v1/media</c> like an inline
+/// image; <c>ShareUrl</c> is the OneDrive share link (<c>https://1drv.ms/…</c>), which <c>/v1/media</c> also takes, to
+/// fetch the original of an image without a preview.
 /// </summary>
 public sealed record AttachmentDto(string Name, string? Type, string? PreviewUrl, string? ShareUrl);
 
-/// <summary>一頁訊息；<see cref="NextCursor"/> 傳回下一次查詢的游標（往更舊的方向）。</summary>
+/// <summary>
+/// A page of messages; <see cref="NextCursor"/> is the cursor for the next query (towards older ones).
+/// </summary>
 public sealed record MessagePage(IReadOnlyList<MessageDto> Messages, string? NextCursor);
 
 /// <summary>
-/// 發一則訊息。<c>Text</c> 與 <c>Html</c> 二選一：<c>Html</c> 以 <c>RichText/Html</c> 送出，內容由呼叫端負責跳脫。
-/// <c>ClientMessageId</c> 省略時由 gateway 產生；給的話只能是數字，推回來的訊息會帶著它（見 <see cref="MessageDto.ClientMessageId"/>）。
-/// <c>ReplyToId</c> 送成那則的引用回覆，那則要是 gateway 收過、同一個對話的訊息。
+/// Sends a message. Either <c>Text</c> or <c>Html</c>: <c>Html</c> is sent as <c>RichText/Html</c>, and escaping its
+/// content is up to the caller.
+/// <c>ClientMessageId</c> is made by the gateway when left out; when given, it has to be digits only, and the message
+/// that is pushed back carries it (see <see cref="MessageDto.ClientMessageId"/>).
+/// <c>ReplyToId</c> sends it as a quoted reply to that message, which has to be one the gateway has received, in the
+/// same chat.
 /// </summary>
 public sealed record SendMessageRequest(string? Text = null, string? Html = null, string? ClientMessageId = null, string? ReplyToId = null);
 
 /// <summary>
-/// 改一則綁定帳號自己發的訊息：整則換掉。<c>Text</c> 與 <c>Html</c> 二選一，同 <see cref="SendMessageRequest"/>。
-/// 原本是引用回覆的話要再帶 <c>ReplyToId</c>：不帶就變成普通訊息（Teams 的編輯不留原本的引用）。
+/// Edits a message the linked account sent, replacing all of it. Either <c>Text</c> or <c>Html</c>, as in
+/// <see cref="SendMessageRequest"/>.
+/// A message that was a quoted reply needs <c>ReplyToId</c> again: without it, it becomes an ordinary message (an edit
+/// in Teams does not keep the quote).
 /// </summary>
 public sealed record EditMessageRequest(string? Text = null, string? Html = null, string? ReplyToId = null);
 
-/// <summary>SSE 的 <c>event</c> 名稱，也是 webhook 的 <c>X-TeamsGateway-Event</c> header 值。</summary>
+/// <summary>The SSE <c>event</c> name, also the value of a webhook's <c>X-TeamsGateway-Event</c> header.</summary>
 public static class EventKinds
 {
-    /// <summary>新訊息 / 編輯 / 刪除，資料是 <see cref="MessageDto"/>。</summary>
+    /// <summary>A new message, an edit or a deletion; the data is a <see cref="MessageDto"/>.</summary>
     public const string Message = "message";
 
-    /// <summary>有人按 / 收回表情，資料是 <see cref="ReactionDto"/>。</summary>
+    /// <summary>Someone added or removed a reaction; the data is a <see cref="ReactionDto"/>.</summary>
     public const string Reaction = "reaction";
 }
 
 /// <summary>
-/// Gateway 事件資料的聯集型別（C# 15 Union Type）。
-/// 包含新訊息 / 編輯 / 刪除（<see cref="MessageDto"/>）或表情變動（<see cref="ReactionDto"/>）。
+/// The union of the gateway's event data (a C# 15 union type): a new message, an edit or a deletion
+/// (<see cref="MessageDto"/>), or a change of reaction (<see cref="ReactionDto"/>).
 /// </summary>
 [JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
 public union EventPayload(MessageDto, ReactionDto);
 
 /// <summary>
-/// 事件 payload 的格式版本（ADR 0006 的事件契約）。SSE 的 <c>data</c>、webhook 的 body 是 DTO 的欄位，
-/// 再加上 <c>schemaVersion</c> 與 <c>raw</c>（Teams 原始訊息 JSON）；webhook 另外放在 <c>X-TeamsGateway-Schema-Version</c> header。
-/// 只有不相容的改動才升版；只加欄位不升（consumer 本來就要略過不認得的欄位）。
+/// The version of the event payload's format (the event contract of ADR 0006). The SSE <c>data</c> and the webhook body
+/// are the DTO's fields plus <c>schemaVersion</c> and <c>raw</c> (the original Teams message JSON); a webhook also has
+/// it in the <c>X-TeamsGateway-Schema-Version</c> header.
+/// Only an incompatible change raises it. Adding a field does not (consumers have to skip fields they do not know
+/// anyway).
 /// </summary>
 public static class EventSchema
 {
@@ -76,9 +89,11 @@ public static class EventSchema
 }
 
 /// <summary>
-/// 有人在一則訊息上按或收回表情。<c>Emoji</c> 是 Teams 的表情代碼，例如 <c>heart</c>、<c>like-tone2</c>（膚色）、
-/// <c>1f440_eyes</c>（Unicode 碼位 + 名稱）。<c>UserName</c> 查不到時是 null。
-/// <c>Count</c> 是這個表情變動後還有幾個人按著（收回後是 0 = 已經沒人按了）。
+/// Someone added or removed a reaction on a message. <c>Emoji</c> is Teams' code for it, such as <c>heart</c>,
+/// <c>like-tone2</c> (with a skin tone), or <c>1f440_eyes</c> (Unicode code point + name). <c>UserName</c> is null when
+/// it cannot be found.
+/// <c>Count</c> is how many people still have this reaction on it after the change (0 after a removal = nobody any
+/// more).
 /// </summary>
 public sealed record ReactionDto(
     string MessageId,
@@ -90,27 +105,32 @@ public sealed record ReactionDto(
     DateTimeOffset Time,
     int Count);
 
-/// <summary>API 的錯誤回應：<c>{"error": "..."}</c>。</summary>
+/// <summary>The API's error response: <c>{"error": "..."}</c>.</summary>
 public sealed record ApiError(string Error);
 
-/// <summary><c>GET /v1/messages/{id}/revisions</c>：目前版本 + 被取代的舊版本（由舊到新）。</summary>
+/// <summary>
+/// <c>GET /v1/messages/{id}/revisions</c>: the current version and the ones it replaced (oldest first).
+/// </summary>
 public sealed record MessageRevisionsDto(MessageVersionDto Current, IReadOnlyList<RevisionDto> Revisions);
 
 public sealed record MessageVersionDto(long Version, string? Content, bool Edited, bool Deleted, DateTimeOffset UpdatedAt);
 
 public sealed record RevisionDto(long Version, string? Content, DateTimeOffset SupersededAt);
 
-/// <summary>登記 webhook。<c>ConversationId</c> 省略 = 所有訂閱中的對話；<c>Secret</c> 有給才簽 HMAC。</summary>
+/// <summary>
+/// Registers a webhook. No <c>ConversationId</c> = every subscribed chat; it is signed with HMAC only when
+/// <c>Secret</c> is given.
+/// </summary>
 public sealed record CreateWebhookRequest(string TargetUrl, string? ConversationId = null, string? Secret = null);
 
-/// <summary>一個 webhook（secret 不回傳，只回有沒有設）。</summary>
+/// <summary>A webhook (the secret is not returned, only whether there is one).</summary>
 public sealed record WebhookDto(Guid Id, string? ConversationId, string TargetUrl, bool HasSecret, bool Active, DateTimeOffset CreatedAt);
 
 /// <summary>
-/// <c>GET /v1/status</c>：gateway 與 Teams 的認證健康。<c>TeamsAuth</c> 是 <c>ok</c> 或 <c>failed</c>；
-/// 訂閱者（relay）拿來偵測登入 cookie 失效並告警。
-/// <c>AccountMri</c> 是 gateway 綁的帳號（<c>8:…</c>），訊息的 <c>From</c> 等於它就是經這個帳號發的
-/// （從 Slack、別的 API key、MCP 發的都是）；還沒換到 token 時是 null。
+/// <c>GET /v1/status</c>: whether the gateway's Teams authentication works. <c>TeamsAuth</c> is <c>ok</c> or
+/// <c>failed</c>; a subscriber (the relay) uses it to notice that the login cookie has expired and to alert.
+/// <c>AccountMri</c> is the account the gateway is linked to (<c>8:…</c>). A message whose <c>From</c> equals it was
+/// sent by this account (from Slack, another API key or MCP alike); null until there is a token.
 /// </summary>
 public sealed record AuthStatusDto(
     string TeamsAuth,
@@ -120,5 +140,8 @@ public sealed record AuthStatusDto(
     DateTimeOffset? TokenExpiresAt,
     string? AccountMri = null);
 
-/// <summary>發話結果。<c>MessageId</c> 是 Teams 給新訊息的 id（推播、讀回來的都是這個），Teams 沒回時是 null。</summary>
+/// <summary>
+/// The result of sending. <c>MessageId</c> is the id Teams gave the new message (the one in pushes and reads), or null
+/// when Teams returned none.
+/// </summary>
 public sealed record SendMessageResult(string ClientMessageId, string? MessageId = null);

@@ -17,7 +17,7 @@ public class WebhookSecretProtectorTests
         Assert.Equal("s3cret", _secrets.Unprotect(stored));
     }
 
-    // 存的值一定是加密格式；不是的話不拿來簽，寧可這個 webhook 送不出去
+    // The stored value is always in the encrypted format; anything else is not used to sign, even if that means this webhook can't deliver
     [Fact]
     public void Value_without_the_prefix_is_rejected() =>
         Assert.Throws<InvalidOperationException>(() => _secrets.Unprotect("plain-secret"));

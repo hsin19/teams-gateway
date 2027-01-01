@@ -4,12 +4,15 @@ namespace TeamsGateway.Gateway.Events;
 
 public static class EventsExtensions
 {
-    /// <summary>事件出口（ADR 0006）：「有新事件」的通知、各 sink、內部事件 log 的清理。</summary>
+    /// <summary>
+    /// The event outlets (ADR 0006): the "there is a new event" notification, each sink, and cleaning the internal
+    /// event log.
+    /// </summary>
     public static void AddGatewayEvents(this IHostApplicationBuilder builder)
     {
         builder.Services.AddSingleton<GatewayEventBus>();
 
-        // 事件出口：Gateway:Sinks:<名稱>:Enabled 可關（沒設 = 開）
+        // Event outlets: Gateway:Sinks:<name>:Enabled turns one off (not set = on).
         var gatewayOptions = builder.Configuration.GetSection("Gateway").Get<GatewayOptions>() ?? new GatewayOptions();
         if (gatewayOptions.IsSinkEnabled(WebhookSink.SinkName))
         {
@@ -19,7 +22,7 @@ public static class EventsExtensions
         }
         builder.Services.AddSingleton<WebhookSecretProtector>();
         var webhookHttp = builder.Services.AddHttpClient(WebhookSink.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(30));
-#pragma warning disable EXTEXP0001 // 實驗性 API；要拿掉 ConfigureHttpClientDefaults 加的 handler 只有它
+#pragma warning disable EXTEXP0001 // an experimental API, but the only one that removes a handler ConfigureHttpClientDefaults added
         webhookHttp.RemoveAllResilienceHandlers();
 #pragma warning restore EXTEXP0001
         webhookHttp.ConfigurePrimaryHttpMessageHandler(sp =>

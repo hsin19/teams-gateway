@@ -1,16 +1,16 @@
 #!/bin/bash
-# commit 訊息的格式：Conventional Commits、英文。PR 由 pr.yml 對每個 commit 跑一次。
-# 內容（body 說明為什麼改、影響到什麼）機器判斷不了，這裡只管格式。
+# Commit message format: Conventional Commits, in English. pr.yml runs it on every commit of a PR.
+# A machine can't judge the content (whether the body says why and what it affects), so this only checks the format.
 #
-# 用法：
-#   tools/check-commit-msg.sh <訊息檔>                 單一則（也能當 commit-msg hook）
-#   tools/check-commit-msg.sh --range <base>..<head>   範圍內每個 commit，跳過 merge 與 Dependabot 的
+# Usage:
+#   tools/check-commit-msg.sh <message file>           one message (also works as a commit-msg hook)
+#   tools/check-commit-msg.sh --range <base>..<head>   every commit in the range, except merges and Dependabot's
 set -euo pipefail
 
 TYPES='feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert'
 SUBJECT_RE="^($TYPES)(\([a-z0-9-]+\))?!?: [^[:space:]]"
 
-# $1 = 出處（印在錯誤訊息裡），stdin = 訊息
+# $1 = where it comes from (shown in the error), stdin = the message
 check() {
     local where=$1 msg subject ok=0
     msg=$(grep -v '^#' || true)
@@ -25,7 +25,7 @@ check() {
         echo "$where: subject is ${#subject} characters; keep it under 100 and put details in the body" >&2
         ok=1
     fi
-    # U+3000–U+9FFF（中日文字與全形標點）的 UTF-8 首位元組
+    # First UTF-8 byte of U+3000–U+9FFF (Chinese and Japanese characters and full-width punctuation)
     if LC_ALL=C grep -q $'[\xe3-\xe9]' <<<"$msg"; then
         echo "$where: commit messages are English" >&2
         ok=1

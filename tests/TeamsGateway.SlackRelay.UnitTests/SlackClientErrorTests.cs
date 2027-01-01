@@ -5,8 +5,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// Slack 限流、掛掉時 body 不一定是 JSON。每個呼叫都要先看狀態碼（<c>SlackClient.ReadAsync</c>）：
-/// 解析失敗的例外會被當成重試也沒用，那則訊息就放棄了。
+/// When Slack rate limits or is down, the body isn't always JSON. Every call has to look at the status code first (<c>SlackClient.ReadAsync</c>):
+/// an exception from parsing counts as an error that retrying can't fix, and the message would be given up.
 /// </summary>
 public class SlackClientErrorTests
 {
@@ -54,7 +54,7 @@ public class SlackClientErrorTests
         Assert.False(ex.Reported);
     }
 
-    // 啟動時的回補有多少用多少：沒加成頻道、讀到一半失敗，都不能讓前面讀到的白費
+    // The backfill at startup uses whatever it gets: neither a channel the bot wasn't added to nor a failure halfway may waste what was read before
     [Fact]
     public async Task Startup_calls_carry_on_without_throwing()
     {

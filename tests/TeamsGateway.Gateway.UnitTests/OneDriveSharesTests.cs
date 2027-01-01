@@ -4,13 +4,13 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>只放在 OneDrive 的附件圖：照沒登入的瀏覽器走匿名流程抓原檔。網址、token、id 都是合成的。</summary>
+/// <summary>An attached image that is only in OneDrive: fetches the original file anonymously, as a browser without a sign-in does. URLs, tokens and ids are made up.</summary>
 public class OneDriveSharesTests
 {
     private const string ShareUrl = "https://1drv.ms/i/c/0123456789abcdef/IQBsyntheticShareToken";
     private const string ShareId = "u!aHR0cHM6Ly8xZHJ2Lm1zL2kvYy8wMTIzNDU2Nzg5YWJjZGVmL0lRQnN5bnRoZXRpY1NoYXJlVG9rZW4";
 
-    // Microsoft Graph 文件〈Encoding sharing URLs〉的範例，加上一個 1drv.ms 的：base64url、不補 =
+    // The example from Microsoft Graph's "Encoding sharing URLs", plus one for 1drv.ms: base64url, without = padding
     [Theory]
     [InlineData(
         "https://onedrive.live.com/redir?resid=1231244193912!12&authKey=1201919!12921!1",
@@ -19,7 +19,7 @@ public class OneDriveSharesTests
     public void ShareId_is_u_bang_plus_unpadded_base64url(string url, string expected) =>
         Assert.Equal(expected, OneDriveShares.ShareId(url));
 
-    // 只代抓 Teams 媒體與 1drv.ms 分享連結，不當開放代理
+    // Only fetches Teams media and 1drv.ms share links for others; it is not an open proxy
     [Theory]
     [InlineData("https://us-api.asm.skype.com/v1/objects/0-a/views/imgo", true)]
     [InlineData(ShareUrl, true)]
@@ -30,7 +30,7 @@ public class OneDriveSharesTests
     public void Media_proxy_accepts_teams_media_and_onedrive_share_links(string url, bool expected) =>
         Assert.Equal(expected, MediaClient.IsAllowed(url, out _));
 
-    // 匿名 token → 兌換分享（Prefer: autoredeem）→ 用 drive / item id 下載原檔，三步都帶 Badger token
+    // Anonymous token → redeem the share (Prefer: autoredeem) → download the original by drive / item id; all three steps carry the Badger token
     [Fact]
     public async Task Open_redeems_the_share_anonymously_and_downloads_the_original()
     {
@@ -52,7 +52,7 @@ public class OneDriveSharesTests
             (content.Method, content.Url, content.Authorization));
     }
 
-    // 分享不公開（兌換被拒）：丟 InvalidOperationException，/v1/media 回 502，relay 退回貼連結
+    // The share isn't public (redeeming is refused): throws InvalidOperationException, /v1/media returns 502, and the relay falls back to posting the link
     [Fact]
     public async Task Open_fails_when_the_share_cannot_be_redeemed()
     {
@@ -67,7 +67,7 @@ public class OneDriveSharesTests
 
     private sealed record SeenRequest(HttpMethod Method, string Url, string? Authorization, string? Prefer, string? Body);
 
-    /// <summary>假的 badger 與 OneDrive API：記下收到的請求，照網址回固定內容。</summary>
+    /// <summary>Fake badger and OneDrive API: records the requests it gets and returns fixed content by URL.</summary>
     private sealed class FakeOneDrive : HttpMessageHandler
     {
         public HttpStatusCode RedeemStatus { get; init; } = HttpStatusCode.OK;

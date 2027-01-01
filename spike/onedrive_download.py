@@ -2,14 +2,14 @@
 # requires-python = ">=3.12"
 # dependencies = ["httpx>=0.28"]
 # ///
-"""Spike：不用帳號、照沒登入的瀏覽器下載個人版 OneDrive「知道連結的人都能看」的分享檔
-（流程是 onedrive_anonymous.py 錄的）：
+"""Spike: downloads a file shared from a personal OneDrive as "anyone with the link can view", without an account,
+as a browser that isn't signed in does (the steps were recorded by onedrive_anonymous.py):
 
-1. POST api-badgerp.svc.ms/v1.0/token {"appId": ...}                          → 匿名的 Badger token
-2. POST my.microsoftpersonalcontent.com/_api/v2.0/shares/{shareId}/driveitem  （Prefer: autoredeem，兌換分享）
-3. GET  .../_api/v2.1/drives/{driveId}/items/{itemId}/content                 → 原檔
+1. POST api-badgerp.svc.ms/v1.0/token {"appId": ...}                          → anonymous Badger token
+2. POST my.microsoftpersonalcontent.com/_api/v2.0/shares/{shareId}/driveitem  (Prefer: autoredeem, redeems the share)
+3. GET  .../_api/v2.1/drives/{driveId}/items/{itemId}/content                 → the original file
 
-檔案存在 spike/.local/，token 不印出來。
+The file is saved in spike/.local/, and the token isn't printed.
 
     uv run spike/onedrive_download.py <shareId u!...>
 """
@@ -22,7 +22,7 @@ import httpx
 LOCAL = Path(__file__).resolve().parent / ".local"
 
 BADGER = "https://api-badgerp.svc.ms/v1.0/token"
-# OneDrive 網頁檢視器匿名讀分享用的 app id（抓自網頁版，不是 secret）
+# The app id OneDrive's web viewer uses to read shares anonymously (taken from the web client, not a secret)
 APP_ID = "073204aa-c1e0-4e66-a200-e5815a0aa93d"
 API = "https://my.microsoftpersonalcontent.com/_api"
 

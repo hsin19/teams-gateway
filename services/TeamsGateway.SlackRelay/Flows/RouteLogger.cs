@@ -6,8 +6,9 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
-/// 啟動時把每條路由印成「Teams 對話名稱 → Slack 頻道名稱」。設定只放 id（名稱會改、id 不會），
-/// 核對哪個 id 是哪個群 / 頻道就看這幾行 log。名稱查不到只印 id，不影響轉送。
+/// Prints every route at startup as "Teams chat name → Slack channel name". The settings only have ids (names change,
+/// ids do not), so these log lines are where to check which id is which group / channel. When a name cannot be found
+/// only the id is printed, which does not affect relaying.
 /// </summary>
 public sealed class RouteLogger(
     GatewayStatusClient gateway,
@@ -18,10 +19,10 @@ public sealed class RouteLogger(
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         var opts = options.Value;
-        // 路由不完整 / 重複的警告 RelayWorker 會記，這裡不重複
+        // RelayWorker logs the warnings about incomplete / duplicate routes, so they are not repeated here.
         var routes = RouteTable.Build(opts.Slack.Routes, NullLogger.Instance);
         if (routes.Count == 0 && opts.Slack.DefaultChannel is null)
-            return; // RelayWorker 會記 error、不啟動
+            return; // RelayWorker logs an error and does not start
 
         try
         {
@@ -34,7 +35,8 @@ public sealed class RouteLogger(
             foreach (var (teams, slackChannel) in Describe(routes, opts.Slack.DefaultChannel, topics, channelNames))
                 logger.LogInformation("Route: {Teams} → {Slack}", teams, slackChannel);
 
-            // 查得到對話清單卻沒有這個 id：多半是 id 打錯，或帳號不在這個群
+            // The list of chats is there but does not have this id: most likely a typo in the id, or the account is not
+            // in this group.
             if (topics is not null)
                 foreach (var chat in routes.Keys.Where(c => !topics.ContainsKey(c)))
                     logger.LogWarning("Routed Teams chat {Chat} is not in the account's chat list (wrong id, or the account is not in that chat?)", chat);
@@ -46,8 +48,9 @@ public sealed class RouteLogger(
     }
 
     /// <summary>
-    /// 每條路由的（Teams 標籤, Slack 標籤）：有名稱是 <c>名稱 (id)</c>，沒有就只有 id。
-    /// 有 Routes 時只訂閱表內的對話、DefaultChannel 用不到，所以只在沒有 Routes 時列 DefaultChannel。
+    /// Each route's (Teams label, Slack label): <c>name (id)</c> when there is a name, otherwise just the id.
+    /// With Routes, only the chats in them are subscribed and DefaultChannel is not used, so DefaultChannel is only
+    /// listed without Routes.
     /// </summary>
     internal static IEnumerable<(string Teams, string Slack)> Describe(
         IReadOnlyDictionary<string, string> routes, string? defaultChannel,

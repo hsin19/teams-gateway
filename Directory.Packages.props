@@ -4,23 +4,23 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
-  <!-- 資料存取 -->
+  <!-- Data access -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
-    <!-- dotnet ef 產生 migration 用（只在設計期，不進發佈輸出） -->
+    <!-- For dotnet ef to generate migrations (design time only, not in the published output) -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
   </ItemGroup>
 
-  <!-- Aspire hosting（AppHost 與 functional test 起 container 用）；全域 aspire CLI 不在 repo 裡，要手動跟 Aspire.Hosting.AppHost 同版 -->
+  <!-- Aspire hosting (the AppHost, and the functional tests to start containers); the global aspire CLI is not in the repo and has to be kept on the same version as Aspire.Hosting.AppHost by hand -->
   <ItemGroup>
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2" />
     <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
   </ItemGroup>
 
-  <!-- Cloudflare Access 的身分 JWT（ADR 0011） -->
+  <!-- Cloudflare Access identity JWT (ADR 0011) -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
   </ItemGroup>
@@ -30,13 +30,13 @@
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
   </ItemGroup>
 
-  <!-- API doc：內建 OpenAPI + Scalar UI -->
+  <!-- API docs: built-in OpenAPI + Scalar UI -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.6.0" />
   </ItemGroup>
 
-  <!-- Aspire ServiceDefaults：resilience / service discovery / OpenTelemetry -->
+  <!-- Aspire ServiceDefaults: resilience / service discovery / OpenTelemetry -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="11.1.0" />
@@ -47,11 +47,11 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
   </ItemGroup>
 
-  <!-- 測試（xunit v3，走 Microsoft.Testing.Platform，不用 VSTest 的 Test.Sdk 與 xunit.runner.visualstudio） -->
+  <!-- Tests (xunit v3 on Microsoft.Testing.Platform, without VSTest's Test.Sdk and xunit.runner.visualstudio) -->
   <ItemGroup>
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
-    <!-- RepoTests 解析原始碼用 -->
+    <!-- For RepoTests to parse source code -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>

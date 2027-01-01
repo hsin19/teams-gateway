@@ -3,18 +3,18 @@ using System.Net.Http.Json;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>auth 閘門整條走 HTTP：/v1 要 API key、/admin 要 admin token。</summary>
+/// <summary>The auth gate over HTTP: /v1 needs an API key, /admin an admin token.</summary>
 public sealed class AuthTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     [Fact]
     public async Task V1_without_api_key_is_401()
     {
-        // 無 key → filter 擋在前面，handler（會打 chatsvc）根本不會跑
+        // No key → the filter stops it first, and the handler (which would call chatsvc) never runs
         var resp = await fx.CreateClient().GetAsync("/v1/chats", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
     }
 
-    // API key 只是 api：有身分、沒有 admin
+    // An API key is only for the API: an identity, without admin
     [Fact]
     public async Task Api_key_cannot_use_admin()
     {
@@ -35,7 +35,7 @@ public sealed class AuthTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFi
     [Fact]
     public async Task Auth_refresh_without_cookies_reports_why()
     {
-        // 強制重換：沒有 cookie 就該明講換不到（502 + 原因），不是 500
+        // Forced refresh: without cookies it should say plainly that it can't (502 + the reason), not 500
         var resp = await fx.CreateAdminClient().PostAsync("/admin/auth/refresh", null, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.BadGateway, resp.StatusCode);

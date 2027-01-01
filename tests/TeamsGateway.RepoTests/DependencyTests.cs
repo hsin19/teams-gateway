@@ -6,20 +6,20 @@ using System.Xml.Linq;
 namespace TeamsGateway.RepoTests;
 
 /// <summary>
-/// 多餘的 NuGet 引用：上游已經跟上的定版、沒有程式用到的套件。看的是 build 的產物：還原出來的依賴樹
-/// （<c>obj/project.assets.json</c>）與編譯出來的 assembly 參考了誰。
+/// Unneeded NuGet references: pins that upstream has caught up with, and packages no code uses. It looks at what the build produced: the restored dependency tree
+/// (<c>obj/project.assets.json</c>) and what the compiled assemblies reference.
 /// </summary>
 public class DependencyTests
 {
     private const string LocalOnly = "Checked locally by task check; an upgrade that catches up with a pin must not be blocked in CI";
 
-    // 引用了就有作用、不會出現在 assembly 參考裡的套件（analyzer、build 工具這類）。加進來要寫為什麼
+    // Packages that work just by being referenced and never show up among the assembly references (analyzers, build tools and the like). Say why when adding one
     private static readonly HashSet<string> UsedWithoutCode = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool InCi => Environment.GetEnvironmentVariable("CI") is "true";
 
-    // 直接引用只是為了把間接依賴拉高（Dependabot 的安全性更新會這樣做）：上游自己要求到那一版就該拿掉。
-    // CI 跳過：讓它過期的是上游的升級 PR，那個 PR 本身沒有錯，不該被擋下來等人清理
+    // A direct reference that only raises a transitive dependency (Dependabot's security updates do this) should go once upstream requires that version itself.
+    // Skipped in CI: what makes it obsolete is an upgrade PR for the upstream package, which is not wrong itself and shouldn't be held up until someone cleans up
     [Fact(Skip = LocalOnly, SkipWhen = nameof(InCi))]
     public void Version_pins_are_still_ahead_of_upstream()
     {
@@ -62,7 +62,7 @@ public class DependencyTests
         Fail(orphans, "No project references these packages. Remove them from Directory.Packages.props:");
     }
 
-    // 讀不到依賴樹或參考時，上面幾條會因為什麼都沒抓到而永遠通過
+    // If the dependency tree or the references can't be read, the tests above find nothing and always pass
     [Fact]
     public void Dependency_trees_are_read()
     {
@@ -93,7 +93,7 @@ public class DependencyTests
     {
         var (a, b) = (Parse(version), Parse(other));
         var order = a.Number.CompareTo(b.Number);
-        // 數字一樣時正式版比 pre-release 新
+        // With equal numbers, a stable version is newer than a pre-release
         return order != 0 ? order > 0
             : a.Label == "" || b.Label == "" ? a.Label == "" && b.Label != ""
             : string.CompareOrdinal(a.Label, b.Label) > 0;
@@ -111,7 +111,7 @@ public class DependencyTests
 
     private sealed class Project
     {
-        // 套件名稱 → 還原的版本、它要求的套件與最低版本、給編譯用的 assembly
+        // Package name → its restored version, the packages it requires with their minimum versions, and its compile-time assemblies
         private readonly Dictionary<string, Package> _tree;
         private readonly HashSet<string> _assemblyReferences;
 
@@ -120,7 +120,7 @@ public class DependencyTests
 
         public string Path { get; }
 
-        /// <summary>csproj 直接引用的套件，不含 SDK 自己加的。</summary>
+        /// <summary>Packages the csproj references directly, without those the SDK adds.</summary>
         public IReadOnlyList<string> Direct { get; }
 
         public static Project Load(string path)
@@ -132,7 +132,7 @@ public class DependencyTests
                 .Where(d => !(d.Value.TryGetProperty("autoReferenced", out var auto) && auto.GetBoolean()))
                 .Select(d => d.Name)
                 .ToList();
-            // 第一個 target 不分 RID
+            // The first target has no RID
             var tree = json.RootElement.GetProperty("targets").EnumerateObject().First().Value.EnumerateObject()
                 .Select(p => (Id: p.Name.Split('/'), p.Value))
                 .Where(p => p.Value.GetProperty("type").GetString() == "package")
@@ -141,7 +141,7 @@ public class DependencyTests
                     Children(p.Value, "dependencies").ToDictionary(d => d.Name, d => MinimumVersion(d.Value.GetString()!), StringComparer.OrdinalIgnoreCase),
                     [.. Children(p.Value, "compile").Select(c => System.IO.Path.GetFileNameWithoutExtension(c.Name))]), StringComparer.OrdinalIgnoreCase);
 
-            // 跟這個測試專案同一種輸出路徑（bin/<configuration>/<tfm>）
+            // The same kind of output path as this test project (bin/<configuration>/<tfm>)
             var output = System.IO.Path.GetRelativePath(System.IO.Path.Combine(Repo.Root, "tests/TeamsGateway.RepoTests"), AppContext.BaseDirectory);
             using var pe = new PEReader(File.OpenRead(System.IO.Path.Combine(directory, output, System.IO.Path.GetFileNameWithoutExtension(path) + ".dll")));
             var metadata = pe.GetMetadataReader();
@@ -154,12 +154,12 @@ public class DependencyTests
 
         public string Resolved(string package) => _tree[package].Version;
 
-        /// <summary>程式有沒有用到這個套件自己的 assembly。編譯器只記真的用到的。</summary>
+        /// <summary>Whether the code uses this package's own assemblies. The compiler only records those really used.</summary>
         public bool Uses(string package) => _tree[package].Assemblies.Any(_assemblyReferences.Contains);
 
         public bool UsesAnyOf(IEnumerable<string> packages) => packages.Any(Uses);
 
-        /// <summary>其他套件對它要求的最高版本；沒有套件要它就是 <c>null</c>。</summary>
+        /// <summary>The highest version another package requires of it; <c>null</c> when no package needs it.</summary>
         public (string By, string Version)? HighestRequirement(string package)
         {
             (string By, string Version)? highest = null;
@@ -169,7 +169,7 @@ public class DependencyTests
             return highest;
         }
 
-        /// <summary>套件本身與它帶進來的全部。xunit.v3 這類自己沒有 assembly，要看它帶進來的。</summary>
+        /// <summary>The package itself and everything it brings in. Some, like xunit.v3, have no assembly of their own, so what they bring in counts.</summary>
         public HashSet<string> Closure(string package)
         {
             var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -184,7 +184,7 @@ public class DependencyTests
         private static IEnumerable<JsonProperty> Children(JsonElement element, string name) =>
             element.TryGetProperty(name, out var value) ? value.EnumerateObject() : [];
 
-        // "1.2.3" 或 "[1.2.3, 2.0.0)"：取下限
+        // "1.2.3" or "[1.2.3, 2.0.0)": takes the lower bound
         private static string MinimumVersion(string range)
         {
             var minimum = range.TrimStart('[', '(').Split(',')[0].TrimEnd(']', ')').Trim();

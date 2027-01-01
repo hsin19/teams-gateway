@@ -9,10 +9,10 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.RepoTests;
 
-/// <summary>原始碼的寫法規則。每條失敗時都說明為什麼、怎麼改，所以不用另外寫進 AGENTS.md。</summary>
+/// <summary>Rules for how the source code is written. Each failure says why and what to change, so they needn't be in AGENTS.md as well.</summary>
 public partial class SourceConventionTests
 {
-    // 其他測試都靠語法樹判斷：編譯器出了新語法而解析器還不認得時，樹會是錯的，要先在這裡停下來
+    // The other tests all go by the syntax tree: when the compiler has new syntax the parser doesn't know yet, the tree is wrong, so stop here first
     [Fact]
     public void Sources_parse_without_errors()
     {
@@ -36,7 +36,7 @@ public partial class SourceConventionTests
 
         Assert.True(!offenders.Any(),
             "Strings in services/, packages/ and tools/ reach logs, API responses, OpenAPI/MCP descriptions or Slack, so they are English. "
-            + "Traditional Chinese belongs in comments and docs only (Teams text is relayed as is, it never appears as a literal):\n"
+            + "Teams text is relayed as is, it never appears as a literal:\n"
             + string.Join('\n', offenders));
     }
 
@@ -50,10 +50,10 @@ public partial class SourceConventionTests
             .Where(x => Repo.Cjk().IsMatch(CommentStart().Split(x.line, 2)[0]))
             .Select(x => $"{x.f}:{x.i + 1}: {x.line.Trim()}");
 
-        Assert.True(!offenders.Any(), "Workflow names, step output and script messages are English; keep Chinese in # comments:\n" + string.Join('\n', offenders));
+        Assert.True(!offenders.Any(), "Workflow names, step output and script messages are English:\n" + string.Join('\n', offenders));
     }
 
-    // 沒有子類別的 class 都要 sealed：看得出來沒有被繼承的設計，JIT 也能去虛擬化
+    // Every class without subclasses is sealed: it shows that it isn't meant to be inherited, and the JIT can devirtualize it
     [Fact]
     public void Classes_that_are_never_inherited_are_sealed()
     {
@@ -69,7 +69,7 @@ public partial class SourceConventionTests
         Assert.True(!offenders.Any(), "Classes that nothing derives from are sealed (static or abstract if that is what they are):\n" + string.Join('\n', offenders));
     }
 
-    // 對外 wire DTO 用 record：值相等、with 複製，序列化的形狀就是建構子參數
+    // Public wire DTOs are records: value equality, copies with `with`, and the serialized shape is the constructor's parameters
     [Fact]
     public void Contract_types_are_records()
     {
@@ -97,13 +97,13 @@ public partial class SourceConventionTests
             + string.Join('\n', missing));
     }
 
-    // 看編譯出來的 IL：PublishedEvent e = new() 這類寫法，光看語法樹不知道建的是什麼
+    // Looks at the compiled IL: for code like PublishedEvent e = new(), the syntax tree doesn't say what is created
     [Fact]
     public void Published_events_are_only_created_by_the_ingestor()
     {
         var creators = MethodsCreating(typeof(PublishedEvent)).ToLookup(m => Outermost(m.DeclaringType!) == typeof(MessageIngestor));
 
-        // 連 ingestor 自己都沒抓到，就是這條檢查壞了，不能算通過
+        // If not even the ingestor itself is found, this check is broken and must not count as passing
         Assert.True(creators[true].Any(), $"Found no code in {nameof(MessageIngestor)} that creates a {nameof(PublishedEvent)}; update this test if that moved");
         Assert.True(!creators[false].Any(),
             $"{nameof(PublishedEvent)} rows are created only in {nameof(MessageIngestor)}, under its write lock, so that sequence numbers follow commit order "
@@ -139,7 +139,7 @@ public partial class SourceConventionTests
 
     private const string Layers = "See docs/layers.md for the layers and why:\n";
 
-    // 哪個資料夾屬於哪一層只定義在這裡；沒列到的都是元件，新資料夾一開始就是最嚴的
+    // Which folder belongs to which layer is only defined here; those not listed are components, so a new folder starts with the strictest rule
     [Fact]
     public void Service_folders_respect_layer_boundaries()
     {
@@ -166,7 +166,7 @@ public partial class SourceConventionTests
             + string.Join('\n', offenders));
     }
 
-    // 子 namespace 用上層的型別不必寫 using，上面那條看不到「資料夾 → 根目錄」。所以根目錄不能有邏輯
+    // A child namespace uses its parent's types without a using, so the check above can't see "folder → root". That is why the root may not contain logic
     [Fact]
     public void Service_roots_only_wire_things_up()
     {
@@ -180,7 +180,7 @@ public partial class SourceConventionTests
             + string.Join('\n', offenders));
     }
 
-    // 設定每一層都在用：它再依賴某個資料夾，就等於每一層都依賴那個資料夾
+    // Every layer uses the settings: if they depended on a folder, every layer would depend on that folder
     [Fact]
     public void Options_do_not_depend_on_service_folders()
     {
@@ -195,7 +195,7 @@ public partial class SourceConventionTests
             + string.Join('\n', offenders));
     }
 
-    // 分層那條用路徑看「誰」、用 namespace 看「依賴誰」：兩個對不上就會漏
+    // The layer check goes by path for "who" and by namespace for "depends on whom": if the two don't match, something gets through
     [Fact]
     public void Service_namespaces_match_their_folders()
     {
@@ -212,7 +212,7 @@ public partial class SourceConventionTests
 
     private static bool IsOptions(ServiceFile file) => file.Tree.FilePath.EndsWith("Options.cs", StringComparison.Ordinal);
 
-    /// <summary><paramref name="Folder"/>：服務底下第一層的資料夾，直接放在根目錄的是 null。<paramref name="Siblings"/>：那個服務的所有第一層資料夾。</summary>
+    /// <summary><paramref name="Folder"/>: the first-level folder under the service, null for files directly in the root. <paramref name="Siblings"/>: all first-level folders of that service.</summary>
     private sealed record ServiceFile(SyntaxTree Tree, string Service, string? Folder, HashSet<string> Siblings);
 
     private static List<ServiceFile> ServiceFiles() =>
@@ -248,7 +248,7 @@ public partial class SourceConventionTests
         }
     }
 
-    // 完整（TeamsGateway.Gateway.Mcp.X）、省略頂層（Gateway.Mcp.X）與相對（Mcp.X）寫法都要抓到
+    // Has to catch the full form (TeamsGateway.Gateway.Mcp.X), the one without the top level (Gateway.Mcp.X) and the relative one (Mcp.X)
     private static string? ExtractSibling(string name, string service, HashSet<string> siblings)
     {
         var fullPrefix = service + ".";
@@ -276,14 +276,14 @@ public partial class SourceConventionTests
     private static IEnumerable<MethodBase> MethodsCreating(Type type)
     {
         const BindingFlags declared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        const byte newobj = 0x73; // 後面接 constructor 的 token
+        const byte newobj = 0x73; // followed by the constructor's token
         var calls = type.GetConstructors(declared).Select(c => (byte[])[newobj, .. BitConverter.GetBytes(c.MetadataToken)]).ToList();
         return type.Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(declared).Concat<MethodBase>(t.GetConstructors(declared)))
             .Where(m => m.GetMethodBody()?.GetILAsByteArray() is { } il && calls.Any(c => il.AsSpan().IndexOf(c) >= 0));
     }
 
-    // async 方法與 lambda 會編成巢狀的類別
+    // Async methods and lambdas compile into nested classes
     private static Type Outermost(Type type) => type.DeclaringType is { } outer ? Outermost(outer) : type;
 
     private static bool IsStringContent(SyntaxToken t) => t.Kind() is SyntaxKind.StringLiteralToken
@@ -307,7 +307,7 @@ public partial class SourceConventionTests
     [GeneratedRegex(@"^[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+)+$")]
     private static partial Regex TestName();
 
-    // 整行註解，或空白後面接 # 的行尾註解
+    // A whole-line comment, or one at the end of a line: a # after whitespace
     [GeneratedRegex(@"(?:^|\s)#")]
     private static partial Regex CommentStart();
 }

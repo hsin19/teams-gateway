@@ -9,7 +9,7 @@ public class ChatsvcClientTests
     [Fact]
     public void ParseMessage_reads_client_message_id()
     {
-        // 發話時給的 clientmessageid 原樣帶出來，訂閱者靠它認出自己發的那則
+        // The clientmessageid given when sending comes back unchanged, and subscribers recognize their own message by it
         var resource = JsonDocument.Parse("""{"id": "1793220563903", "clientmessageid": "1729834567123456", "messagetype": "Text"}""").RootElement;
 
         Assert.Equal("1729834567123456", ChatsvcClient.ParseMessage(resource, "19:abc@thread.v2")!.ClientMessageId);
@@ -22,14 +22,14 @@ public class ChatsvcClientTests
     [InlineData("", "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19:a@thread.v2/messages", null)]
     public void SentMessageId_reads_arrival_time_or_location(string body, string? location, string? expected)
     {
-        // 201 的 body 是 OriginalArrivalTime（= 新訊息的 Teams id），Location 結尾也是它
+        // The body of a 201 has OriginalArrivalTime (= the new message's Teams id), and Location ends with it too
         Assert.Equal(expected, ChatsvcClient.SentMessageId(body, location is null ? null : new Uri(location)));
     }
 
     [Fact]
     public void ParseMessage_reads_push_resource()
     {
-        // Trouter 推播的 resource：sequenceId 是數字、from 是 URL、時間帶 offset
+        // A resource pushed by Trouter: sequenceId is a number, from is a URL, and the time has an offset
         var resource = JsonDocument.Parse("""
             {
               "id": "1792527319389",
@@ -47,14 +47,14 @@ public class ChatsvcClientTests
 
         Assert.NotNull(msg);
         Assert.Equal("1792527319389", msg!.Id);
-        Assert.Equal("8:live:testuser", msg.From);     // 從 URL 取 MRI
+        Assert.Equal("8:live:testuser", msg.From);     // the MRI, taken from the URL
         Assert.Equal("teams-gateway", msg.FromName);
         Assert.Equal("Text", msg.Type);
-        Assert.Equal(6, msg.SequenceId);              // 數字也要讀得到（曾是 0 的 bug）
+        Assert.Equal(6, msg.SequenceId);              // a number has to be readable too (it used to come out as 0)
         Assert.Equal("hello", msg.Content);
     }
 
-    // 只附檔的訊息：content 空、檔案在 properties.files（字串化的 JSON 陣列），內容是合成的假資料
+    // A message with only files: content is empty and the files are in properties.files (a stringified JSON array). The contents are made up
     [Fact]
     public void ParseMessage_reads_file_attachments()
     {
@@ -85,10 +85,10 @@ public class ChatsvcClientTests
                 new AttachmentDto("report.pdf", "pdf", null, "https://1drv.ms/b/c/x/def"),
             ],
             msg.Attachments);
-        Assert.Equal(msg.Attachments, ChatsvcClient.ParseAttachments(resource.GetRawText())); // 從 DB 的 RawJson 讀回來也一樣
+        Assert.Equal(msg.Attachments, ChatsvcClient.ParseAttachments(resource.GetRawText())); // the same when read back from RawJson in the DB
     }
 
-    // 圖只在 OneDrive、媒體服務沒有預覽時，Teams 給的 previewUrl 是空字串：當成沒有，不然會被當成圖片去抓
+    // When an image is only in OneDrive and the media service has no preview, Teams gives an empty previewUrl: treat it as none, or it would be fetched as an image
     [Fact]
     public void ParseAttachments_treats_empty_urls_as_missing()
     {
@@ -108,12 +108,12 @@ public class ChatsvcClientTests
         Assert.Null(ChatsvcClient.ParseMessage(resource, "19:abc@thread.v2")!.Attachments);
     }
 
-    // 實際資料：edittime / deletetime 大多是數字（毫秒時間戳），偶爾是字串，兩種都要認得
+    // In real data edittime / deletetime is mostly a number (a millisecond timestamp) and sometimes a string; both have to be recognized
     [Theory]
     [InlineData("""{"id":"100","version":300,"properties":{"edittime":1792656539873}}""", true, false)]
     [InlineData("""{"id":"100","version":"300","properties":{"edittime":"1792656539873"}}""", true, false)]
     [InlineData("""{"id":"100","version":300,"content":"","properties":{"deletetime":1792656539873}}""", false, true)]
-    // 有人按表情：version 往上跳，但沒有 edittime——不是編輯
+    // Someone reacts: version goes up but there is no edittime, so it is not an edit
     [InlineData("""{"id":"100","version":200,"properties":{"emotions":[{"key":"1f440_eyes","users":[]}]}}""", false, false)]
     [InlineData("""{"id":"100","version":100}""", false, false)]
     public void ParseMessage_detects_edits_and_deletes_by_timestamps(string json, bool edited, bool deleted)
@@ -122,7 +122,7 @@ public class ChatsvcClientTests
         Assert.Equal((edited, deleted), (msg.Edited, msg.Deleted));
     }
 
-    // emotions 是陣列，偶爾是字串化的 JSON；沒人按的表情不算
+    // emotions is an array, sometimes stringified JSON; a reaction nobody has doesn't count
     [Theory]
     [InlineData("""{"properties":{"emotions":[{"key":"heart","users":[{"mri":"8:a","time":1792640000000},{"mri":"8:b","time":"1792640000500"}]},{"key":"like","users":[]}]}}""")]
     [InlineData("""{"properties":{"emotions":"[{\"key\":\"heart\",\"users\":[{\"mri\":\"8:a\",\"time\":1792640000000},{\"mri\":\"8:b\",\"time\":1792640000500}]}]"}}""")]
@@ -160,7 +160,7 @@ public class ChatsvcClientTests
     [InlineData("teams-gateway test")]
     public void IsThreadId_false_for_names(string spec) => Assert.False(ChatsvcClient.IsThreadId(spec));
 
-    // 游標會帶著 skypetoken 原樣打出去：只能是同一個對話、Teams / Skype 主機的 messages 端點
+    // The cursor is sent out as is together with the skypetoken: only the same chat's messages endpoint on a Teams / Skype host will do
     [Theory]
     [InlineData("https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19:abc@thread.v2/messages?startTime=1&syncState=x", true)]
     [InlineData("https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19%3Aabc%40thread.v2/messages?syncState=x", true)]
@@ -186,13 +186,13 @@ public class ChatsvcClientTests
             new("19:c", "my team backup", "Chat", null),
         };
 
-        Assert.Equal(["19:a"], ChatsvcClient.MatchByName(chats, "general chat").Select(c => c.Id));  // 前綴優先
-        Assert.Equal(["19:c"], ChatsvcClient.MatchByName(chats, "backup").Select(c => c.Id));      // 退包含
+        Assert.Equal(["19:a"], ChatsvcClient.MatchByName(chats, "general chat").Select(c => c.Id));  // prefixes first
+        Assert.Equal(["19:c"], ChatsvcClient.MatchByName(chats, "backup").Select(c => c.Id));      // then containing
         Assert.Empty(ChatsvcClient.MatchByName(chats, "nope"));
     }
 
-    // chatsvc 的 topic 是 HTML 跳脫過的（實際資料：「Infosite Problem (IT&amp;RD)」）；
-    // 沒還原的話群名帶 & 的對話用名字找不到，顯示也是 &amp;
+    // chatsvc's topic is HTML-escaped (real data: "Infosite Problem (IT&amp;RD)").
+    // Without unescaping it, a chat with & in its name can't be found by name, and is displayed as &amp;
     [Fact]
     public void ParseConversations_decodes_html_escaped_topic()
     {
@@ -211,7 +211,7 @@ public class ChatsvcClientTests
         Assert.Equal(["19:b@thread.skype"], ChatsvcClient.MatchByName(chats, "R&D").Select(c => c.Id));
     }
 
-    // 發話不能撤回：「dev」要對到叫 dev 的群，而不是第一個 dev 開頭的
+    // A sent message can't be taken back: "dev" has to find the group named dev, not the first one that starts with dev
     [Fact]
     public void MatchByName_exact_beats_prefix()
     {
@@ -224,7 +224,7 @@ public class ChatsvcClientTests
         Assert.Equal(["19:dev"], ChatsvcClient.MatchByName(chats, "dev").Select(c => c.Id));
     }
 
-    // 同一層多個符合 = 模稜兩可，全部回傳讓呼叫端報錯，不能默默挑第一個
+    // Several matches at the same level are ambiguous: return them all so the caller can report it, never silently pick the first
     [Fact]
     public void MatchByName_returns_all_ambiguous_hits()
     {

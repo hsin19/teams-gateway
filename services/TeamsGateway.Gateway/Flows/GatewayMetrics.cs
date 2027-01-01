@@ -4,13 +4,16 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Flows;
 
-/// <summary>訊息是從哪條路進來的。</summary>
+/// <summary>Which path a message came in by.</summary>
 public enum IngestSource { Trouter, Poll, Reconcile, Backfill }
 
 /// <summary>
-/// gateway 自訂的 metrics（meter <see cref="MeterName"/>）。有設 <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> 就隨 OpenTelemetry 匯出；
-/// 沒有後端時用 <c>dotnet-counters monitor -n TeamsGateway.Gateway --counters TeamsGateway.Gateway</c> 直接看行程內的值。
-/// 主要看推播可靠度：別人的新訊息有多少是 Trouter 即時推到、多少要靠輪詢 / 慢更新 / 啟動回補才補到。
+/// The gateway's own metrics (meter <see cref="MeterName"/>). With <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> set they are
+/// exported with OpenTelemetry;
+/// without a backend, <c>dotnet-counters monitor -n TeamsGateway.Gateway --counters TeamsGateway.Gateway</c> shows the
+/// values in the process.
+/// They are mostly about how reliable pushes are: how many of other people's new messages Trouter pushed live, and how
+/// many needed polling / a slow update / the startup backfill.
 /// </summary>
 public sealed class GatewayMetrics
 {
@@ -37,15 +40,21 @@ public sealed class GatewayMetrics
             advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.25, 0.5, 1, 2, 5, 10, 30, 60] });
     }
 
-    /// <summary>訂閱中的對話推來不支援的類型、沒收：看得出漏了哪些、值不值得支援。</summary>
+    /// <summary>
+    /// A subscribed chat got a message of an unsupported type, which was not taken: shows which ones are missed, and
+    /// whether they are worth supporting.
+    /// </summary>
     public void Skipped(string type) => _skipped.Add(1, new KeyValuePair<string, object?>("type", type));
 
-    /// <summary>一則訊息入庫、發給訂閱者之後呼叫；沒有變化（重送）不算。</summary>
+    /// <summary>
+    /// Called after a message is stored and sent to subscribers; one without a change (sent again) does not count.
+    /// </summary>
     public void Delivered(IngestSource source, IngestResult result, MessageDto message)
     {
         if (result is IngestResult.Unchanged)
             return;
-        // 自己帳號發的訊息不管註冊對不對都會推來，要跟別人的分開看才看得出推播有沒有壞
+        // Messages sent by this account itself are pushed whether or not the registration is right, so they have to be
+        // told apart from other people's to see that pushes are broken.
         var sender = _tokens.Current is { } token && message.From == token.Mri ? "self" : "others";
         _delivered.Add(1,
             new KeyValuePair<string, object?>("source", source.ToString().ToLowerInvariant()),

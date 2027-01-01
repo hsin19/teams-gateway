@@ -5,19 +5,19 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace TeamsGateway.RepoTests;
 
-/// <summary>repo 的檔案清單與解析過的原始碼。清單照 git（含還沒 add 的新檔、不含 gitignored），所以 bin / obj、本機 secret 不會被掃到。</summary>
+/// <summary>The repo's file list and its parsed source code. The list comes from git (new files not added yet included, gitignored ones not), so bin / obj and local secrets are never scanned.</summary>
 internal static partial class Repo
 {
     public static string Root { get; } = FindRoot();
 
-    /// <summary>repo 根目錄起算、用 <c>/</c> 分隔的路徑。</summary>
+    /// <summary>Paths from the repo root, separated by <c>/</c>.</summary>
     public static IReadOnlyList<string> Files { get; } =
         [.. Git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
             .Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Where(f => File.Exists(Path.Combine(Root, f)))
             .Order(StringComparer.Ordinal)];
 
-    /// <summary>會部署或編排用的程式（服務、共用套件、AppHost），不含 EF 產生的 migration。</summary>
+    /// <summary>Code that is deployed or orchestrates (services, shared packages, AppHost), without the migrations EF generates.</summary>
     public static IReadOnlyList<SyntaxTree> ProductionSources { get; } =
         Parse(f => f.StartsWith("services/") || f.StartsWith("packages/") || f.StartsWith("tools/"));
 
@@ -31,7 +31,7 @@ internal static partial class Repo
         return $"{span.Path}:{span.StartLinePosition.Line + 1}";
     }
 
-    /// <summary>中日韓文字（含全形標點）。</summary>
+    /// <summary>Chinese, Japanese and Korean text (full-width punctuation included).</summary>
     [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsCJKSymbolsandPunctuation}\p{IsHalfwidthandFullwidthForms}\p{IsHiragana}\p{IsKatakana}\p{IsHangulSyllables}]")]
     public static partial Regex Cjk();
 

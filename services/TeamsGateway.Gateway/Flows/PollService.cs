@@ -6,11 +6,14 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// 輪詢保險：每 <c>PollSeconds</c> 抓一次各訂閱對話最近的訊息，把 Trouter 沒推到的新訊息補進來並 publish。
-/// 補到新訊息就代表 Trouter 漏接，記 warning。最近 <see cref="Grace"/> 內的訊息先留給 Trouter，
-/// 不然輪詢可能比推播早一步抓到、造成誤報；真的漏了下一輪會補到。
-/// 對話的水位線（<see cref="Conversation.SyncedThrough"/>）落後超過 <see cref="Lookback"/>（停機 / 睡眠 / 剛訂閱失敗）時，
-/// 這輪抓不到那段，改成整段回補並 publish。
+/// Polling as a safety net: every <c>PollSeconds</c> it fetches the latest messages of each subscribed chat, and stores
+/// and publishes the new ones Trouter did not push.
+/// A new message found here means that Trouter missed it, which is logged as a warning. Messages from within the last
+/// <see cref="Grace"/> are left to Trouter, as polling might otherwise get one a step before the push and raise a false
+/// alarm; one that was really missed is picked up in the next round.
+/// When a chat's watermark (<see cref="Conversation.SyncedThrough"/>) is further behind than <see cref="Lookback"/>
+/// (downtime / sleep / a subscription that just failed), this round cannot reach that stretch, so the whole of it is
+/// backfilled and published.
 /// </summary>
 public sealed class PollService(
     IServiceProvider services,
@@ -31,7 +34,8 @@ public sealed class PollService(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            // 先等一個 interval：重啟後讓沒帶游標的 SSE 訂閱者先重連（帶 Last-Event-ID 的晚連上也會從事件 log 補回）
+            // Wait one interval first: after a restart, SSE subscribers without a cursor get to reconnect first (those
+            // with a Last-Event-ID catch up from the event log however late they connect).
             try
             {
                 await Task.Delay(interval, stoppingToken);
@@ -52,7 +56,10 @@ public sealed class PollService(
         }
     }
 
-    /// <summary>水位線沒有、或比輪詢回看的範圍還舊：輪詢補不到中間那段，要整段回補。</summary>
+    /// <summary>
+    /// There is no watermark, or it is older than polling looks back: polling cannot fill what is in between, so the
+    /// whole stretch has to be backfilled.
+    /// </summary>
     internal static bool NeedsBackfill(DateTimeOffset? syncedThrough, DateTimeOffset now) =>
         syncedThrough is not { } synced || synced < now - Lookback;
 

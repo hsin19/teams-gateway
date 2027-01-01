@@ -38,13 +38,13 @@ public class GatewayMetricsTests
 
         metrics.Delivered(IngestSource.Trouter, IngestResult.Inserted, Msg(DateTimeOffset.UtcNow.AddSeconds(-2)));
         metrics.Delivered(IngestSource.Poll, IngestResult.Updated, Msg(DateTimeOffset.UtcNow));
-        metrics.Delivered(IngestSource.Poll, IngestResult.Unchanged, Msg(DateTimeOffset.UtcNow)); // 重送不算
+        metrics.Delivered(IngestSource.Poll, IngestResult.Unchanged, Msg(DateTimeOffset.UtcNow)); // a repeat doesn't count
 
         Assert.Equal(2, delivered.Count);
         Assert.Equal(("trouter", "new", "others"), (delivered[0]["source"], delivered[0]["change"], delivered[0]["sender"]));
         Assert.Equal(("poll", "edit", "others"), (delivered[1]["source"], delivered[1]["change"], delivered[1]["sender"]));
 
-        var latency = Assert.Single(latencies); // 只有 Trouter 推到的新訊息記延遲
+        var latency = Assert.Single(latencies); // latency is only recorded for new messages pushed by Trouter
         Assert.InRange(latency, 1.5, 30);
     }
 }

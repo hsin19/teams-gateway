@@ -1,10 +1,10 @@
 #!/bin/bash
-# 改了 EF model 之後產生 / 拿掉 migration：SQLite、Postgres 各一套，一次處理兩個（docs/adr/0009）。
-# gateway 啟動時會自動套用還沒跑過的。
+# Adds or removes migrations after the EF model changes: SQLite and Postgres have a set each, and this handles both (docs/adr/0009).
+# The gateway applies the ones it hasn't run yet at startup.
 #
-# 用法：tools/db-migration.sh <指令>
-#   add <名稱>   兩個 provider 各加一個 migration（名稱用 PascalCase，例如 AddWebhookLastError）
-#   remove       兩個 provider 各拿掉最後一個（只在還沒 commit、還沒套用到任何 DB 之前用）
+# Usage: tools/db-migration.sh <command>
+#   add <name>   add a migration for both providers (name in PascalCase, such as AddWebhookLastError)
+#   remove       remove the last one of both providers (only before it is committed or applied to any DB)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,7 +18,7 @@ case "${1:-}" in
             echo "usage: $0 add <Name>" >&2; exit 1
         }
         for provider in Sqlite Postgres; do
-            # namespace 由 output-dir 推（TeamsGateway.Gateway.Data.Migrations.<provider>）；另外給 --namespace 的話 snapshot 會跑到別的資料夾
+            # The namespace follows from output-dir (TeamsGateway.Gateway.Data.Migrations.<provider>); passing --namespace as well puts the snapshot in another folder
             dotnet ef migrations add "$2" --project "$PROJECT" --context "${provider}GatewayDbContext" --output-dir "Data/Migrations/${provider}"
         done
         ;;

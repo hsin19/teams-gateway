@@ -51,13 +51,13 @@ public class MessageIngestorTests
         Assert.True(row.Edited);
         Assert.Equal(200, row.Version);
 
-        // 舊版本留在 revisions，看得到被改掉前的內容
+        // The old version stays in revisions, so the content before the edit can be seen
         var revision = ctx.MessageRevisions.Single();
         Assert.Equal("原文", revision.Content);
         Assert.Equal(100, revision.Version);
     }
 
-    // 有人按表情：Teams 讓 version 往上跳，但內容沒變——不是編輯：不留 revision、不發給訂閱者
+    // Someone reacts: Teams raises version but the content is the same, so it is not an edit: no revision, and nothing sent to subscribers
     [Fact]
     public async Task Reaction_only_version_bump_is_not_an_edit()
     {
@@ -71,21 +71,21 @@ public class MessageIngestorTests
         var reacted = await ingestor.UpsertAsync(Msg("100", version: 200, content: "hi"), "{}", publish: true, ct);
 
         Assert.Equal(IngestResult.Unchanged, reacted);
-        Assert.Single(events.Take()); // 只有新訊息那一則，表情那次沒發
+        Assert.Single(events.Take()); // only the new message; the reaction wasn't published
         await using (var ctx = db.CreateDbContext())
         {
             Assert.Empty(ctx.MessageRevisions);
-            Assert.Equal(200, ctx.MessageEvents.Single().Version); // 版本有跟上
+            Assert.Equal(200, ctx.MessageEvents.Single().Version); // the version kept up
         }
 
-        // 之後真的編輯：照常留 revision（被取代的是表情之後的那一版）並發出
+        // A real edit afterwards: a revision is kept as usual (what it replaces is the version after the reaction), and it is published
         Assert.Equal(IngestResult.Updated, await ingestor.UpsertAsync(Msg("100", version: 300, content: "改過", edited: true), "{}", publish: true, ct));
         await using (var ctx = db.CreateDbContext())
             Assert.Equal(200, ctx.MessageRevisions.Single().Version);
         Assert.Equal("改過", MessageOf(Assert.Single(events.Take())).Content);
     }
 
-    // 按 / 收回表情：發 reaction 事件（不是編輯），帶誰、什麼表情、還剩幾個人
+    // Adding / removing a reaction: publishes a reaction event (not an edit) with who, which one, and how many people are left
     [Fact]
     public async Task Reactions_are_published_as_reaction_events()
     {
@@ -94,7 +94,7 @@ public class MessageIngestorTests
         var events = new NewEvents(db);
         var ingestor = new MessageIngestor(db, new GatewayEventBus());
         var ct = TestContext.Current.CancellationToken;
-        await ingestor.UpsertAsync(Msg("50", version: 50) with { From = "8:alice", FromName = "Alice" }, "{}", publish: false, ct); // Alice 講過話
+        await ingestor.UpsertAsync(Msg("50", version: 50) with { From = "8:alice", FromName = "Alice" }, "{}", publish: false, ct); // Alice has said something
         await ingestor.UpsertAsync(Msg("100", version: 100), "{}", publish: true, ct);
         Assert.Single(events.Take());
 
@@ -107,7 +107,7 @@ public class MessageIngestorTests
             new ReactionDto("100", "19:x@thread.v2", "heart", "8:alice", "Alice", Added: true, DateTimeOffset.FromUnixTimeMilliseconds(1792640000000), Count: 1),
             ReactionOf(added));
 
-        // Alice 收回 ❤️、Bob 按 👀（Bob 沒講過話，名字查不到）
+        // Alice removes ❤️ and Bob adds 👀 (Bob has never said anything, so there is no name to find)
         const string eyes = """{"properties":{"emotions":"[{\"key\":\"1f440_eyes\",\"users\":[{\"mri\":\"8:bob\",\"time\":1792640100000}]}]"}}""";
         await ingestor.UpsertAsync(Msg("100", version: 300), eyes, publish: true, ct);
 
@@ -116,12 +116,12 @@ public class MessageIngestorTests
             [("1f440_eyes", "8:bob", (string?)null, true, 1), ("heart", "8:alice", "Alice", false, 0)],
             changes.Select(c => (c.Emoji, c.UserMri, c.UserName, c.Added, c.Count)).OrderBy(c => c.Emoji));
         await using var ctx = db.CreateDbContext();
-        Assert.Empty(ctx.MessageRevisions); // 表情不是編輯
+        Assert.Empty(ctx.MessageRevisions); // a reaction is not an edit
         Assert.Equal(3, ctx.PublishedEvents.Count(e => e.Kind == "reaction"));
     }
 
-    // 晚到的訊息（例如電腦睡著時發的，醒來才被輪詢補到）第一次看到就已經有人按表情：
-    // 訊息之後接著發 reaction，不然之後的比對都以這版為準，這個表情永遠不會發出去
+    // A late message (sent while the computer slept, say, and only picked up by polling after it woke) already has a reaction when first seen:
+    // publish the reaction right after the message. Otherwise later comparisons all start from this version, and the reaction is never published
     [Fact]
     public async Task Reactions_already_on_a_new_message_are_published_after_it()
     {
@@ -138,21 +138,21 @@ public class MessageIngestorTests
         var published = events.Take();
         Assert.Equal([EventKinds.Message, EventKinds.Reaction], published.Select(e => e.Kind));
         Assert.Equal("100", MessageOf(published[0]).Id);
-        Assert.True(published[1].Seq > published[0].Seq); // relay 先貼訊息，表情才有地方掛
+        Assert.True(published[1].Seq > published[0].Seq); // the relay posts the message first, so the reaction has something to attach to
         Assert.Equal(
             new ReactionDto("100", "19:x@thread.v2", "1f4cc_pushpin", "8:alice", "Alice", Added: true, DateTimeOffset.FromUnixTimeMilliseconds(1792726751315), Count: 1),
             ReactionOf(published[1]));
 
-        // 同一版又來一次（Trouter 晚到、下一輪輪詢）：不重發
+        // The same version again (a late Trouter push, the next poll): not published again
         Assert.Equal(IngestResult.Unchanged, await ingestor.UpsertAsync(Msg("100", version: 200), pinned, publish: true, ct));
         Assert.Empty(events.Take());
 
-        // 只存不發的回補：表情也不發
+        // A backfill that only stores: reactions aren't published either
         await ingestor.UpsertAsync(Msg("101", version: 101), pinned, publish: false, ct);
         Assert.Empty(events.Take());
     }
 
-    // 只按表情、沒在訂閱群組講過話的人：DB 查不到名字，改問 Teams；DB 有的就不問
+    // Someone who only reacts and has never spoken in a subscribed group: the DB has no name, so ask Teams; don't ask when the DB has it
     [Fact]
     public async Task Unknown_reactor_names_are_looked_up()
     {
@@ -173,7 +173,7 @@ public class MessageIngestorTests
         Assert.Equal(["8:bob", "8:carol"], people.Asked.Order());
     }
 
-    // 查人名要打 Teams（可能好幾秒，換 token 更久）：不能握著寫入鎖等，不然 Trouter、輪詢的其他訊息全部卡住
+    // Looking up a name calls Teams (maybe seconds, longer with a token refresh): don't hold the write lock meanwhile, or every other message from Trouter and polling is stuck
     [Fact]
     public async Task Slow_name_lookup_does_not_block_other_messages()
     {
@@ -186,7 +186,7 @@ public class MessageIngestorTests
 
         const string reacted = """{"properties":{"emotions":[{"key":"like","users":[{"mri":"8:bob","time":1792640000000}]}]}}""";
         var lookingUp = ingestor.UpsertAsync(Msg("100", version: 200), reacted, publish: true, ct);
-        await people.Started.WaitAsync(ct); // 正在查 Bob 的名字
+        await people.Started.WaitAsync(ct); // looking up Bob's name
 
         var other = ingestor.UpsertAsync(Msg("101", version: 101), "{}", publish: true, ct);
         var first = await Task.WhenAny(other, Task.Delay(TimeSpan.FromSeconds(5), ct));
@@ -197,7 +197,7 @@ public class MessageIngestorTests
         Assert.Same(other, first);
     }
 
-    // 查名字跟寫入之間，同一則訊息被別的來源（例如輪詢）先更新了：照寫入當下的狀態比對，不重發、不漏發
+    // Another source (such as polling) updates the same message between the name lookup and the write: compare with the state at the time of writing, so nothing is published twice or missed
     [Fact]
     public async Task Reactions_are_diffed_against_the_state_at_write_time()
     {
@@ -212,7 +212,7 @@ public class MessageIngestorTests
         const string bob = """{"properties":{"emotions":[{"key":"like","users":[{"mri":"8:bob","time":1792640000000}]}]}}""";
         var trouter = ingestor.UpsertAsync(Msg("100", version: 200), bob, publish: true, ct);
         await people.Started.WaitAsync(ct);
-        // 查名字的同時，輪詢拿到同一版先寫進去了
+        // While the name is looked up, polling gets the same version and writes it first
         var poll = ingestor.UpsertAsync(Msg("100", version: 200), bob, publish: true, ct);
         people.Release();
         await Task.WhenAll(trouter, poll);
@@ -221,7 +221,7 @@ public class MessageIngestorTests
         Assert.Equal(("8:bob", "Bob"), (ReactionOf(reaction).UserMri, ReactionOf(reaction).UserName));
     }
 
-    /// <summary>查名字時停住，等測試 <see cref="Release"/> 才回（每個人都叫 Bob）。</summary>
+    /// <summary>Stops during the name lookup until the test calls <see cref="Release"/> (everyone is called Bob).</summary>
     private sealed class BlockingPeople : IPeopleDirectory
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -265,7 +265,7 @@ public class MessageIngestorTests
         Assert.True(ctx.MessageEvents.Single().Deleted);
     }
 
-    // 事件內容只進 log；commit 之後才通知 bus，帶的是當下最新的序號（ADR 0006）
+    // An event's content only goes in the log; the bus is notified after the commit, with the newest sequence number at that moment (ADR 0006)
     [Fact]
     public async Task Publish_records_event_then_notifies_its_sequence()
     {
@@ -281,12 +281,12 @@ public class MessageIngestorTests
         await ingestor.UpsertAsync(Msg("100", version: 200, content: "改過", edited: true), "{}", publish: true, ct);
         Assert.True(sub.Reader.TryRead(out var edited));
 
-        Assert.True(edited > inserted); // 編輯同訊息 id，但是新的事件序號
+        Assert.True(edited > inserted); // an edit has the same message id but a new event sequence number
         await using var ctx = db.CreateDbContext();
         Assert.Equal([inserted, edited], ctx.PublishedEvents.OrderBy(e => e.Seq).Select(e => e.Seq));
     }
 
-    // 事件契約：payload 是 DTO 的欄位 + schemaVersion + raw（Teams 原始 JSON），照 DTO 解析的 consumer 不受影響
+    // Event contract: the payload is the DTO's fields + schemaVersion + raw (Teams' original JSON), so a consumer that parses it as the DTO isn't affected
     [Fact]
     public async Task Event_payload_carries_schema_version_and_raw_json()
     {
@@ -305,7 +305,7 @@ public class MessageIngestorTests
         Assert.Equal("100", MessageOf(row).Id);
     }
 
-    /// <summary>從內部 log 讀上次之後新寫進去的事件（事件內容不經過 bus）。</summary>
+    /// <summary>Reads the events written to the internal log since the last time (their content doesn't go through the bus).</summary>
     private sealed class NewEvents(TestDb db)
     {
         private long _seen;
@@ -327,7 +327,7 @@ public class MessageIngestorTests
     [Fact]
     public async Task Concurrent_upserts_of_the_same_message_insert_once()
     {
-        // Trouter 推來的同時輪詢也抓到同一則：先查再插不能撞主鍵
+        // Polling gets the same message while Trouter pushes it: check-then-insert must not hit the primary key
         using var db = TestDb.OnDisk();
         await AddConversationAsync(db, subscribed: true);
         var ingestor = new MessageIngestor(db, new GatewayEventBus());
@@ -344,7 +344,7 @@ public class MessageIngestorTests
     [Fact]
     public async Task Store_only_backfill_records_no_event()
     {
-        // 首次訂閱的歷史回補只存不發：也不能進事件流水帳，不然重連補收會把歷史洗給訂閱者
+        // The history backfill of a first subscription only stores and doesn't publish: it must stay out of the event log too, or a reconnecting subscriber would be flooded with history
         using var db = new TestDb();
         await AddConversationAsync(db, subscribed: true);
         var ingestor = new MessageIngestor(db, new GatewayEventBus());
@@ -355,7 +355,7 @@ public class MessageIngestorTests
         Assert.Empty(ctx.PublishedEvents);
     }
 
-    // 時間存 Unix 毫秒（INTEGER）：比較 / 排序是整數運算，讀回來是同一個時間點
+    // Times are stored as Unix milliseconds (INTEGER): comparing / sorting is integer arithmetic, and reading back gives the same moment
     [Fact]
     public async Task Times_are_stored_as_unix_milliseconds()
     {
@@ -377,7 +377,7 @@ public class MessageIngestorTests
             Assert.Equal("integer", reader.GetString(0));
             Assert.Equal(composed.ToUnixTimeMilliseconds(), reader.GetInt64(1));
         }
-        Assert.Equal(composed, ctx.MessageEvents.Single().ComposeTime); // 同一個時間點（讀回來是 UTC）
+        Assert.Equal(composed, ctx.MessageEvents.Single().ComposeTime); // the same moment (read back in UTC)
     }
 
     [Fact]

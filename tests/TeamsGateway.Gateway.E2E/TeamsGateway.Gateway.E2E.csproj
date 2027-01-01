@@ -15,7 +15,7 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
-  <!-- 黑箱打 gateway 的 HTTP；共用對外 wire DTO 當形狀斷言的單一來源 -->
+  <!-- Black-box tests over the gateway's HTTP; shares the public wire DTOs as the single source for asserting shapes -->
   <ItemGroup>
     <ProjectReference Include="..\..\packages\TeamsGateway.Contracts\TeamsGateway.Contracts.csproj" />
   </ItemGroup>

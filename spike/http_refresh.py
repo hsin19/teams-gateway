@@ -2,12 +2,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：只靠 login.live.com 的登入 cookie，用純 HTTP 換到 skypetoken。
+"""Spike: gets a skypetoken over plain HTTP with nothing but login.live.com's sign-in cookies.
 
-    uv run http_refresh.py export   # 開一次瀏覽器，把登入 cookie 匯出到 spike/.local/login_cookies.json
-    uv run http_refresh.py          # 純 HTTP：靜默授權 → code → token → skypetoken → 打 chatsvc 驗證
+    uv run http_refresh.py export   # opens a browser once, exports the sign-in cookies to .local/login_cookies.json
+    uv run http_refresh.py          # plain HTTP: silent authorization → code → token → skypetoken → call chatsvc
 
-流程對應網頁版 MSAL：authorize(prompt=none, PKCE) → authorization_code → refresh_token(auth scope) → authz/consumer。
+The steps are those of MSAL in the web client:
+authorize(prompt=none, PKCE) → authorization_code → refresh_token(auth scope) → authz/consumer.
 """
 
 import asyncio
@@ -44,12 +45,12 @@ async def export() -> None:
         cookies = (await chrome.send("Storage.getCookies", {}))["cookies"]
     keep = [c for c in cookies if any(d in c["domain"] for d in ("live.com", "microsoftonline.com", "microsoft.com"))]
     COOKIES.write_text(json.dumps(keep))
-    print(f"匯出 {len(keep)} 個 cookie（值不印）")
+    print(f"Exported {len(keep)} cookies (values not shown)")
     for c in sorted(keep, key=lambda c: c.get("expires", 0)):
         if "login" in c["domain"]:
             expires = c.get("expires", -1)
             exp = "session" if expires <= 0 else f"{datetime.fromtimestamp(expires).astimezone():%Y-%m-%d}"
-            print(f"  {c['domain']:28s} {c['name']:24s} 到期 {exp}")
+            print(f"  {c['domain']:28s} {c['name']:24s} expires {exp}")
 
 
 def session() -> requests.Session:
@@ -91,19 +92,19 @@ def silent_authorize(s: requests.Session, challenge: str) -> str:
             fragment = parse_qs(urlsplit(loc).fragment)
             if "code" in fragment:
                 return fragment["code"][0]
-            raise SystemExit(f"沒拿到 code：{ {k: v[0][:80] for k, v in fragment.items()} }")
+            raise SystemExit(f"Got no code: { {k: v[0][:80] for k, v in fragment.items()} }")
         if not loc:
-            raise SystemExit(f"停在 {r.status_code}，body 開頭：{r.text[:300]!r}")
+            raise SystemExit(f"Stopped at {r.status_code}, body starts with: {r.text[:300]!r}")
         url = urljoin(url, loc)
-    raise SystemExit("redirect 太多次")
+    raise SystemExit("Too many redirects")
 
 
 def main() -> None:
     s = session()
     verifier, challenge = pkce()
-    print("1. 靜默授權")
+    print("1. Silent authorization")
     code = silent_authorize(s, challenge)
-    print("   拿到 code（長度", len(code), "）")
+    print("   got a code (length", len(code), ")")
 
     print("2. code → token")
     origin = {"Origin": "https://teams.live.com"}
@@ -165,7 +166,7 @@ def main() -> None:
     token = r.json()["skypeToken"]["skypetoken"]
     print("  ", r.status_code, "skypeid", claims(token)["skypeid"], "| expiresIn", r.json()["skypeToken"]["expiresIn"])
 
-    print("5. 用新 skypetoken 打 chatsvc")
+    print("5. Call chatsvc with the new skypetoken")
     r = requests.get(f"{BASE}/conversations", headers=headers(token), params={"view": VIEW, "pageSize": 5}, timeout=30)
     print("  ", r.status_code, len(r.json().get("conversations", [])), "conversations")
     (LOCAL / "http_skypetoken.json").write_text(json.dumps({"token": token, "at": time.time()}))

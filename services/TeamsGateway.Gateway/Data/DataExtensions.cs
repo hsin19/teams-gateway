@@ -7,9 +7,11 @@ namespace TeamsGateway.Gateway.Data;
 public static class DataExtensions
 {
     /// <summary>
-    /// 註冊 gateway 的 DB（ADR 0008），<c>Gateway:Database:Provider</c> 選 provider：
-    /// <c>Sqlite</c>（預設）吃 <c>ConnectionStrings:gateway</c>，沒有就用 <c>Gateway:DataDir</c>（預設 content root 下的 <c>.data</c>）裡的檔；
-    /// <c>Postgres</c> 一定要給 <c>ConnectionStrings:gateway</c>，而且要一個 gateway 專用的資料庫（見 <see cref="MigrateAsync"/>）。
+    /// Registers the gateway's database (ADR 0008). <c>Gateway:Database:Provider</c> picks the provider:
+    /// <c>Sqlite</c> (the default) takes <c>ConnectionStrings:gateway</c>, or else the file in <c>Gateway:DataDir</c>
+    /// (by default <c>.data</c> under the content root);
+    /// <c>Postgres</c> always needs <c>ConnectionStrings:gateway</c>, and a database that only the gateway uses (see
+    /// <see cref="MigrateAsync"/>).
     /// </summary>
     public static IHostApplicationBuilder AddGatewayDatabase(this IHostApplicationBuilder builder)
     {
@@ -38,8 +40,10 @@ public static class DataExtensions
         return builder;
     }
 
-    // 背景工作與 HTTP 端點都用 factory，拿到的是短命 context；低流量不需要 pooling。
-    // 註冊的是 provider 的子類別（各有一套 migration），對外照樣是 IDbContextFactory<GatewayDbContext>
+    // Background work and HTTP endpoints all use the factory and get short-lived contexts; at this low traffic no
+    // pooling is needed.
+    // What is registered is the provider's subclass (each has its own migrations); outside it is still
+    // IDbContextFactory<GatewayDbContext>.
     private static void AddFactory<TContext>(IServiceCollection services, Action<DbContextOptionsBuilder> configure)
         where TContext : GatewayDbContext
     {
@@ -48,14 +52,16 @@ public static class DataExtensions
             new BaseContextFactory<TContext>(sp.GetRequiredService<IDbContextFactory<TContext>>()));
     }
 
-    /// <summary>啟動時把 DB 升到最新的 migration（見 <see cref="MigrateAsync"/>）。</summary>
+    /// <summary>Brings the database up to the newest migration at startup (see <see cref="MigrateAsync"/>).</summary>
     public static Task MigrateGatewayDatabaseAsync(this IServiceProvider services, CancellationToken ct = default) =>
         MigrateAsync(services.GetRequiredService<IDbContextFactory<GatewayDbContext>>(), ct);
 
     /// <summary>
-    /// 套用還沒跑過的 migration（ADR 0009）：新的 DB 照全部 migration 建，舊的原地升級，登入 cookie、API key 都留著。
-    /// 有表卻沒有 migration 紀錄的 DB 直接套會撞「表已經存在」，停下來說怎麼接：導入 migration 之前用 EnsureCreated 建的，
-    /// 或是 Postgres 跟別的服務共用了同一個資料庫（要給 gateway 專用的）。
+    /// Applies the migrations that have not run yet (ADR 0009): a new database is built by all of them, an old one is
+    /// upgraded in place and keeps its login cookies and API keys.
+    /// On a database that has tables but no migration records they would fail with "table already exists", so it stops
+    /// and says how to connect it: it was made with EnsureCreated before migrations were introduced, or it is a
+    /// Postgres database shared with another service (the gateway needs its own).
     /// </summary>
     internal static async Task MigrateAsync(IDbContextFactory<GatewayDbContext> factory, CancellationToken ct)
     {
@@ -71,7 +77,7 @@ public static class DataExtensions
     }
 }
 
-/// <summary>把 provider 子類別的 factory 當成 <c>IDbContextFactory&lt;GatewayDbContext&gt;</c> 用。</summary>
+/// <summary>Uses the factory of a provider's subclass as an <c>IDbContextFactory&lt;GatewayDbContext&gt;</c>.</summary>
 internal sealed class BaseContextFactory<TContext>(IDbContextFactory<TContext> inner) : IDbContextFactory<GatewayDbContext>
     where TContext : GatewayDbContext
 {

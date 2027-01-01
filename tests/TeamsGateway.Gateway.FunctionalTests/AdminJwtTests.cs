@@ -12,8 +12,8 @@ using TeamsGateway.Gateway.Auth;
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// Cloudflare Access 的身分 JWT（ADR 0011）：Access 只負責是誰，admin 看 Gateway:SuperAdmins。
-/// 用自己的 RSA 金鑰簽 JWT，certs 端點換成回這把公鑰的假 handler。這組只設 JWT、沒設 admin token，順便驗兩條路互不依賴。
+/// Cloudflare Access identity JWT (ADR 0011): Access only says who it is; Gateway:SuperAdmins decides on admin.
+/// The JWTs are signed with our own RSA key, and a fake handler serves its public key as the certs endpoint. This group sets up only the JWT and no admin token, which also checks that the two ways don't depend on each other.
 /// </summary>
 public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<AdminJwtTests.Fixture>
 {
@@ -21,10 +21,10 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
     public async Task Super_admin_can_use_admin_endpoints()
     {
         var resp = await fx.Get("/admin/api-keys", fx.Token("Owner@Example.com"));
-        Assert.Equal(HttpStatusCode.OK, resp.StatusCode); // email 不分大小寫
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode); // email is case-insensitive
     }
 
-    // Cloudflare 只負責「是誰」：登入成功但不在名單上的一律擋
+    // Cloudflare only says who it is: a successful sign-in that is not on the list is always refused
     [Fact]
     public async Task Signed_in_but_not_a_super_admin_is_403()
     {
@@ -32,7 +32,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
         Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
     }
 
-    // 沒有 email 的（例如 service token 的 JWT）認得出來、但對不到名單：有身分、沒有角色
+    // One without an email (such as a service token's JWT) is recognized but matches nothing on the list: an identity without a role
     [Fact]
     public async Task Jwt_without_email_is_403()
     {
@@ -40,7 +40,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
         Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
     }
 
-    // 同一個 team 其他 Access app 的 JWT、別的 team 簽的、過期的、別把金鑰簽的都不算是誰
+    // A JWT of another Access app in the same team, one signed by another team, an expired one, and one signed with another key identify nobody
     [Theory]
     [InlineData("audience")]
     [InlineData("issuer")]
@@ -61,7 +61,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
     }
 
-    // 沒設 admin token 時那條路是關的：帶什麼 token 都沒用
+    // Without an admin token configured that way in is closed: no token works
     [Fact]
     public async Task Admin_token_is_ignored_when_not_configured()
     {
@@ -83,7 +83,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
         protected override void ConfigureGateway(IWebHostBuilder builder)
         {
             builder.UseSetting("Gateway:AdminToken", "");
-            builder.UseSetting("Gateway:CloudflareAccess:Issuer", Issuer + "/"); // 結尾的 / 要被忽略
+            builder.UseSetting("Gateway:CloudflareAccess:Issuer", Issuer + "/"); // a trailing / is ignored
             builder.UseSetting("Gateway:CloudflareAccess:Audience", Audience);
             builder.UseSetting("Gateway:SuperAdmins:0", Admin);
             builder.ConfigureTestServices(services =>
@@ -114,7 +114,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
         }
     }
 
-    /// <summary>假的 <c>{Issuer}/cdn-cgi/access/certs</c>：只回公鑰，格式照 Cloudflare 的 JWKS。</summary>
+    /// <summary>Fake <c>{Issuer}/cdn-cgi/access/certs</c>: returns only the public key, in Cloudflare's JWKS format.</summary>
     private sealed class CertsHandler(RsaSecurityKey key) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -129,7 +129,7 @@ public sealed class AdminJwtTests(AdminJwtTests.Fixture fx) : IClassFixture<Admi
     }
 }
 
-/// <summary>admin token 和 JWT 都沒設定：沒有人能用 admin。</summary>
+/// <summary>Neither an admin token nor a JWT is configured: nobody can use admin.</summary>
 public sealed class AdminDisabledTests(AdminDisabledTests.Fixture fx) : IClassFixture<AdminDisabledTests.Fixture>
 {
     [Fact]

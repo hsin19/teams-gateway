@@ -9,17 +9,23 @@ namespace TeamsGateway.Gateway.Flows;
 public enum IngestResult { Inserted, Updated, Unchanged }
 
 /// <summary>
-/// 把一則訊息 upsert 進 DB（Trouter 即時、回補、慢更新共用）。
-/// 以 Teams 訊息 id 為主鍵；同 id 但 version 更大 = 被編輯 / 刪除 → 更新內容與標記。live 才 publish。
-/// publish 的事件跟訊息同一個交易記進內部 log（<see cref="PublishedEvent"/>），commit 之後才通知 bus 有新事件，
-/// SSE 與各 sink 都從 log 讀（ADR 0006）。版本變大時也比對表情，有人按 / 收回就發 reaction 事件；
-/// 新訊息進來時已經掛著的表情，接在訊息後面當成新按的發。
+/// Upserts a message into the database (shared by Trouter's live pushes, backfill and slow updates).
+/// The primary key is the Teams message id; the same id with a higher version = edited / deleted → updates the content
+/// and the marks. Only live ones are published.
+/// A published event is recorded in the internal log (<see cref="PublishedEvent"/>) in the same transaction as the
+/// message, and only after the commit is the bus told that there is a new event; SSE and every sink read from the log
+/// (ADR 0006). When the version goes up, the reactions are compared too, and a reaction event is published when someone
+/// added / removed one;
+/// reactions a new message already has when it arrives are published after it, as if they were just added.
 /// </summary>
 public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory, GatewayEventBus bus, IPeopleDirectory? people = null)
 {
-    // Trouter、輪詢、慢更新、回補會同時寫同一則（先查再插 → 主鍵衝突、編輯的 revision 重複）：寫入一次一筆。
-    // 量很小，串行化沒有成本。也保證事件序號 = commit 順序（ADR 0006 的讀法靠它）：Postgres 的序號在 INSERT 時就分配，
-    // 兩筆交易同時跑時序號小的可能比較晚 commit，讀游標的人會跳過它——所以寫 PublishedEvents 只能經過這把鎖（ADR 0008）
+    // Trouter, polling, slow updates and backfill can all write the same message at once (query, then insert → a
+    // primary key conflict, or an edit's revision twice), so writes go one at a time.
+    // The volume is small, so serializing costs nothing. It also guarantees that event numbers follow the commit order,
+    // which reading by cursor (ADR 0006) relies on: Postgres assigns the number at INSERT, so with two transactions at
+    // once the lower number may be committed later, and whoever reads by cursor would skip it. That is why
+    // PublishedEvents may only be written under this lock (ADR 0008).
     private readonly SemaphoreSlim _writeGate = new(1, 1);
 
     public async Task<bool> IsSubscribedAsync(string conversationId, CancellationToken ct)
@@ -45,8 +51,10 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
     private static readonly IReadOnlyDictionary<string, string?> NoNames = new Dictionary<string, string?>();
 
     /// <summary>
-    /// 照 DB 目前的版本先算一次表情變動，把按的人的名字查好。只是預先查：真正的比對在鎖裡照寫入當下的狀態重算，
-    /// 那時才多出來的人（查名字期間別的來源先寫了新版）只查 DB、不打 Teams。
+    /// Works out the change of reactions once from the version the database has now, to look up the names of those who
+    /// reacted. It is only a lookup in advance: the real comparison is done again inside the lock, against what is
+    /// there at the time of writing, and people who only turn up then (another source wrote a newer version during the
+    /// lookup) are looked up in the database only, not in Teams.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, string?>> PrefetchReactorNamesAsync(MessageDto dto, string rawJson, CancellationToken ct)
     {
@@ -55,14 +63,15 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         {
             var stored = await db.MessageEvents.Where(m => m.Id == dto.Id).Select(m => new { m.Version, m.RawJson }).FirstOrDefaultAsync(ct);
             if (stored is not null && dto.Version <= stored.Version)
-                return NoNames; // 同版或更舊，鎖裡會直接略過
+                return NoNames; // the same version or older, which is skipped inside the lock
             var changes = DiffReactions(ChatsvcClient.ParseReactions(stored?.RawJson ?? "{}"), ChatsvcClient.ParseReactions(rawJson), DateTimeOffset.UtcNow);
             if (changes.Count == 0)
                 return NoNames;
             names = await StoredNamesAsync(db, changes.Select(c => c.Mri).Distinct(), ct);
         }
 
-        // 沒在訂閱群組講過話的（只按表情）去 Teams 查；DB 連線先關掉，不拿著它等
+        // Someone who never spoke in a subscribed group (only reacted) is looked up in Teams; close the database
+        // connection first, rather than hold it while waiting.
         var unknown = names.Where(n => n.Value is null).Select(n => n.Key).ToList();
         if (unknown.Count > 0 && people is not null)
             foreach (var (mri, name) in await people.DisplayNamesAsync(unknown, ct))
@@ -114,16 +123,18 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         }
         else if (dto.Version <= existing.Version)
         {
-            return IngestResult.Unchanged; // 同版或更舊（重送）
+            return IngestResult.Unchanged; // the same version or older (sent again)
         }
         else
         {
-            // 表情：比對前後兩版誰按了 / 收回了什麼（有人按表情時 Teams 也會讓 version 往上跳）
+            // Reactions: compare who added / removed what between the two versions (Teams raises the version for a
+            // reaction too).
             var reactions = publish ? await ReactionChangesAsync(db, existing.RawJson, rawJson, dto, names, ct) : [];
 
             if (SameVisible(existing, dto))
             {
-                // 看得到的都沒變（例如只是有人按表情）：只把版本 / 原始 JSON 跟上（之後的比對才準）
+                // Nothing visible changed (someone only reacted, for example): just keep the version / original JSON
+                // current, so that later comparisons are right.
                 existing.Version = dto.Version;
                 existing.Edited = dto.Edited;
                 existing.RawJson = rawJson;
@@ -131,7 +142,7 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
             }
             else
             {
-                // 被編輯 / 刪除：先留存舊版本，再更新成最新
+                // Edited / deleted: keep the old version first, then update to the newest.
                 db.MessageRevisions.Add(new MessageRevision
                 {
                     MessageId = existing.Id,
@@ -162,7 +173,7 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         return result;
     }
 
-    /// <summary>看得到的部分（內容、類型、刪除、附件）一樣。</summary>
+    /// <summary>The visible parts (content, type, deletion, attachments) are the same.</summary>
     private static bool SameVisible(MessageEvent stored, MessageDto incoming) =>
         stored.Content == incoming.Content
         && stored.MessageType == incoming.Type
@@ -170,8 +181,10 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         && (ChatsvcClient.ParseAttachments(stored.RawJson) ?? []).SequenceEqual(incoming.Attachments ?? []);
 
     /// <summary>
-    /// 前後兩版的表情變動。按的人的名字用鎖外預先查好的 <paramref name="prefetched"/>；
-    /// 沒預先查到的（查名字期間狀態變了）只查 DB，不在鎖裡打 Teams。
+    /// The reactions that changed between the two versions. The names of those who reacted come from
+    /// <paramref name="prefetched"/>, looked up outside the lock;
+    /// those not looked up in advance (the state changed during the lookup) are only looked up in the database, never
+    /// in Teams inside the lock.
     /// </summary>
     private async Task<List<ReactionDto>> ReactionChangesAsync(
         GatewayDbContext db, string beforeJson, string afterJson, MessageDto dto, IReadOnlyDictionary<string, string?> prefetched, CancellationToken ct)
@@ -188,7 +201,9 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
             .ToList();
     }
 
-    /// <summary>每個人在 DB 裡最近一則訊息的顯示名稱；沒講過話的是 null。</summary>
+    /// <summary>
+    /// Everyone's display name on their latest message in the database; null for someone who never spoke.
+    /// </summary>
     private static async Task<Dictionary<string, string?>> StoredNamesAsync(GatewayDbContext db, IEnumerable<string> mris, CancellationToken ct)
     {
         var names = new Dictionary<string, string?>();
@@ -197,7 +212,10 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         return names;
     }
 
-    /// <summary>某人最近一則訊息的顯示名稱（新的在前）。<c>MessageEvents</c> 不清，要走索引。</summary>
+    /// <summary>
+    /// Someone's display name on their latest message (newest first). <c>MessageEvents</c> is never cleaned up, so this
+    /// has to use the index.
+    /// </summary>
     internal static IQueryable<string?> LatestSenderNameQuery(GatewayDbContext db, string mri) =>
         db.MessageEvents
             .Where(m => m.SenderMri == mri && m.SenderName != null)
@@ -207,8 +225,9 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
     internal readonly record struct ReactionChange(string Emoji, string Mri, bool Added, DateTimeOffset Time, int Count);
 
     /// <summary>
-    /// 誰新按了、誰收回了哪個表情，照時間排。按下用 Teams 記的時間；收回 Teams 不留紀錄，用 <paramref name="now"/>。
-    /// <see cref="ReactionChange.Count"/> 是那個表情變動後還有幾個人按著。
+    /// Who added and who removed which reaction, by time. Adding uses the time Teams recorded; Teams keeps no record of
+    /// a removal, so that uses <paramref name="now"/>.
+    /// <see cref="ReactionChange.Count"/> is how many people still have that reaction on it after the change.
     /// </summary>
     internal static List<ReactionChange> DiffReactions(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, DateTimeOffset>> before,
@@ -231,7 +250,10 @@ public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory,
         return changes.OrderBy(c => c.Time).ThenBy(c => c.Emoji, StringComparer.Ordinal).ToList();
     }
 
-    /// <summary>把要發的事件加進內部 log（跟訊息同一個交易）；SaveChanges 之後 <see cref="PublishedEvent.Seq"/> 才有值。</summary>
+    /// <summary>
+    /// Adds an event to publish to the internal log (in the same transaction as the message);
+    /// <see cref="PublishedEvent.Seq"/> only has a value after SaveChanges.
+    /// </summary>
     private static PublishedEvent Record(GatewayDbContext db, GatewayEvent evt, string rawJson)
     {
         var row = new PublishedEvent

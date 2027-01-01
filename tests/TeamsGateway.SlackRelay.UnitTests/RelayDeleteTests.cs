@@ -8,7 +8,7 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>Teams 刪掉一則：Slack 那則原地改成只剩刪除註記，誰說的、原本寫什麼留在 thread 裡。</summary>
+/// <summary>A message is deleted in Teams: the one in Slack is changed in place to just the deletion note, and who said it and what it said stay in the thread.</summary>
 public class RelayDeleteTests
 {
     private const string Conv = "19:x@thread.v2";

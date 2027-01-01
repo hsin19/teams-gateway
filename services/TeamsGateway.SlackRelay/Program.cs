@@ -2,10 +2,11 @@ using TeamsGateway.SlackRelay;
 
 try
 {
-    // 是 worker，開 HTTP 只為了 ServiceDefaults 的 MapDefaultEndpoints（/health、/alive、/version），沒有別的端點
+    // It is a worker, and only has HTTP for ServiceDefaults' MapDefaultEndpoints (/health, /alive, /version), without
+    // other endpoints.
     var builder = WebApplication.CreateBuilder(args);
 
-    // 部署專屬設定（Routes 等不進 repo 的對照）；gitignored，可選
+    // Settings of one deployment (Routes and other mappings that stay out of the repo); gitignored, optional.
     builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
 
     builder.AddServiceDefaults();

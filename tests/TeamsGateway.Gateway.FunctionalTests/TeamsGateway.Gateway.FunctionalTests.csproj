@@ -1,4 +1,4 @@
-<!-- 引用 Aspire.Hosting.AppHost：GATEWAY_TEST_DB=postgres 時用 Aspire 起 Postgres container 跑同一組測試（照 eShop 的 functional test） -->
+<!-- References Aspire.Hosting.AppHost: with GATEWAY_TEST_DB=postgres, Aspire starts a Postgres container for the same tests (after eShop's functional tests) -->
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>

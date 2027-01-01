@@ -4,7 +4,7 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.UnitTests;
 
 /// <summary>
-/// source-gen 的輸出要跟原本 reflection（Web 預設）逐字一樣：已存的事件 payload、外部訂閱者（SSE、webhook）都吃這個格式。
+/// The source-gen output has to match the old reflection output (Web defaults) character for character: stored event payloads and outside subscribers (SSE, webhooks) all use this format.
 /// </summary>
 public class ContractsJsonContextTests
 {
@@ -38,8 +38,8 @@ public class ContractsJsonContextTests
         Assert.Equal(JsonSerializer.Serialize(chats, Reflection), JsonSerializer.Serialize(chats, ContractsJsonContext.Default.IReadOnlyListConversationDto));
     }
 
-    // /v1/status 原本回匿名物件：改成 contract record 後輸出不能變（relay 與外部訂閱者都在讀）
-    // （後來加的 accountMri 接在最後，原本的欄位不變）
+    // /v1/status used to return an anonymous object: now that it is a contract record, the output must not change (the relay and outside subscribers read it)
+    // (accountMri, added later, comes last, and the original fields are unchanged)
     [Fact]
     public void Auth_status_matches_previous_anonymous_output()
     {
@@ -55,7 +55,7 @@ public class ContractsJsonContextTests
             JsonSerializer.Serialize(new AuthStatusDto("failed", at, at.AddHours(1), "cookie expired", null, "8:live:me"), ContractsJsonContext.Default.AuthStatusDto));
     }
 
-    // 舊 payload / 舊 client 可能沒帶 version 之後加的欄位：用建構子的預設值
+    // An old payload / old client may lack fields that were added after version: use the constructor's defaults
     [Fact]
     public void Missing_optional_fields_take_defaults()
     {

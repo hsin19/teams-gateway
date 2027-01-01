@@ -14,15 +14,17 @@ using Polly.Telemetry;
 
 namespace Microsoft.Extensions.Hosting;
 
-// Aspire 的共用服務：service discovery、resilience、health check、OpenTelemetry。
-// 詳見 https://aka.ms/aspire/service-defaults
+// What Aspire services share: service discovery, resilience, health checks, OpenTelemetry.
+// See https://aka.ms/aspire/service-defaults
 public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
     private const string VersionEndpointPath = "/version";
 
-    /// <summary>AddStandardResilienceHandler 裡單次嘗試逾時那一層的名字（log 的 Source 最後一段）。</summary>
+    /// <summary>
+    /// The name of the per-attempt timeout in AddStandardResilienceHandler (the last part of the log's Source).
+    /// </summary>
     private const string AttemptTimeoutStrategy = "Standard-AttemptTimeout";
 
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
@@ -40,8 +42,10 @@ public static class Extensions
             http.AddServiceDiscovery();
         });
 
-        // Polly 把每次逾時都記成 error。單次嘗試逾時通常還會重試，降成 warning；整個請求逾時（重試也救不回來）維持 error。
-        // POST 這類不重試的，逾時會直接丟給呼叫端，由它決定要記多重
+        // Polly logs every timeout as an error. A timed-out attempt is usually retried, so it becomes a warning; a
+        // timeout of the whole request (retries did not save it) stays an error.
+        // Requests that are not retried, such as POST, pass the timeout straight to the caller, which decides how
+        // serious it is.
         builder.Services.Configure<TelemetryOptions>(options => options.SeverityProvider = args =>
             args.Source.StrategyName == AttemptTimeoutStrategy && args.Event.Severity > ResilienceEventSeverity.Warning
                 ? ResilienceEventSeverity.Warning
@@ -59,18 +63,21 @@ public static class Extensions
         });
 
         builder.Services.AddOpenTelemetry()
-            // 每筆 trace / metric / log 都帶版本，換版前後的行為在 Grafana 上分得開
+            // Every trace, metric and log carries the version, so Grafana can tell behavior before and after an upgrade
+            // apart.
             .ConfigureResource(resource => resource.AddAttributes([new("service.version", AppVersion.Value)]))
             .WithMetrics(metrics =>
             {
                 metrics.AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
-                    // HttpClient 的連線時長預設帶對方 IP（network.peer.address）。Microsoft、Slack 的 IP 一直換，
-                    // SDK 又會一直送啟動以來出現過的組合，series 隨服務跑的時間無限長：拿掉 IP，留主機名。
-                    // TagKeys 是白名單，.NET 之後替它加的標籤也會被擋掉，要的話加進來。
-                    // http.client.open_connections 也帶 IP 但不用管：它是 observable，只報當下開著的連線，不會累積；
-                    // 對它拿掉 IP 反而可能把同一台主機不同 IP 的連線數蓋掉、少算
+                    // HttpClient's connection duration has the peer's IP by default (network.peer.address). Microsoft's
+                    // and Slack's IPs keep changing, and the SDK keeps sending every combination seen since startup, so
+                    // the series grow for as long as the service runs: drop the IP, keep the host name.
+                    // TagKeys is an allow list, so it also blocks tags .NET adds to it later; add the ones you want.
+                    // http.client.open_connections has the IP too, but can stay: it is observable and only reports the
+                    // connections open now, so it does not pile up. Without the IP, connections to different IPs of one
+                    // host could overwrite each other and be undercounted.
                     .AddView("http.client.connection.duration", new MetricStreamConfiguration
                     {
                         TagKeys = ["network.protocol.version", "server.address", "server.port", "url.scheme"],
@@ -80,7 +87,7 @@ public static class Extensions
             {
                 tracing.AddSource(builder.Environment.ApplicationName)
                     .AddAspNetCoreInstrumentation(tracing =>
-                        // health check 的請求不記 trace
+                        // No traces for health check requests.
                         tracing.Filter = context =>
                             !context.Request.Path.StartsWithSegments(HealthEndpointPath)
                             && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath)
@@ -108,7 +115,7 @@ public static class Extensions
     public static TBuilder AddDefaultHealthChecks<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
         builder.Services.AddHealthChecks()
-            // 預設的 liveness 檢查：app 還有回應就算活著
+            // The default liveness check: the app is alive as long as it responds.
             .AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
 
         return builder;
@@ -116,21 +123,25 @@ public static class Extensions
 
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        // Aspire 範本只在 Development 開，因為自訂 response writer 可能洩漏細節（https://aka.ms/aspire/healthchecks）。
-        // 這裡用預設 writer，只回 Healthy / Unhealthy，沒有細節，所以正式環境也開——不然 container healthcheck 只能打 /，
-        // 註冊的 DB 等檢查形同虛設。
+        // Aspire's template maps these only in Development, because a custom response writer may leak details
+        // (https://aka.ms/aspire/healthchecks).
+        // This uses the default writer, which only says Healthy / Unhealthy, so production has them too. Otherwise the
+        // container healthcheck could only request /, and the registered checks, such as the database's, would do
+        // nothing.
 
-        // /health：所有檢查都過，才算啟動完、可以接流量
+        // /health: every check passes, so it has started and can take traffic.
         app.MapHealthChecks(HealthEndpointPath);
 
-        // /alive：只看標了 live 的檢查，判斷 app 還活著
+        // /alive: only the checks tagged live, to tell that the app is still alive.
         app.MapHealthChecks(AlivenessEndpointPath, new HealthCheckOptions
         {
             Predicate = r => r.Tags.Contains("live")
         });
 
-        // 純文字回版本（例如 0.3.0+33be044），不用帶 key：部署端、E2E 拿來確認現在跑的是哪一版
-        // 用 RequestDelegate 版的 MapGet：library 沒有 request delegate generator，lambda 版在 AOT（relay）下不安全
+        // The version as plain text (for example 0.3.0+33be044), no key needed: deployments and the E2E tests use it to
+        // see which version is running.
+        // Uses the RequestDelegate overload of MapGet: a library has no request delegate generator, and the lambda
+        // overload is not safe under AOT (the relay).
         app.MapGet(VersionEndpointPath, context => context.Response.WriteAsync(AppVersion.Value)).ExcludeFromDescription();
 
         return app;

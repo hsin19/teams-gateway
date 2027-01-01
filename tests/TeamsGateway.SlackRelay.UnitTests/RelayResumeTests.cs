@@ -9,8 +9,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// relay 重啟後的續接點 = Slack 上最新一則轉過去的 Teams 訊息。只看近期歷史的話，
-/// 近期沒轉過東西時續接點會退回「現在」，停機期間 gateway 發出的事件就漏了。
+/// The resume point after a relay restart = the newest Teams message relayed to Slack. Looking only at recent history,
+/// the resume point falls back to "now" when nothing was relayed recently, and the events the gateway published during the downtime are lost.
 /// </summary>
 public class RelayResumeTests
 {
@@ -19,7 +19,7 @@ public class RelayResumeTests
         """;
     private const string Empty = """{"ok":true,"messages":[]}""";
 
-    // 近 24 小時沒轉過東西（安靜的對話、週末、Slack 剛清過）：往更早的歷史找最新一則當續接點
+    // Nothing relayed in the last 24 hours (a quiet chat, a weekend, Slack just cleaned up): look for the newest in older history and resume from it
     [Fact]
     public async Task Resume_point_comes_from_older_history_when_nothing_was_relayed_recently()
     {
@@ -32,7 +32,7 @@ public class RelayResumeTests
         Assert.Equal("T1", links.NewestTeamsId());
     }
 
-    // 近期就找得到：不用再往前翻
+    // Found in recent history: no need to look further back
     [Fact]
     public async Task Recent_history_needs_no_older_lookup()
     {
@@ -45,7 +45,7 @@ public class RelayResumeTests
         Assert.Single(slack.Requests, r => r.Method == "conversations.history");
     }
 
-    // 頻道裡從來沒轉過（第一次啟動）：沒有續接點，從現在開始
+    // Nothing was ever relayed in the channel (first startup): no resume point, start from now
     [Fact]
     public async Task No_relayed_message_at_all_leaves_no_resume_point()
     {
@@ -57,7 +57,7 @@ public class RelayResumeTests
         Assert.Null(links.NewestTeamsId());
     }
 
-    // 從 Slack 回覆時要知道送去哪個對話：一個頻道可能對到多個對話，所以對話 id 跟 Teams id 一起夾在 metadata 裡
+    // A reply from Slack has to know which chat it goes to: one channel can belong to several chats, so the metadata carries the chat id together with the Teams id
     [Fact]
     public async Task Relayed_message_metadata_carries_the_chat()
     {
@@ -70,7 +70,7 @@ public class RelayResumeTests
         Assert.Equal("19:x@thread.v2", post.Body.GetProperty("metadata").GetProperty("event_payload").GetProperty("chat").GetString());
     }
 
-    // 重啟回補時連對話一起記回來；metadata 缺版本或對話的不當成轉過的訊息
+    // The backfill after a restart remembers the chat as well; metadata without a version or a chat doesn't count as a relayed message
     [Fact]
     public async Task Warmup_remembers_the_chat_and_skips_incomplete_metadata()
     {
@@ -89,7 +89,7 @@ public class RelayResumeTests
         Assert.Null(links.Lookup("T1"));
     }
 
-    // 同一個頻道裡別的 bot（例如本機開發用的另一個）也夾著 teams_relay metadata：只認自己 bot 貼的，續接點才不會跳到別人的進度
+    // Another bot in the same channel (a second one for local development, say) also carries teams_relay metadata: only what our own bot posted counts, so the resume point can't jump to someone else's progress
     [Fact]
     public async Task Warmup_ignores_relay_metadata_from_another_bot()
     {
@@ -107,7 +107,7 @@ public class RelayResumeTests
         Assert.Equal("T1", links.NewestTeamsId());
     }
 
-    // 重啟時 auth.test 一時失敗：等查到自己是哪個 bot 才回補，不能先不過濾（會把別的 bot 轉的當成自己的、續接點跑掉）
+    // auth.test fails for a moment at a restart: wait until we know which bot we are before backfilling. Going on without the filter would take another bot's messages for ours and move the resume point
     [Fact]
     public async Task Warmup_waits_for_the_bot_identity_instead_of_reading_unfiltered()
     {
@@ -127,7 +127,7 @@ public class RelayResumeTests
         Assert.Equal("T1", links.NewestTeamsId());
     }
 
-    // 從哪則續接看回補的對應：先讀的話就會漏掉停機那段
+    // Where to resume comes from the links the backfill restores: reading events first would lose the downtime
     [Fact]
     public async Task Events_are_read_only_after_the_warmup()
     {
@@ -147,7 +147,7 @@ public class RelayResumeTests
         Assert.Equal("T1", source.ResumedAfter);
     }
 
-    /// <summary>沒有事件的來源：記下 worker 要它從哪則續接。</summary>
+    /// <summary>A source without events: records where the worker asked it to resume.</summary>
     private sealed class ResumePointSource : IEventSource
     {
         public string? ResumedAfter { get; private set; }

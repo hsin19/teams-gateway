@@ -1,12 +1,14 @@
 name: Auto Release
 
-# 每天看 main 上一版之後有什麼：有 fix 當天就發，其他的等離上次發版滿 7 天再一起發（規則在 tools/next-version.sh）。
-# 檢查和 build 都過了 release.yml 才打 tag、再推正式版本號：打 tag 前失敗，隔天會再試一次；打 tag 後失敗，重跑失敗的 job。
-# 台北 14:17（cron 是 UTC），錯開尖峰。
+# Looks every day at what main has since the last release: a fix is released the same day, anything else once 7 days have
+# passed since the last release (the rules are in tools/next-version.sh).
+# release.yml tags and then pushes the release versions only after the checks and the build pass. If it fails before the
+# tag, the next day tries again; if it fails after the tag, rerun the failed jobs.
+# 14:17 in Taipei (cron is in UTC), away from the busy hours.
 on:
   schedule:
     - cron: '17 6 * * *'
-  # 手動觸發不等 7 天，還沒發的全部發
+  # A manual run doesn't wait for the 7 days: it releases everything not released yet
   workflow_dispatch:
 
 permissions:

@@ -5,13 +5,15 @@ using TeamsGateway.Gateway.Data;
 
 namespace TeamsGateway.Gateway.Auth;
 
-/// <summary>訂閱者的 API key：建立時回傳一次明文，DB 只存 SHA-256 hash。</summary>
+/// <summary>
+/// Subscribers' API keys: creating one returns the plain text once, and the database only stores its SHA-256 hash.
+/// </summary>
 public sealed class ApiKeyService(IDbContextFactory<GatewayDbContext> factory)
 {
     public const string Prefix = "tgw_";
 
-    /// <param name="readOnly">不能發、改、刪訊息。</param>
-    /// <param name="chats">只能碰這些對話；null = 全部。</param>
+    /// <param name="readOnly">Cannot send, edit or delete messages.</param>
+    /// <param name="chats">Can only touch these chats; null = all.</param>
     public async Task<(ApiKey Key, string Raw)> CreateAsync(string name, bool readOnly = false, IReadOnlyList<string>? chats = null, CancellationToken ct = default)
     {
         var raw = Prefix + Base64Url(RandomNumberGenerator.GetBytes(32));
@@ -39,7 +41,9 @@ public sealed class ApiKeyService(IDbContextFactory<GatewayDbContext> factory)
         return await db.ApiKeys.FirstOrDefaultAsync(k => k.KeyHash == hash && k.RevokedAt == null, ct);
     }
 
-    /// <summary>key 還有效（存在且沒被撤銷）。給長連線（SSE）定期確認用。</summary>
+    /// <summary>
+    /// Whether the key is still valid (exists and has not been revoked). For long connections (SSE) to check regularly.
+    /// </summary>
     public async Task<bool> IsActiveAsync(Guid id, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

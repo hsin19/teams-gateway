@@ -5,9 +5,11 @@ using Microsoft.Net.Http.Headers;
 namespace TeamsGateway.Gateway.ApiDocs;
 
 /// <summary>
-/// 公開 API 文件（<c>/</c>、<c>/scalar</c>、<c>/openapi</c>）的短快取與版本弱 ETag：
-/// TTL 到期後快取層帶 <c>If-None-Match</c> 驗證，沒換版直接回 304（連 OpenAPI JSON 都不用重算）；
-/// 已有 <c>Cache-Control</c> / <c>ETag</c>（例如 Scalar 內建 JS）與 4xx/5xx 不覆寫。
+/// A short cache and a weak ETag by version for the public API docs (<c>/</c>, <c>/scalar</c>, <c>/openapi</c>):
+/// after the TTL a cache revalidates with <c>If-None-Match</c>, and the same version gets a 304 right away (without
+/// even computing the OpenAPI JSON);
+/// a response that has <c>Cache-Control</c> / <c>ETag</c> already (such as Scalar's built-in JS) or is a 4xx/5xx is
+/// left as it is.
 /// </summary>
 public static class PublicDocsCacheExtensions
 {
@@ -55,8 +57,8 @@ public static class PublicDocsCacheExtensions
 
     private static EntityTagHeaderValue ComputeETag(HttpContext context)
     {
-        // 同一個 build（版號 + commit）產出的文件內容不變，但 OpenAPI 的 servers URL 會隨 Scheme / Host 變動，
-        // 所以把 Scheme、Host、Path 一起混進短雜湊，避免跨協定或跨路徑誤回 304。
+        // The docs of one build (version + commit) never change, but the servers URL in OpenAPI follows the Scheme /
+        // Host, so Scheme, Host and Path all go into the short hash, to avoid a wrong 304 across protocols or paths.
         var input = $"{context.Request.Scheme}|{context.Request.Host.Value}|{context.Request.Path.Value}";
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)))[..8];
         return new EntityTagHeaderValue($"\"{AppVersion.Value}-{hash}\"", isWeak: true);

@@ -5,11 +5,11 @@ using TeamsGateway.Gateway.Flows;
 namespace TeamsGateway.Gateway.UnitTests;
 
 /// <summary>
-/// 常跑、表又會一直長的查詢要走索引：用 SQLite 的 <c>EXPLAIN QUERY PLAN</c> 確認是照索引找（<c>SEARCH</c>），不是整個走一遍（<c>SCAN</c>）。
+/// Queries that run often on tables that keep growing have to use an index: SQLite's <c>EXPLAIN QUERY PLAN</c> shows whether they look it up (<c>SEARCH</c>) or walk through everything (<c>SCAN</c>).
 /// </summary>
 public class QueryPlanTests
 {
-    // 每次有人按表情都要查按的人叫什麼：MessageEvents 永遠不清，整張掃會越來越慢
+    // Every reaction looks up the name of whoever added it: MessageEvents is never cleaned up, so scanning it all would get slower and slower
     [Fact]
     public async Task Reactor_name_lookup_uses_an_index()
     {
@@ -21,7 +21,7 @@ public class QueryPlanTests
         AssertSeeks(plan);
     }
 
-    // SSE 帶 afterMessage 續接（relay 每次重啟）：照 Teams 訊息 id 找它第一次發出的事件
+    // SSE resuming with afterMessage (every time the relay restarts): finds the first event of a message by its Teams message id
     [Fact]
     public async Task Event_lookup_by_message_id_uses_an_index()
     {
@@ -33,7 +33,7 @@ public class QueryPlanTests
         AssertSeeks(plan);
     }
 
-    /// <summary>每一步都是照索引找（SEARCH），不是整張表或整個索引走一遍（SCAN，表名是 EF 的別名，所以不比表名）。</summary>
+    /// <summary>Every step is an index lookup (SEARCH), not a walk through a whole table or index (SCAN; EF gives the tables aliases, so their names aren't compared).</summary>
     private static void AssertSeeks(string plan) =>
         Assert.DoesNotContain(plan.Split('\n'), step => step.StartsWith("SCAN", StringComparison.Ordinal));
 

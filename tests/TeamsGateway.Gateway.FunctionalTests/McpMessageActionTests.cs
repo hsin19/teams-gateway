@@ -5,7 +5,7 @@ using ModelContextProtocol.Protocol;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>MCP 的引用回覆、編輯、刪除：真的送給 chatsvc 的是什麼，以及只准動綁定帳號（<c>8:live:me</c>）自己發的。</summary>
+/// <summary>Quoted replies, edits and deletions over MCP: what is really sent to chatsvc, and that only messages of the linked account (<c>8:live:me</c>) may be touched.</summary>
 public sealed class McpMessageActionTests : IClassFixture<FakeTeamsFixture>
 {
     private const string Chat = "19:actions@thread.v2";
@@ -69,7 +69,7 @@ public sealed class McpMessageActionTests : IClassFixture<FakeTeamsFixture>
         Assert.Equal("hello!", body.GetProperty("content").GetString());
     }
 
-    // Teams 的編輯不留原本的引用：不帶回去就變成普通訊息，agent 不會知道
+    // An edit in Teams doesn't keep the original quote: without passing it again the message turns into an ordinary one, and the agent wouldn't know
     [Fact]
     public async Task Editing_a_reply_keeps_its_quote()
     {
@@ -109,7 +109,7 @@ public sealed class McpMessageActionTests : IClassFixture<FakeTeamsFixture>
         Assert.Empty(_writes);
     }
 
-    // 平常不帶 id（省 token），要回覆、編輯時才要
+    // Ids are normally left out (to save tokens) and only asked for when replying or editing
     [Fact]
     public async Task Reading_shows_ids_only_when_asked()
     {

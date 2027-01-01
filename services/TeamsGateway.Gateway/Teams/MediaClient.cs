@@ -4,9 +4,11 @@ using System.Net;
 namespace TeamsGateway.Gateway.Teams;
 
 /// <summary>
-/// 代抓 Teams 訊息裡的圖：內嵌圖片與附件預覽圖（AMSImage，放在 <c>*.asm.skype.com</c>）要 Teams 登入才拿得到，
-/// 外部（Slack 等）沒辦法直接顯示，所以由 gateway 用自己的 skypetoken 抓；只放在 OneDrive 的附件圖（沒有預覽圖）
-/// 給的是 <c>1drv.ms</c> 分享連結，走 <see cref="OneDriveShares"/> 的匿名流程抓原檔。只接受這兩種網址，不當開放代理。
+/// Fetches the images in Teams messages for others: inline images and attachment previews (AMSImage, on
+/// <c>*.asm.skype.com</c>) need a Teams login, so nothing outside (Slack and others) can show them directly, and the
+/// gateway fetches them with its own skypetoken. An attached image that is only on OneDrive (without a preview) comes
+/// as a <c>1drv.ms</c> share link, and its original is fetched the anonymous way of <see cref="OneDriveShares"/>. Only
+/// these two kinds of URL are accepted; it is not an open proxy.
 /// </summary>
 public sealed class MediaClient(HttpClient http, SkypeTokenProvider tokens)
 {
@@ -48,7 +50,10 @@ public sealed class MediaClient(HttpClient http, SkypeTokenProvider tokens)
         return (bytes, resp.Content.Headers.ContentType?.MediaType ?? "application/octet-stream");
     }
 
-    /// <summary>邊讀邊數，超過上限就停（沒有 Content-Length、或它說謊時，上面的檢查擋不住）。</summary>
+    /// <summary>
+    /// Counts while reading and stops past the limit (the check above does not help without a Content-Length, or when
+    /// it lies).
+    /// </summary>
     internal static async Task<byte[]> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken ct)
     {
         await using var stream = await content.ReadAsStreamAsync(ct);
@@ -64,7 +69,8 @@ public sealed class MediaClient(HttpClient http, SkypeTokenProvider tokens)
         return buffer.ToArray();
     }
 
-    // 只讀 header 就回來：預設會先把整個 body 讀進記憶體，上限檢查就來不及了
+    // Returns once the header is read: by default the whole body is read into memory first, which is too late to check
+    // the limit.
     private Task<HttpResponseMessage> SendAsync(Uri uri, string skypeToken, CancellationToken ct)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, uri);

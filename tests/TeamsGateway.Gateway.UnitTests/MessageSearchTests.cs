@@ -18,7 +18,7 @@ public sealed class MessageSearchTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData("ＡＢＣ１２３！", "abc123!")] // 全形
+    [InlineData("ＡＢＣ１２３！", "abc123!")] // full width
     [InlineData("  Hello\r\n\u3000World ", "hello world")]
     [InlineData("出款", "出款")]
     public void Text_is_folded_the_same_way_for_storing_and_searching(string text, string expected) =>
@@ -34,7 +34,7 @@ public sealed class MessageSearchTests : IDisposable
         Assert.Empty(await SearchAsync("<b>"));
     }
 
-    // 每則回覆都帶著被引用的那句：算進去的話，找一句話會找到底下所有回覆
+    // Every reply carries the sentence it quotes: if that counted, a search for a sentence would find all the replies to it
     [Fact]
     public async Task Quoted_text_does_not_match()
     {
@@ -62,7 +62,7 @@ public sealed class MessageSearchTests : IDisposable
         Assert.Equal(["1792640000001"], await SearchAsync("卡住 出款"));
     }
 
-    // % 和 _ 是 LIKE 的萬用字元：照字面找
+    // % and _ are LIKE's wildcards: search for them literally
     [Fact]
     public async Task Like_wildcards_are_literal()
     {
@@ -100,7 +100,7 @@ public sealed class MessageSearchTests : IDisposable
         Assert.False(end);
     }
 
-    // 條件太多時 EF 會 stack overflow，整個行程跟著結束：要在組查詢之前擋下
+    // Too many terms make EF overflow the stack, and the whole process ends: stop it before the query is built
     [Fact]
     public async Task Too_many_words_are_refused_before_building_the_query()
     {
@@ -111,7 +111,7 @@ public sealed class MessageSearchTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => MessageSearch.FindAsync(_db, new MessageQuery([], 1), Ct));
     }
 
-    // 空清單是「都碰不到」，不是「不限」
+    // An empty list means "none in reach", not "unlimited"
     [Fact]
     public async Task No_allowed_chats_finds_nothing()
     {
@@ -123,7 +123,7 @@ public sealed class MessageSearchTests : IDisposable
     [Theory]
     [InlineData("bob lee")]
     [InlineData("LEE")]
-    [InlineData("Émile")] // SQLite 的 lower() 不管英文以外的字母：原樣打的至少要找得到
+    [InlineData("Émile")] // SQLite's lower() ignores letters outside English: at least what is typed exactly has to be found
     public async Task Sender_ignores_case(string sender)
     {
         await StoreAsync(Message("1792640000001", "hi") with { FromName = "Bob Lee Émile" });
@@ -147,7 +147,7 @@ public sealed class MessageSearchTests : IDisposable
         Assert.Equal(["1792640000001"], await Find(new MessageQuery(["hi"], 9, Until: at.AddDays(1))));
     }
 
-    // 加這個欄位之前存的訊息：啟動後補上才找得到
+    // Messages stored before this column was added can only be found once it is filled in after startup
     [Fact]
     public async Task Messages_stored_before_search_existed_are_filled_in()
     {
@@ -161,7 +161,7 @@ public sealed class MessageSearchTests : IDisposable
         Assert.Equal(2, await service.FillAsync(Ct));
 
         Assert.Single(await SearchAsync("訊息"));
-        Assert.Equal(0, await service.FillAsync(Ct)); // 沒有字的也算補過，不會每次啟動都重來
+        Assert.Equal(0, await service.FillAsync(Ct)); // one without text counts as filled too, so it isn't redone at every startup
     }
 
     [Fact]

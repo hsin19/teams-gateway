@@ -9,14 +9,15 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.Apis;
 
-/// <summary><c>/admin</c>：綁定帳號、管理 API key。帶 <c>X-Admin-Token</c>。</summary>
+/// <summary><c>/admin</c>: links the account and manages API keys. Needs <c>X-Admin-Token</c>.</summary>
 public static class AdminApi
 {
     public static RouteGroupBuilder MapAdminApi(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/admin").RequireAuthorization(GatewayRoles.Admin).WithTags("Admin");
 
-        // 第一次綁定：把瀏覽器匯出的登入 cookie（spike/http_refresh.py export 的格式）PUT 進來
+        // Linking for the first time: PUT the login cookies exported from the browser (in the format of
+        // spike/http_refresh.py export).
         admin.MapPut("/login-cookies", async Task<Results<Ok<ImportedCookies>, BadRequest<ApiError>>> (HttpRequest request, SecureStore store, CancellationToken ct) =>
         {
             using var reader = new StreamReader(request.Body);
@@ -67,13 +68,13 @@ public static class AdminApi
         {
             if (string.IsNullOrWhiteSpace(body.Name))
                 return TypedResults.BadRequest(new ApiError("name is required"));
-            // 空清單看不出是「全部」還是「都不行」：不猜
+            // An empty list does not say whether it means "all" or "none": do not guess.
             if (body.Chats is { Count: 0 })
                 return TypedResults.BadRequest(new ApiError("chats is empty: list the chats this key may access, or omit it for all"));
             if (body.Chats?.Where(c => c is null || !ChatsvcClient.IsThreadId(c)).ToList() is [var invalid, ..])
                 return TypedResults.BadRequest(new ApiError($"chats takes chat ids (19:…), not names: '{invalid}'"));
             var (key, raw) = await keys.CreateAsync(body.Name, body.ReadOnly, body.Chats, ct);
-            // 明文只回這一次
+            // The plain text is only returned this once.
             return TypedResults.Ok(new CreatedApiKey(key.Id, key.Name, raw, key.ReadOnly, key.Chats));
         })
         .WithSummary("Create an API key")
@@ -91,7 +92,8 @@ public static class AdminApi
             await keys.RevokeAsync(id, ct) ? TypedResults.NoContent() : TypedResults.NotFound())
         .WithSummary("Revoke an API key");
 
-        // 訂閱對話：gateway 只追 / 存訂閱中的對話（Trouter 會推帳號所有對話，但只有這些入庫）
+        // Subscribed chats: the gateway only follows / stores these (Trouter pushes every chat of the account, but only
+        // these are stored).
         admin.MapGet("/subscriptions", async (IDbContextFactory<GatewayDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -101,7 +103,8 @@ public static class AdminApi
         })
         .WithSummary("List subscribed chats");
 
-        // chat 可給 id 或群名；訂閱後同步回補歷史（預設一週）
+        // chat can be an id or a group name; after subscribing, the history is backfilled before it returns (a week by
+        // default).
         admin.MapPut("/subscriptions", async Task<Results<Ok<SubscribedConversation>, NotFound<ApiError>, BadRequest<ApiError>>> (
             SubscribeRequest body, ChatsvcClient chatsvc, IDbContextFactory<GatewayDbContext> factory, Backfiller backfiller, CancellationToken ct) =>
         {
@@ -135,7 +138,7 @@ public static class AdminApi
                 await db.SaveChangesAsync(ct);
             }
 
-            await backfiller.BackfillAsync(hit.Id, publishGap: false, ct); // 回補歷史（只存不發）
+            await backfiller.BackfillAsync(hit.Id, publishGap: false, ct); // backfill the history (stored, not published)
             return TypedResults.Ok(new SubscribedConversation(hit.Id, hit.Topic));
         })
         .WithSummary("Subscribe to a chat")
@@ -148,7 +151,7 @@ public static class AdminApi
             var conv = await db.Conversations.FindAsync([id], ct);
             if (conv is null || !conv.Subscribed)
                 return TypedResults.NotFound();
-            conv.Subscribed = false; // 保留已存的歷史
+            conv.Subscribed = false; // the stored history stays
             await db.SaveChangesAsync(ct);
             return TypedResults.NoContent();
         })

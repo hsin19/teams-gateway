@@ -3,11 +3,15 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.SlackRelay.Gateway;
 
-/// <summary>查 gateway 的 <c>/v1/status</c>（Teams 認證健康、綁的帳號）與 <c>/v1/chats</c>（對話名稱）。</summary>
+/// <summary>
+/// Queries the gateway's <c>/v1/status</c> (the health of the Teams authentication, the linked account) and
+/// <c>/v1/chats</c> (the chats' names).
+/// </summary>
 public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusClient> logger)
 {
     /// <summary>
-    /// true=Teams 認證正常、false=失效（cookie 死了）、null=查不到（gateway 不可達）。
+    /// true = the Teams authentication works, false = it does not (the cookies are dead), null = unknown (the gateway
+    /// is unreachable).
     /// </summary>
     public async Task<bool?> IsTeamsAuthOkAsync(CancellationToken ct)
     {
@@ -23,7 +27,10 @@ public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusCl
         }
     }
 
-    /// <summary>gateway 綁的帳號的 MRI；gateway 還沒換到 token、連不上、或是還沒有這個欄位的舊版時回 null。</summary>
+    /// <summary>
+    /// The MRI of the account the gateway is linked to; null when the gateway has no token yet, cannot be reached, or
+    /// is an old version without this field.
+    /// </summary>
     public async Task<string?> GetAccountMriAsync(CancellationToken ct)
     {
         try
@@ -37,7 +44,10 @@ public sealed class GatewayStatusClient(HttpClient http, ILogger<GatewayStatusCl
         }
     }
 
-    /// <summary>帳號的 Teams 對話 id → 名稱（1:1 沒有名稱，是 null）；查不到回 null。印路由的 log 與發話確認的群名用。</summary>
+    /// <summary>
+    /// The account's Teams chat ids → names (a 1:1 chat has none, so it is null); null when they cannot be found. For
+    /// logging the routes and for the group name in a send confirmation.
+    /// </summary>
     public async Task<IReadOnlyDictionary<string, string?>?> GetChatTopicsAsync(CancellationToken ct)
     {
         try

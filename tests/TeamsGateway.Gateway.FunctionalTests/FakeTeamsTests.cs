@@ -12,10 +12,10 @@ using TeamsGateway.Gateway.Teams;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>chatsvc 換成假的：測端點怎麼處理 Teams 的回應。</summary>
+/// <summary>With a fake chatsvc: tests how the endpoints handle what Teams answers.</summary>
 public sealed class FakeTeamsFixture : GatewayAppFixture
 {
-    /// <summary>依請求決定 chatsvc 的回應；沒設就 500。</summary>
+    /// <summary>Decides chatsvc's response to a request; 500 when not set.</summary>
     public Func<HttpRequestMessage, (HttpStatusCode Status, string Body)>? Respond { get; set; }
 
     protected override void ConfigureGateway(IWebHostBuilder builder) => builder.ConfigureTestServices(services =>
@@ -41,7 +41,7 @@ public sealed class FakeTeamsTests(FakeTeamsFixture fx) : IClassFixture<FakeTeam
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // 引用會把原文帶過去：拿別的對話的訊息 id 來引用，內容就漏到這個對話了
+    // A quote carries the original text along: quoting the message id of another chat would leak its content into this one
     [Fact]
     public async Task Message_from_another_chat_cannot_be_quoted()
     {
@@ -56,7 +56,7 @@ public sealed class FakeTeamsTests(FakeTeamsFixture fx) : IClassFixture<FakeTeam
         Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.OK), (other.StatusCode, same.StatusCode));
     }
 
-    // 在 Teams 上已經刪掉的：回 409 讓呼叫端知道重試也沒用
+    // Already deleted in Teams: 409 tells the caller that retrying won't help
     [Fact]
     public async Task Editing_a_deleted_message_is_a_conflict()
     {
@@ -68,7 +68,7 @@ public sealed class FakeTeamsTests(FakeTeamsFixture fx) : IClassFixture<FakeTeam
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 
-    // 重新訂閱：沒追的那段不是漏接。水位線留著的話，這次回補失敗後輪詢會從那裡補，把整段舊訊息發給訂閱者
+    // Subscribing again: the stretch without a subscription is not a gap. If the watermark stayed, polling would catch up from there after this backfill fails and send all those old messages to subscribers
     [Fact]
     public async Task Resubscribing_forgets_the_old_watermark()
     {
@@ -84,7 +84,7 @@ public sealed class FakeTeamsTests(FakeTeamsFixture fx) : IClassFixture<FakeTeam
         }
         catch (Exception ex) when (ex is ChatsvcException)
         {
-            // 回補失敗，TestServer 會把沒處理的例外直接丟出來
+            // The backfill fails, and TestServer throws the unhandled exception straight at the caller
         }
 
         await using var db = await Factory.CreateDbContextAsync(Ct);

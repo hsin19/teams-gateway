@@ -9,9 +9,11 @@ using TeamsGateway.Gateway.Events;
 namespace TeamsGateway.Gateway.Apis;
 
 /// <summary>
-/// <c>/v1/events</c>：SSE 事件串流。訂閱者連著收即時新訊息，像 Slack Socket Mode。帶 API key。
-/// SSE 的 event id 是 <see cref="PublishedEvent.Seq"/>（不是訊息 id——編輯會沿用同一個訊息 id）。
-/// 游標在 client（ADR 0006）：事件一律從內部 log 讀游標之後的，bus 只負責叫醒；斷線重連帶 <c>Last-Event-ID</c> 就從那裡接著讀。
+/// <c>/v1/events</c>: the SSE event stream. Subscribers stay connected to get new messages live, as in Slack's Socket
+/// Mode. Needs an API key.
+/// The SSE event id is <see cref="PublishedEvent.Seq"/> (not the message id, which an edit reuses).
+/// The cursor is at the client (ADR 0006): events are always read from the internal log, after the cursor, and the bus
+/// only wakes it up; a reconnect with <c>Last-Event-ID</c> reads on from there.
 /// </summary>
 public static class EventsApi
 {
@@ -39,7 +41,8 @@ public static class EventsApi
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet();
             var access = ChatAccess.Of(http.User);
-            // 指名要碰不到的對話就明講：默默濾掉的話，看起來只是那個對話一直沒人講話
+            // Asking for a chat that is out of reach gets a clear answer: filtered out silently, it would just look
+            // like a chat where nobody ever says anything.
             if (filter?.FirstOrDefault(id => !access.Allows(id)) is { } denied)
             {
                 http.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -52,27 +55,32 @@ public static class EventsApi
             http.Response.Headers.CacheControl = "no-cache";
             http.Response.Headers["X-Accel-Buffering"] = "no";
 
-            // 游標 = 已處理到的序號。先訂閱再讀 log：讀完之後才寫進去的事件，通知一定收得到
+            // The cursor = the number processed so far. Subscribe first, then read the log: an event written after the
+            // read is then sure to come with a notification.
             var cursor = await StartCursorAsync(factory, http.Request.Headers["Last-Event-ID"].ToString(), afterMessage, access.Narrow(null), ct);
             using var subscription = bus.Subscribe();
 
-            // 立刻 flush header（SSE comment），訂閱者一連上就確定連線成立，不用等第一則訊息
+            // Flush the header right away (an SSE comment), so a subscriber knows the connection works as soon as it
+            // connects, without waiting for the first message.
             await http.Response.WriteAsync(": ok\n\n", ct);
             await http.Response.Body.FlushAsync(ct);
 
             var lastBeat = DateTimeOffset.UtcNow;
             while (true)
             {
-                // 把 log 讀到最新：連上時的補收、被通知時的即時都是這一步，通知被合併也不會漏
+                // Read the log up to the newest: catching up on connecting and live events on a notification are both
+                // this step, so merged notifications lose nothing.
                 cursor = await ReplayAsync(http, factory, cursor, Wanted, ct);
 
-                // 等新事件，最多等到下一次心跳
+                // Wait for a new event, until the next heartbeat at most.
                 var untilBeat = lastBeat + heartbeat - DateTimeOffset.UtcNow;
                 if (untilBeat > TimeSpan.Zero && await subscription.WaitAsync(untilBeat, ct))
                     continue;
 
-                // 心跳（SSE comment）：沒訊息時中間的 proxy / NAT 不會把連線當閒置砍掉，訂閱者也靠它判斷連線還活著。
-                // 順便確認 key 沒被撤銷——長連線只在連上時驗過一次
+                // A heartbeat (an SSE comment): without messages, a proxy / NAT in between will not cut the connection
+                // as idle, and the subscriber can tell that it is still alive.
+                // It also checks that the key has not been revoked; a long connection is otherwise only checked when it
+                // connects.
                 if (apiKeyId is { } id && !await keys.IsActiveAsync(id, ct))
                     return;
                 await http.Response.WriteAsync(": ping\n\n", ct);
@@ -91,12 +99,15 @@ public static class EventsApi
     }
 
     /// <summary>
-    /// 從哪個序號之後開始送：
-    /// 1. 合法的 <c>Last-Event-ID</c>（斷線重連）；
-    /// 2. 沒有的話看 <paramref name="afterMessage"/>：訂閱者重啟、序號沒留下來，但知道自己最後轉出去的是哪則訊息
-    ///    （例如 relay 從 Slack 讀回來的）→ 從那則第一次發出之後補（之後的編輯也會重送，訂閱者照版本去重）；
-    ///    <paramref name="chats"/>（null = 不限）以外的當成沒有：補了多少會透露別的對話有沒有這則；
-    /// 3. 都沒有 / 看不懂 / 比目前最大序號還大（例如把訊息 id 當成序號帶）→ 從現在開始、不補。
+    /// The number after which to start sending:
+    /// 1. a valid <c>Last-Event-ID</c> (a reconnect);
+    /// 2. without one, <paramref name="afterMessage"/>: a subscriber that restarted and did not keep the number, but
+    ///    knows the last message it passed on (the relay reads it back from Slack, for example) → catches up from after
+    ///    that message was first published (later edits are sent again too; subscribers remove duplicates by version).
+    ///    A message outside <paramref name="chats"/> (null = no limit) counts as not there: how much is caught up would
+    ///    reveal whether another chat has it;
+    /// 3. neither / not understood / higher than the highest number so far (such as a message id given as the number) →
+    ///    starts from now, without catching up.
     /// </summary>
     internal static async Task<long> StartCursorAsync(
         IDbContextFactory<GatewayDbContext> factory, string? lastEventId, string? afterMessage, IReadOnlyCollection<string>? chats, CancellationToken ct)
@@ -113,7 +124,10 @@ public static class EventsApi
         return await published.MinAsync(e => (long?)e.Seq, ct) ?? max;
     }
 
-    /// <summary>把 <paramref name="cursor"/> 之後已入庫的事件分批送完，回傳新游標（不想要的對話也算處理過）。</summary>
+    /// <summary>
+    /// Sends the stored events after <paramref name="cursor"/> in batches, and returns the new cursor (events of
+    /// unwanted chats count as processed).
+    /// </summary>
     private static async Task<long> ReplayAsync(
         HttpContext http, IDbContextFactory<GatewayDbContext> factory, long cursor, Func<string, bool> wanted, CancellationToken ct)
     {

@@ -2,19 +2,21 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike（ADR 0012）：Slack → Teams 發話會用到的 chatsvc 行為。只發到只有自己的測試群組。
+"""Spike (ADR 0012): the chatsvc behavior needed to send from Slack to Teams.
+Only sends to a test group with no one else in it.
 
-    uv run http_refresh.py                 # 先換 skypetoken
-    uv run send_variants.py [<thread id>]  # 沒給就用 .local/state.json 的 test_thread
+    uv run http_refresh.py                 # get a skypetoken first
+    uv run send_variants.py [<thread id>]  # defaults to test_thread in .local/state.json
 
-一邊連 Trouter 收推播，一邊依序發：
-  A   Text，clientmessageid 用 Slack ts 去掉小數點（16 碼）
-  B   A 原封不動再送一次：同一個 clientmessageid 會不會去重
-  C   RichText/Html，Slack rich_text 轉過去會用到的標籤
-  D1  引用 A：blockquote + properties.qtdMsgs
-  D2  引用 A：只有 blockquote
-  D3  引用 A：只有 qtdMsgs
-最後印出 POST 回應、推播、讀回來三邊各看到什麼。引用在 Teams 上長怎樣要開 app 看。
+Connects to Trouter to receive pushes and meanwhile sends, in order:
+  A   Text, with the Slack ts without its dot as clientmessageid (16 digits)
+  B   A once more, unchanged: is the same clientmessageid deduplicated?
+  C   RichText/Html, with the tags that converting Slack's rich_text needs
+  D1  quotes A: blockquote + properties.qtdMsgs
+  D2  quotes A: blockquote only
+  D3  quotes A: qtdMsgs only
+At the end it prints what the POST response, the pushes and reading back each show. How a quote looks in Teams has
+to be checked in the app.
 """
 
 import asyncio
@@ -46,12 +48,12 @@ def only_me() -> None:
     r.raise_for_status()
     members = [m.get("id") for m in r.json().get("members", [])]
     if members != [me]:
-        raise SystemExit(f"測試群組的成員不是只有自己（{len(members)} 人），不發")
+        raise SystemExit(f"The test group has others in it ({len(members)} members), not sending")
     print("test thread ok: only me,", r.json().get("properties", {}).get("topic"))
 
 
 def slack_ts_id() -> str:
-    time.sleep(0.002)  # 連發時微秒也要不同
+    time.sleep(0.002)  # microseconds have to differ even when sending in quick succession
     return f"{time.time():.6f}".replace(".", "")
 
 
@@ -121,7 +123,7 @@ FORMATTED = (
 
 
 def experiments() -> dict[str, tuple[str, dict]]:
-    """label → (clientmessageid, POST 回應)"""
+    """label → (clientmessageid, POST response)"""
     sent: dict[str, tuple[str, dict]] = {}
     a = text("A", slack_ts_id())
     sent["A"] = (a["clientmessageid"], post("A", a))
@@ -203,7 +205,7 @@ async def main() -> None:
     ready, stop = asyncio.Event(), asyncio.Event()
     watcher = asyncio.create_task(watch(pushes, ready, stop))
     await asyncio.wait_for(ready.wait(), timeout=30)
-    await asyncio.sleep(3)  # 註冊生效
+    await asyncio.sleep(3)  # for the registration to take effect
     sent = await asyncio.to_thread(experiments)
     await asyncio.sleep(10)
     stop.set()

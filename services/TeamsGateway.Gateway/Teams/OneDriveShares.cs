@@ -6,30 +6,40 @@ using System.Text.Json;
 namespace TeamsGateway.Gateway.Teams;
 
 /// <summary>
-/// 抓個人版 OneDrive「知道連結的人都能看」的分享檔，走的是沒登入的瀏覽器開 <c>1drv.ms</c> 的匿名流程
-/// （spike/FINDINGS.md〈OneDrive 分享檔〉）：跟 badger 換一把匿名 token → 用它兌換分享連結 → 下載原檔。
-/// Teams 貼上的圖有時只放在發送者的 OneDrive、附件沒有預覽圖，靠這個才轉得出去。分享不公開時兌換會失敗。
-/// 這些是逆向網頁版得來的非官方端點，Microsoft 隨時可能改。
+/// Fetches files shared from a personal OneDrive with "anyone with the link can view", the anonymous way a browser
+/// without a login opens <c>1drv.ms</c> (spike/FINDINGS.md, "OneDrive shared files"): get an anonymous token from
+/// badger → redeem the share link with it → download the original.
+/// An image pasted in Teams is sometimes only on the sender's OneDrive, and the attachment has no preview; this is the
+/// only way to pass it on. Redeeming fails when the share is not public.
+/// These are unofficial endpoints reverse engineered from the web version, and Microsoft may change them at any time.
 /// </summary>
 public static class OneDriveShares
 {
     internal const string BadgerTokenUrl = "https://api-badgerp.svc.ms/v1.0/token";
 
-    /// <summary>OneDrive 網頁檢視器匿名讀分享用的 app id（抓自網頁版，不是 secret）。</summary>
+    /// <summary>
+    /// The app id OneDrive's web viewer reads shares with anonymously (taken from the web version, not a secret).
+    /// </summary>
     internal const string AppId = "073204aa-c1e0-4e66-a200-e5815a0aa93d";
 
     internal const string Api = "https://my.microsoftpersonalcontent.com/_api";
 
-    // 照網頁版帶：這些端點是給 onedrive.live.com 用的
+    // As the web version sends it: these endpoints are for onedrive.live.com.
     private const string WebOrigin = "https://onedrive.live.com";
 
     public static bool IsShareLink(Uri uri) =>
         uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals("1drv.ms", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>分享網址 → API 用的 share id：<c>u!</c> 加上整個網址的 base64url（不補 <c>=</c>），跟 Teams 給的 <c>fileInfo.shareId</c> 一樣。</summary>
+    /// <summary>
+    /// Share URL → the share id the API takes: <c>u!</c> plus the base64url of the whole URL (without <c>=</c>
+    /// padding), the same as Teams' <c>fileInfo.shareId</c>.
+    /// </summary>
     public static string ShareId(string shareUrl) => "u!" + Base64Url.EncodeToString(Encoding.UTF8.GetBytes(shareUrl));
 
-    /// <summary>下載分享的原檔，回傳只讀完 header 的 response（body 由呼叫端限量讀）。兌換不到時丟 <see cref="InvalidOperationException"/>。</summary>
+    /// <summary>
+    /// Downloads the original of a share, and returns the response with only its header read (the caller reads the
+    /// body, up to a limit). Throws <see cref="InvalidOperationException"/> when it cannot be redeemed.
+    /// </summary>
     public static async Task<HttpResponseMessage> OpenAsync(HttpClient http, Uri shareUrl, CancellationToken ct)
     {
         var token = await BadgerTokenAsync(http, ct);
@@ -48,7 +58,7 @@ public static class OneDriveShares
             : throw new InvalidOperationException("Getting an anonymous OneDrive token failed: no token in the response");
     }
 
-    /// <summary>兌換分享連結（<c>Prefer: autoredeem</c>），拿到檔案所在的 drive 與 item id。</summary>
+    /// <summary>Redeems the share link (<c>Prefer: autoredeem</c>) for the ids of the file's drive and item.</summary>
     private static async Task<(string DriveId, string ItemId)> RedeemAsync(HttpClient http, string badgerToken, string shareId, CancellationToken ct)
     {
         var req = Request(HttpMethod.Post, $"{Api}/v2.0/shares/{shareId}/driveitem?$select=id,parentReference", badgerToken);

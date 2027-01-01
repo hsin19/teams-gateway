@@ -7,12 +7,15 @@ using TeamsGateway.Gateway.Data;
 namespace TeamsGateway.Gateway.Events;
 
 /// <summary>
-/// 內部事件 log（<c>PublishedEvents</c>，ADR 0006）。<see cref="PublishedEvent.Seq"/> 就是 offset：
-/// SSE 的游標在 client（<c>Last-Event-ID</c>），各 sink 的游標存 DB，都從這裡往後讀。
+/// The internal event log (<c>PublishedEvents</c>, ADR 0006). <see cref="PublishedEvent.Seq"/> is the offset:
+/// an SSE cursor is at the client (<c>Last-Event-ID</c>), each sink's cursor is in the database, and all of them read
+/// on from here.
 /// </summary>
 public static class EventLog
 {
-    /// <summary>序號大於 <paramref name="after"/> 的事件，由舊到新，最多 <paramref name="limit"/> 筆。</summary>
+    /// <summary>
+    /// The events with a number above <paramref name="after"/>, oldest first, at most <paramref name="limit"/>.
+    /// </summary>
     public static async Task<IReadOnlyList<PublishedEvent>> ReadAfterAsync(
         IDbContextFactory<GatewayDbContext> factory, long after, int limit, CancellationToken ct)
     {
@@ -20,7 +23,7 @@ public static class EventLog
         return await db.PublishedEvents.Where(e => e.Seq > after).OrderBy(e => e.Seq).Take(limit).AsNoTracking().ToListAsync(ct);
     }
 
-    /// <summary>目前最新的序號；log 是空的回 0。</summary>
+    /// <summary>The newest number so far; 0 for an empty log.</summary>
     public static async Task<long> MaxSeqAsync(IDbContextFactory<GatewayDbContext> factory, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -28,8 +31,10 @@ public static class EventLog
     }
 
     /// <summary>
-    /// 事件 payload（ADR 0006 的事件契約）：DTO 的欄位，加上 <c>schemaVersion</c> 與 <c>raw</c>（Teams 原始訊息 JSON）。
-    /// raw 讓之後用新邏輯回放時拿得到 DTO 沒挑的欄位；只多欄位，照 DTO 解析的 consumer 不受影響。
+    /// An event's payload (the event contract of ADR 0006): the DTO's fields, plus <c>schemaVersion</c> and <c>raw</c>
+    /// (the original Teams message JSON).
+    /// With raw, a later replay with new logic can get at fields the DTO did not pick; it only adds fields, so a
+    /// consumer that parses it as the DTO is not affected.
     /// </summary>
     public static string Payload(GatewayEvent evt, string rawJson)
     {
@@ -47,7 +52,7 @@ public static class EventLog
         }
         catch (JsonException)
         {
-            return null; // 不是合法 JSON 就不帶，事件照發
+            return null; // not valid JSON: leave it out and still publish the event
         }
     }
 }

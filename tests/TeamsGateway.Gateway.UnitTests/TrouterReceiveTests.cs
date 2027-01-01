@@ -14,7 +14,7 @@ public class TrouterReceiveTests
     [Fact]
     public async Task Multibyte_character_split_across_fragments_survives()
     {
-        // 「中」是 3 bytes：在它中間切段，各段各自解碼會變成 U+FFFD
+        // `中` is 3 bytes: when a fragment ends in the middle of it, decoding each fragment by itself gives U+FFFD
         const string text = """3:::{"body":"{\"content\":\"中文訊息\"}"}""";
         var bytes = Encoding.UTF8.GetBytes(text);
         var split = Encoding.UTF8.GetByteCount(text[..text.IndexOf('中')]) + 1;
@@ -35,7 +35,7 @@ public class TrouterReceiveTests
     [Fact]
     public async Task Bad_frames_and_failing_handlers_do_not_drop_the_connection()
     {
-        // 壞掉的 5: frame、處理會丟例外的推播，都要略過（推播照樣 ack），後面的推播照收
+        // A broken 5: frame and a push whose handling throws are both skipped (the push is still acked), and later pushes still arrive
         using var db = new TestDb();
         var trouter = new TrouterClient(
             new SkypeTokenProvider(new SecureStore(db, new EphemeralDataProtectionProvider()), NullLogger<SkypeTokenProvider>.Instance),
@@ -56,10 +56,10 @@ public class TrouterReceiveTests
         }, TestContext.Current.CancellationToken);
 
         Assert.Equal(["ok"], handled);
-        Assert.Equal(2, ws.Sent.Count(s => s.StartsWith("3:::", StringComparison.Ordinal))); // 兩則推播都有 ack
+        Assert.Equal(2, ws.Sent.Count(s => s.StartsWith("3:::", StringComparison.Ordinal))); // both pushes were acked
     }
 
-    // 只有第一筆註冊時收得到的只有自己帳號發的訊息，別人的不會推來
+    // With only the first registration, only messages sent by the account itself arrive; other people's aren't pushed
     [Fact]
     public async Task Connecting_registers_for_both_kinds_of_pushes()
     {
@@ -76,7 +76,7 @@ public class TrouterReceiveTests
         Assert.Equal(["epid", "epid_GG"], registrar.Ids);
     }
 
-    // 第二筆沒註冊成功就收不到別人的訊息：不能因為第一筆 200 就當成功，不然不會重連、也沒有 log
+    // Without the second registration other people's messages don't arrive: the first one's 200 is not success, or nothing would reconnect and nothing would be logged
     [Fact]
     public async Task Registration_fails_when_either_one_is_refused()
     {
@@ -88,7 +88,7 @@ public class TrouterReceiveTests
         Assert.Equal(403, await trouter.RegisterAsync("token", "epid", "https://trouter.test/", TestContext.Current.CancellationToken));
     }
 
-    // 編輯 / 刪除走別的 resourceType，不收的話要等到慢更新才補得到
+    // Edits / deletions use another resourceType; unless it is accepted, they only show up with the next slow sync
     [Theory]
     [InlineData("NewMessage")]
     [InlineData("MessageUpdate")]
@@ -119,7 +119,7 @@ public class TrouterReceiveTests
         return "3:::" + JsonSerializer.Serialize(new { id, headers = new Dictionary<string, string> { ["trouter-request"] = $"r{id}" }, body });
     }
 
-    /// <summary>記下每筆推播註冊的 registrationId，除了 <see cref="Refused"/> 都回 200。</summary>
+    /// <summary>Records the registrationId of each push registration and returns 200 for all except <see cref="Refused"/>.</summary>
     private sealed class Registrar : HttpMessageHandler, IHttpClientFactory
     {
         public List<string?> Ids { get; } = [];

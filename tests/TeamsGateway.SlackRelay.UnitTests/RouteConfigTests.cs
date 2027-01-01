@@ -8,7 +8,7 @@ public class RouteConfigTests
 {
     private static RelayOptions.ChannelRoute Route(string chat, string channel) => new() { Chat = chat, Channel = channel };
 
-    // 設定檔手滑重複一條路由，不能讓整個 relay 起不來
+    // A route repeated in the settings by mistake must not keep the whole relay from starting
     [Fact]
     public void Duplicate_chat_uses_the_last_route()
     {

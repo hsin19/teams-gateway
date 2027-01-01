@@ -5,8 +5,8 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.UnitTests;
 
 /// <summary>
-/// 送給 Teams 的 body 從匿名物件換成具名 record + source-gen：線上的 JSON 要逐字一樣（逆向來的協定，差一個字都可能壞）。
-/// 每個 previous 都是原本的寫法、原本的序列化方式照抄。
+/// The bodies sent to Teams went from anonymous objects to named records + source-gen: the JSON on the wire has to match character for character (the protocol is reverse engineered, and any difference may break it).
+/// Each previous is a copy of the original code with its original serialization.
 /// </summary>
 public class TeamsPayloadTests
 {
@@ -73,7 +73,7 @@ public class TeamsPayloadTests
 
         Assert.Equal(main, await JsonContent.Create(TrouterClient.MainRegistration(Epid, Surl), TeamsJsonContext.Default.RegistrationRequest).ReadAsStringAsync(ct));
         Assert.Equal(goldenGate, await JsonContent.Create(TrouterClient.GoldenGateRegistration(Epid, Surl), TeamsJsonContext.Default.RegistrationRequest).ReadAsStringAsync(ct));
-        Assert.Contains("\"trouter\":[", main); // 原本寫 TROUTER，JsonContent 的 Web camelCase 送出去是小寫
+        Assert.Contains("\"trouter\":[", main); // written as TROUTER originally, but JsonContent's Web camelCase sends it in lower case
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public class TeamsPayloadTests
     [Fact]
     public async Task Chatsvc_send_body_for_html()
     {
-        // HTML 改送 RichText/Html，其他欄位不變、沒有引用就不帶 properties
+        // HTML is sent as RichText/Html, with the other fields unchanged; without a quote there are no properties
         var ct = TestContext.Current.CancellationToken;
         var body = await JsonContent.Create(ChatsvcClient.SendBody(new OutgoingMessage("<p><b>hi</b></p>", Html: true, ClientMessageId: "1729834567123456"), "1729834567123456", "teams-gateway"),
             TeamsJsonContext.Default.ChatsvcSendRequest).ReadAsStringAsync(ct);
@@ -113,7 +113,7 @@ public class TeamsPayloadTests
     [Fact]
     public async Task Chatsvc_edit_body_leaves_out_the_client_message_id()
     {
-        // 編輯不帶 clientmessageid：沒帶時伺服器留著原本的，發話端（relay）靠它認自己發的那則
+        // An edit leaves clientmessageid out: the server then keeps the original, by which the sender (the relay) recognizes its own message
         var ct = TestContext.Current.CancellationToken;
         var body = await JsonContent.Create(ChatsvcClient.SendBody(new OutgoingMessage("<p>fixed</p>", Html: true), null, "teams-gateway"),
             TeamsJsonContext.Default.ChatsvcSendRequest).ReadAsStringAsync(ct);
@@ -123,7 +123,7 @@ public class TeamsPayloadTests
         Assert.False(json.TryGetProperty("clientmessageid", out _));
     }
 
-    // chatsvc 的錯誤細項藏在 message 欄位那段 JSON 字串裡（spike 看到的原文）；看不懂就是 null
+    // chatsvc hides the error's details in a JSON string inside the message field (text as seen in the spike); null when it can't be read
     [Theory]
     [InlineData("""{"errorCode":209,"message":"{\"subCode\":\"MessageAlreadyDeleted\",\"details\":\"Deleted message cannot be edited.\",\"errorCode\":null,\"errorSubCode\":null}"}""", "MessageAlreadyDeleted")]
     [InlineData("""{"errorCode":404,"message":"{\"subCode\":\"MessageNotFound\",\"details\":\"Message: 1 not found in coldstore\"}"}""", "MessageNotFound")]
@@ -136,7 +136,7 @@ public class TeamsPayloadTests
     [Fact]
     public void Chatsvc_send_body_for_quote_reply()
     {
-        // 引用回覆：內容前面加 Reply blockquote，properties.qtdMsgs 是字串化的陣列（spike 驗證過兩個都要有）；純文字轉成跳脫過的段落
+        // Quoted reply: a Reply blockquote before the content, and properties.qtdMsgs as a stringified array (the spike showed both are needed); plain text becomes escaped paragraphs
         var quote = new QuotedMessage("1793220565129", "8:live:alice", "Alice <A>", "earlier & older");
 
         var body = ChatsvcClient.SendBody(new OutgoingMessage("sure <ok>\nsee you"), "1729834567123456", "teams-gateway");
@@ -160,11 +160,11 @@ public class TeamsPayloadTests
         var previous = JsonSerializer.Serialize(cookies, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var current = JsonSerializer.Serialize(cookies, TeamsJsonContext.Default.ListLoginCookie);
 
-        Assert.Equal(previous, current); // 已加密存著的 cookie 是這個格式，讀回來要相容
+        Assert.Equal(previous, current); // stored encrypted cookies have this format, and have to stay readable
         Assert.Equal(cookies, JsonSerializer.Deserialize(previous, TeamsJsonContext.Default.ListLoginCookie));
     }
 
-    // 原本 PostRegistrationAsync 的 body，照抄
+    // The original body of PostRegistrationAsync, copied
     private static Task<string> PreviousRegistrationAsync(object clientDescription, string registrationId, string path, CancellationToken ct)
     {
         var body = new

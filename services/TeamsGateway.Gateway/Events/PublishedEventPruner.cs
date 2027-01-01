@@ -5,9 +5,11 @@ using TeamsGateway.Gateway.Data;
 namespace TeamsGateway.Gateway.Events;
 
 /// <summary>
-/// 定期清內部事件 log（ADR 0006）：只清超過 <c>EventRetentionDays</c>、而且所有啟用中的 sink 都送過的事件，
-/// 下游掛幾天也不掉。訊息本體在 <c>MessageEvents</c>，log 不用永久留。
-/// SSE 的游標在 client、gateway 不知道，斷線比保留期還久的訂閱者重連時就從現在開始收。
+/// Cleans the internal event log regularly (ADR 0006): only removes events older than <c>EventRetentionDays</c> that
+/// every enabled sink has sent, so nothing is lost when a receiver is down for days. The messages themselves are in
+/// <c>MessageEvents</c>, so the log need not be kept forever.
+/// An SSE cursor is at the client, unknown to the gateway: a subscriber disconnected for longer than the retention
+/// starts from now when it reconnects.
 /// </summary>
 public sealed class PublishedEventPruner(
     IDbContextFactory<GatewayDbContext> factory,
@@ -44,7 +46,10 @@ public sealed class PublishedEventPruner(
         }
     }
 
-    /// <summary>刪掉早於 <paramref name="cutoff"/>、序號又比每個 sink 還沒送到的都小的事件，回傳筆數。</summary>
+    /// <summary>
+    /// Deletes the events older than <paramref name="cutoff"/> whose number is also below everything a sink has yet to
+    /// send, and returns how many.
+    /// </summary>
     internal static async Task<int> PruneAsync(
         IDbContextFactory<GatewayDbContext> factory, IEnumerable<IEventSink> sinks, DateTimeOffset cutoff, CancellationToken ct)
     {

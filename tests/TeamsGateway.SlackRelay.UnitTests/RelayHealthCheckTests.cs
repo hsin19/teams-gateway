@@ -9,7 +9,7 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 
 public class RelayHealthCheckTests
 {
-    // 沒 token 或沒頻道時 worker 不啟動，連不連得上都不算健康
+    // Without a token or a channel the worker doesn't start, so it isn't healthy whether or not it can connect
     [Theory]
     [InlineData(null, "C0ABC")]
     [InlineData("xoxb-1", null)]
@@ -22,7 +22,7 @@ public class RelayHealthCheckTests
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
     }
 
-    // 剛啟動還沒連上、或斷線重連的空檔
+    // Just started and not connected yet, or in between a disconnect and the reconnect
     [Fact]
     public async Task Unhealthy_while_the_source_is_disconnected()
     {
@@ -39,8 +39,8 @@ public class RelayHealthCheckTests
         Assert.Equal(HealthStatus.Healthy, result.Status);
     }
 
-    // 只有路由、沒 DefaultChannel 也算有地方轉
-    // 開了發話（有 AppToken）：Socket Mode 斷了，發話就壞了，要看得出來；沒開時不看
+    // Routes alone, without a DefaultChannel, are somewhere to relay to as well
+    // Sending is on (there is an AppToken): a lost Socket Mode connection breaks it, and that has to show; when it is off, this isn't checked
     [Theory]
     [InlineData("xapp-1", false, HealthStatus.Unhealthy)]
     [InlineData("xapp-1", true, HealthStatus.Healthy)]

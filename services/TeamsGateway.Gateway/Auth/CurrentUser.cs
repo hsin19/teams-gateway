@@ -5,9 +5,11 @@ using Microsoft.Extensions.Options;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// 這個請求的使用者（scoped）：認證完由 <see cref="AuthExtensions.UseGatewayAuth"/> 填進來，授權與端點注入它用（ADR 0011）。
-/// 角色需要時才查：scheme 直接給的（API key、admin token）不用查；只有 email 這種「知道是誰、不知道能做什麼」的身分，
-/// 端點要求的角色它還沒有時才問 <see cref="IRoleDirectory"/>，同一個請求只問一次。
+/// This request's user (scoped): filled in by <see cref="AuthExtensions.UseGatewayAuth"/> after authentication, and
+/// injected by authorization and the endpoints (ADR 0011).
+/// Roles are only looked up when needed: those the scheme gives itself (API key, admin token) need no lookup. Only for
+/// an identity such as an e-mail address, which says who it is but not what it may do, is <see cref="IRoleDirectory"/>
+/// asked, when it does not have the role an endpoint wants yet, and only once per request.
 /// </summary>
 public sealed class CurrentUser(IRoleDirectory directory)
 {
@@ -16,7 +18,7 @@ public sealed class CurrentUser(IRoleDirectory directory)
 
     public ClaimsPrincipal Principal { get; private set; } = new();
 
-    /// <summary>用 API key 認證時是那把 key 的 id，其他身分是 null。</summary>
+    /// <summary>The key's id when authenticated with an API key, null for any other identity.</summary>
     public Guid? ApiKeyId =>
         Guid.TryParse(Principal.FindFirstValue(ApiKeyAuthenticationHandler.KeyIdClaim), out var id) ? id : null;
 
@@ -40,13 +42,16 @@ public sealed class CurrentUser(IRoleDirectory directory)
     }
 }
 
-/// <summary>email → 角色。現在是設定檔（<see cref="ConfiguredRoleDirectory"/>），之後可以換成查 DB。</summary>
+/// <summary>
+/// E-mail → roles. The settings file for now (<see cref="ConfiguredRoleDirectory"/>); could become a database query
+/// later.
+/// </summary>
 public interface IRoleDirectory
 {
     ValueTask<IReadOnlySet<string>> GetRolesAsync(string email, CancellationToken ct);
 }
 
-/// <summary><c>Gateway:SuperAdmins</c> 裡的 email（不分大小寫）是 admin。</summary>
+/// <summary>The e-mail addresses in <c>Gateway:SuperAdmins</c> (case-insensitive) are admins.</summary>
 public sealed class ConfiguredRoleDirectory(IOptions<GatewayOptions> options) : IRoleDirectory
 {
     private static readonly IReadOnlySet<string> Admin = new HashSet<string> { GatewayRoles.Admin };
@@ -58,7 +63,7 @@ public sealed class ConfiguredRoleDirectory(IOptions<GatewayOptions> options) : 
         ValueTask.FromResult(_superAdmins.Contains(email) ? Admin : None);
 }
 
-/// <summary>端點要求的角色（policy 名稱同 <see cref="GatewayRoles"/>）。</summary>
+/// <summary>The role an endpoint asks for (the policy's name is the same as in <see cref="GatewayRoles"/>).</summary>
 public sealed record RoleRequirement(string Role) : IAuthorizationRequirement;
 
 public sealed class RoleRequirementHandler(CurrentUser user, ILogger<RoleRequirementHandler> logger) : AuthorizationHandler<RoleRequirement>
@@ -69,7 +74,7 @@ public sealed class RoleRequirementHandler(CurrentUser user, ILogger<RoleRequire
             return;
 
         context.Succeed(requirement);
-        // 從外面登入（有 email）的操作留紀錄：誰拿什麼角色進來
+        // What someone who signed in from outside (with an e-mail address) does is logged: who came in with which role.
         if (user.Email is { } email)
             logger.LogInformation("{Email} granted {Role}", email, requirement.Role);
     }

@@ -10,7 +10,7 @@ public class TrouterBackoffTests
     [Fact]
     public void Connection_closed_right_away_keeps_backing_off()
     {
-        // 一連上就被正常關閉：不能每次都從 0 秒重來
+        // Closed normally right after connecting: it can't start over from 0 seconds every time
         var delay = TimeSpan.Zero;
         var delays = new List<TimeSpan>();
         for (var i = 0; i < 7; i++)
@@ -23,7 +23,7 @@ public class TrouterBackoffTests
     public void Stable_connection_resets_backoff() =>
         Assert.Equal(TimeSpan.FromSeconds(5), TrouterBackgroundService.DelayAfter(TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(30)));
 
-    // 對方正常關閉（例如 token 被拒）跟斷線一樣要等，不然會無延遲狂連
+    // A normal close by the other side (a refused token, say) has to wait like a lost connection, or it would reconnect in a tight loop
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -35,7 +35,7 @@ public class TrouterBackoffTests
         var waits = new List<double>();
 
         await service.ReconnectAsync(
-            _ => ++connects > 10 ? throw new InvalidOperationException("Reconnected without waiting") // 沒等的話會停不下來
+            _ => ++connects > 10 ? throw new InvalidOperationException("Reconnected without waiting") // without waiting it would never stop
                 : drops ? throw new IOException("dropped") : Task.CompletedTask,
             (delay, _) =>
             {

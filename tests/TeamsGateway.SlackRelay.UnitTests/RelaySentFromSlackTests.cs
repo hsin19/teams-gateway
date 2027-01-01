@@ -8,8 +8,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 從 Slack 發過去的話被 Teams 推回來時（ADR 0012）：頂層發的那則就代表 Teams 上的這句，不再貼；thread 裡發的照一般訊息貼到頂層。
-/// 推回可能比 API 回應早到、relay 也可能重啟過，兩種都要認得。
+/// When something sent from Slack is pushed back by Teams (ADR 0012): one sent at the top level already stands for the message in Teams and isn't posted again; one sent in a thread is posted to the top level like any other message.
+/// The push may come before the API's response, and the relay may have restarted in between; both have to be recognized.
 /// </summary>
 public class RelaySentFromSlackTests
 {
@@ -34,7 +34,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(("C1", Ts, false), (links.Lookup(TeamsId)?.Channel, links.Lookup(TeamsId)?.Ts, links.Lookup(TeamsId)?.ByBot));
     }
 
-    // Teams 沒有 thread：thread 裡發的要由 bot 貼到頂層，頂層才拼得出 Teams 上的對話
+    // Teams has no threads: what was sent in a thread has to be posted to the top level by the bot, so that the top level shows the whole Teams chat
     [Fact]
     public async Task Thread_send_is_posted_to_the_top_level()
     {
@@ -47,7 +47,7 @@ public class RelaySentFromSlackTests
         Assert.False(post.Body.TryGetProperty("thread_ts", out _));
     }
 
-    // relay 在送出途中重啟：記憶體裡沒有，那則上還停在 ⏳，照樣認得、不再貼
+    // The relay restarted during a send: memory has nothing and the message still shows ⏳, but it is recognized all the same and not posted again
     [Fact]
     public async Task Send_is_recognised_after_a_restart()
     {
@@ -63,7 +63,7 @@ public class RelaySentFromSlackTests
         Assert.False(links.Lookup(TeamsId)?.ByBot);
     }
 
-    // 查表情被限流：不能當成「不是從 Slack 發的」，不然頻道裡就多一則
+    // Checking the reactions is rate limited: that must not mean "not sent from Slack", or the channel gets an extra message
     [Fact]
     public async Task Send_is_not_posted_again_when_reading_its_status_fails_once()
     {
@@ -80,7 +80,7 @@ public class RelaySentFromSlackTests
         Assert.DoesNotContain(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 重啟後先收到編輯事件：恢復對應後仍要送出 Teams 編輯通知
+    // An edit event comes first after a restart: once the link is restored, the edit in Teams still has to be reported
     [Fact]
     public async Task Recovered_top_level_send_edit_is_posted_to_its_thread()
     {
@@ -99,7 +99,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // 重啟後先收到刪除事件：補回對應後一樣在那則的 thread 貼 Deleted in Teams（沒有內容也要處理，不能被空內容的檢查擋掉）
+    // A deletion event comes first after a restart: once the link is restored, Deleted in Teams is posted in the message's thread all the same (it has no content, and the check for empty content must not stop it)
     [Fact]
     public async Task Recovered_top_level_send_deletion_is_posted_to_its_thread()
     {
@@ -117,7 +117,7 @@ public class RelaySentFromSlackTests
         Assert.StartsWith("_Deleted in Teams_", note.GetProperty("text").GetString());
     }
 
-    // Slack 沒有貼成編輯通知時版本不能前進，否則相同事件重播會被當成已處理
+    // When Slack didn't post the edit notice, the version must not move on, or the same event would count as handled when it is replayed
     [Fact]
     public async Task Failed_edit_note_does_not_advance_the_link_version()
     {
@@ -137,7 +137,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // 不是從 Slack 發的（例如 MCP 發的，id 是 19 碼）：照一般 Teams → Slack 由 bot 轉送，不問 Slack
+    // Not sent from Slack (from MCP, say, with a 19-digit id): the bot relays it like any Teams → Slack message, without asking Slack
     [Fact]
     public async Task Other_sends_are_relayed_as_usual()
     {
@@ -149,7 +149,7 @@ public class RelaySentFromSlackTests
         Assert.DoesNotContain(slack.Requests, r => r.Method == "reactions.get");
     }
 
-    // 頂層發的那則在 Teams 上被改了：bot 改不了人發的訊息，新版貼在它的 thread
+    // A message sent at the top level was edited in Teams: the bot can't change a person's message, so the new version goes in its thread
     [Theory]
     [InlineData(false, "_Edited in Teams_")]
     [InlineData(true, "_Deleted in Teams_")]
@@ -168,7 +168,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // 重啟後 gateway 重送之前的編輯：thread 裡已經貼過這一版（看留言的 metadata），不要每次重啟都再貼一次
+    // After a restart the gateway sends an earlier edit again: this version is already in the thread (see the comment's metadata), so don't post it after every restart
     [Fact]
     public async Task Edit_already_noted_is_not_posted_again_after_a_restart()
     {
@@ -188,7 +188,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // thread 裡貼過的是舊一版、或是別則的留言：這次的編輯沒貼過，照貼
+    // What is in the thread is an older version, or a comment about another message: this edit hasn't been posted, so post it
     [Theory]
     [InlineData("1793220563903", 1793220580000)]
     [InlineData("1793220000000", 1793220599999)]
@@ -207,7 +207,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // 頂層發的那則：API 回應時記了對應、換表情卻失敗；推回來時對應已經在，還是要再試一次換表情，不然一直停在 ⏳
+    // Sent at the top level: the link was recorded on the API's response, but changing the emoji failed. The link is there when the push comes back, and the emoji still has to be tried again, or it stays at ⏳ forever
     [Fact]
     public async Task Echo_retries_a_failed_status_swap_for_a_top_level_send()
     {
@@ -224,7 +224,7 @@ public class RelaySentFromSlackTests
         Assert.DoesNotContain(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 推回來補換表情又失敗（不是限流）：記 warning 就好，不走整筆重試卡住後面的事件
+    // Changing the emoji on the push back fails again (not rate limited): a warning is enough, without retrying the whole event and blocking those behind it
     [Fact]
     public async Task Failed_status_retry_on_echo_does_not_stall_the_stream()
     {
@@ -239,7 +239,7 @@ public class RelaySentFromSlackTests
         Assert.False(send.Confirmed);
     }
 
-    // thread 裡發的推回來時被限流：整筆等一下重來（還沒貼），不能吞掉
+    // A push back of something sent in a thread is rate limited: the whole event waits and runs again (nothing is posted yet); it must not be swallowed
     [Fact]
     public async Task Rate_limited_status_swap_retries_the_whole_thread_echo()
     {
@@ -260,7 +260,7 @@ public class RelaySentFromSlackTests
         Assert.Single(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // thread 裡那則「Edited in Teams」是別的 bot 貼的（共用頻道時）：不算貼過，照貼
+    // "Edited in Teams" in the thread is from another bot (in a shared channel): that doesn't count as posted, so post it
     [Fact]
     public async Task Edit_note_from_another_bot_does_not_count()
     {
@@ -277,7 +277,7 @@ public class RelaySentFromSlackTests
         Assert.Single(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 貼出去的「Edited in Teams」夾著 Teams id 與版本，重啟後才認得出貼過了
+    // "Edited in Teams" is posted with the Teams id and version, so that it can be recognized after a restart
     [Fact]
     public async Task Edit_note_carries_the_version_it_shows()
     {
@@ -292,7 +292,7 @@ public class RelaySentFromSlackTests
             (payload.GetProperty("event_payload").GetProperty("teams_id").GetString(), payload.GetProperty("event_payload").GetProperty("version").GetInt64()));
     }
 
-    // thread 裡發的推回來，換表情失敗（例如那則剛被刪掉）：表情只是顯示，Teams 上已經有這句，頂層照樣要貼
+    // Something sent in a thread is pushed back and changing its emoji fails (it was just deleted, say): the emoji is only for display, and the message is in Teams, so it still goes to the top level
     [Fact]
     public async Task Thread_send_is_posted_even_when_its_status_emoji_fails()
     {
@@ -305,7 +305,7 @@ public class RelaySentFromSlackTests
         Assert.Single(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // Teams 上的新版跟 Slack 上現在的一樣（從 Slack 同步過去的，ADR 0013）：不貼 note，記下版本；之後在 Teams 上改成別的照常貼
+    // The new version in Teams matches what Slack has now (synced from Slack, ADR 0013): post no note, but record the version; a later change in Teams is posted as usual
     [Fact]
     public async Task Teams_edit_that_matches_slack_is_not_posted()
     {
@@ -324,7 +324,7 @@ public class RelaySentFromSlackTests
         Assert.StartsWith("_Edited in Teams_", note.GetProperty("text").GetString());
     }
 
-    // relay 重啟後 gateway 重送從 Slack 同步過去的編輯：記憶體裡什麼都沒有，靠比 Slack 上現在的內容一樣認得出來
+    // After a relay restart the gateway sends an edit that was synced from Slack again: memory has nothing, and it is recognized because Slack's current content is the same
     [Fact]
     public async Task Replayed_synced_edit_after_a_restart_is_not_posted()
     {
@@ -341,7 +341,7 @@ public class RelaySentFromSlackTests
         Assert.Equal(1793220599999, links.Lookup(TeamsId)?.Version);
     }
 
-    // Slack 上已經刪了：Teams 上也刪了就一致；Teams 上只是改了也沒地方貼（刪掉的訊息底下沒 thread 可貼）
+    // Already deleted in Slack: if it is deleted in Teams too, they agree; if it was only edited in Teams, there is nowhere to post it (a deleted message has no thread)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -357,7 +357,7 @@ public class RelaySentFromSlackTests
         Assert.DoesNotContain(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    /// <summary>人從 Slack 頂層發的那則（開頭 @bot）現在的樣子。</summary>
+    /// <summary>What the message a person sent from Slack's top level (starting with @bot) looks like now.</summary>
     private static string SlackMessage(string text) => $$"""
         {"ok":true,"messages":[{"ts":"{{Ts}}","user":"UME","text":"<@UBOT> {{text}}",
           "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"user","user_id":"UBOT"},{"type":"text","text":" {{text}}"}]}]}]}]}
@@ -370,7 +370,7 @@ public class RelaySentFromSlackTests
     private static (RelayWorker Worker, RecordingSlack Slack, MessageLinks Links, SendTracker Sends) Worker(TimeSpan? rateLimitFallback = null)
     {
         var slack = new RecordingSlack();
-        // Slack 上那則還在、內容是發出去時的樣子：Teams 上改成別的才貼 note
+        // The message is still in Slack with the content it was sent with: only a different one in Teams gets a note
         slack.Responses["conversations.history"] = SlackMessage("hello");
         var links = new MessageLinks();
         var options = new RelayOptions { Slack = { AppToken = "xapp-1" } };

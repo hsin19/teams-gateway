@@ -4,8 +4,10 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// 常駐跑 Trouter 連線：收到「訂閱中對話」的新訊息就去重寫進 DB、publish 給 SSE / webhook。斷線重連，退避。
-/// 不支援的類型不收，但要看得出漏了什麼：計數，每種第一次出現時記一筆 log。
+/// Keeps a Trouter connection running: a new message in a subscribed chat is written to the database without duplicates
+/// and published to SSE / webhooks. When it breaks it reconnects, with a backoff.
+/// Unsupported types are not taken, but what is missed has to be visible: they are counted, and each type is logged the
+/// first time it appears.
 /// </summary>
 public sealed class TrouterBackgroundService(
     TrouterClient trouter,
@@ -17,13 +19,16 @@ public sealed class TrouterBackgroundService(
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StableAfter = TimeSpan.FromMinutes(1);
 
-    // 推播是一則一則處理的，不用 concurrent
+    // Pushes are handled one at a time, so it need not be concurrent.
     private readonly HashSet<string> _loggedTypes = [];
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         ReconnectAsync(ct => trouter.RunAsync(OnMessageAsync, ct), Task.Delay, stoppingToken);
 
-    /// <summary>一直重連：<paramref name="connect"/> 跑到連線結束為止，<paramref name="wait"/> 是兩次之間的等待（測試換掉）。</summary>
+    /// <summary>
+    /// Keeps reconnecting: <paramref name="connect"/> runs until the connection ends, and <paramref name="wait"/> is
+    /// the wait between two of them (replaced in tests).
+    /// </summary>
     internal async Task ReconnectAsync(
         Func<CancellationToken, Task> connect, Func<TimeSpan, CancellationToken, Task> wait, CancellationToken stoppingToken)
     {
@@ -42,7 +47,7 @@ public sealed class TrouterBackgroundService(
             }
             catch (Exception ex)
             {
-                error = ex; // 常見是還沒匯入 cookie（換不到 token）
+                error = ex; // usually the cookies have not been imported yet (no token to be had)
             }
 
             delay = DelayAfter(delay, DateTimeOffset.UtcNow - connectedAt);
@@ -61,7 +66,10 @@ public sealed class TrouterBackgroundService(
         }
     }
 
-    /// <summary>這次斷線後等多久：連線撐過 <see cref="StableAfter"/> 才從頭退避，否則在上一次的基礎上加倍。</summary>
+    /// <summary>
+    /// How long to wait after this break: the backoff only starts over when the connection lasted for
+    /// <see cref="StableAfter"/>; otherwise it doubles the previous one.
+    /// </summary>
     internal static TimeSpan DelayAfter(TimeSpan previous, TimeSpan uptime) =>
         previous == TimeSpan.Zero || uptime >= StableAfter
             ? MinBackoff
@@ -84,7 +92,8 @@ public sealed class TrouterBackgroundService(
     {
         var type = message.Type ?? "unknown";
         metrics.Skipped(type);
-        // 加人、改群名本來就不轉，不算漏。log 只記類型與 id，不記內容
+        // Someone added or a group renamed is never passed on anyway, so it is not a miss. Only the type and the id are
+        // logged, not the content.
         if (!MessageTypes.IsThreadActivity(type) && _loggedTypes.Add(type))
             logger.LogWarning("Skipping a message of unsupported type {Type}: {Conversation} message {MessageId} (logged once per type; see teams_gateway.messages.skipped)",
                 type, message.ConversationId, message.Id);

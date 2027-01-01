@@ -2,14 +2,14 @@ using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// 只在本機開發用：起 gateway + slack-relay 並接上 Aspire dashboard（log / trace / metrics）。
-// 正式部署用 CI 出的 image（見根目錄 README〈部署〉），不部 AppHost。
+// Local development only: starts the gateway and slack-relay and connects them to the Aspire dashboard (logs, traces, metrics).
+// Production uses the images CI builds (see README, "Deployment"), not the AppHost.
 
-// 本機的 secret 與設定放這個專案的 appsettings.Local.json（gitignored），key 就是服務吃的扁平環境變數名稱。
-// 下面 WithLocalEnv / WithLocalEnvPrefix 帶的，都是正式環境也要設的環境變數。
+// Local secrets and settings go in this project's appsettings.Local.json (gitignored); the keys are the flat environment variable names the services read.
+// Everything WithLocalEnv / WithLocalEnvPrefix passes on below is an environment variable production has to set too.
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true);
 
-// 不指定的話 DataDir 預設是 content root（gateway 專案目錄）下的 .data，跟 repo 根目錄那份分家
+// Left alone, DataDir defaults to .data under the content root (the gateway's project folder), apart from the one in the repo root
 var dataDir = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".data"));
 
 var gateway = builder.AddDotnetProject("gateway", "../../services/TeamsGateway.Gateway/TeamsGateway.Gateway.csproj")
@@ -18,15 +18,15 @@ var gateway = builder.AddDotnetProject("gateway", "../../services/TeamsGateway.G
     .WithEnvironment("Gateway__DataDir", dataDir)
     .WithHttpHealthCheck("/health", endpointName: "http");
 
-// DB 預設 SQLite（DataDir 裡的 gateway.db）；appsettings.Local.json 設 Gateway__Database__Provider=Postgres 就改起一個
-// Postgres container（要有 Docker），連線字串由 ConnectionStrings__gateway 帶進去。資料放 named volume，AppHost 重起還在
+// The DB defaults to SQLite (gateway.db in DataDir). With Gateway__Database__Provider=Postgres in appsettings.Local.json a
+// Postgres container starts instead (needs Docker), and ConnectionStrings__gateway passes its connection string. The data is in a named volume, so it survives an AppHost restart
 if (string.Equals(builder.Configuration["Gateway__Database__Provider"], "Postgres", StringComparison.OrdinalIgnoreCase))
 {
     var database = builder.AddPostgres("postgres").WithDataVolume().AddDatabase("gateway-db", databaseName: "gateway");
     gateway.WithReference(database, connectionName: "gateway").WaitFor(database);
 }
 
-// Routes 是 list，攤平成 Relay__Slack__Routes__<i>__Chat / __<i>__Channel；Senders 也是 list（Relay__Slack__Senders__<i>）
+// Routes is a list, flattened to Relay__Slack__Routes__<i>__Chat / __<i>__Channel; Senders is one too (Relay__Slack__Senders__<i>)
 builder.AddDotnetProject("slack-relay", "../../services/TeamsGateway.SlackRelay/TeamsGateway.SlackRelay.csproj")
     .WithEnvironment("Relay__Gateway__BaseUrl", gateway.GetEndpoint("http"))
     .WithLocalEnv("Relay__Gateway__ApiKey")
@@ -44,8 +44,8 @@ builder.Build().Run();
 internal static class LocalEnvExtensions
 {
     /// <summary>
-    /// 把 appsettings.Local.json 裡同名的 key 原樣當環境變數帶給服務。沒設就不帶、由服務自己處理缺值
-    /// （gateway 沒 admin token 會關掉 /admin，relay 沒 token 會記 error 不啟動），第一次 bootstrap 前還沒有 API key 也起得來。
+    /// Passes the key of the same name in appsettings.Local.json to the service as an environment variable. If it is not set, nothing is passed and the service handles the missing value
+    /// (without an admin token the gateway turns /admin off; without a token the relay logs an error and doesn't start), so it also starts before the first bootstrap, when there is no API key yet.
     /// </summary>
     public static IResourceBuilder<T> WithLocalEnv<T>(this IResourceBuilder<T> resource, string name)
         where T : IResourceWithEnvironment
@@ -54,7 +54,7 @@ internal static class LocalEnvExtensions
         return value is null ? resource : resource.WithEnvironment(name, value);
     }
 
-    /// <summary>同 <see cref="WithLocalEnv{T}"/>，帶所有以 <paramref name="prefix"/> 開頭的 key（list 攤平後的 <c>__0__</c>、<c>__1__</c>…）。</summary>
+    /// <summary>Like <see cref="WithLocalEnv{T}"/>, for every key that starts with <paramref name="prefix"/> (a flattened list's <c>__0__</c>, <c>__1__</c>…).</summary>
     public static IResourceBuilder<T> WithLocalEnvPrefix<T>(this IResourceBuilder<T> resource, string prefix)
         where T : IResourceWithEnvironment
     {

@@ -3,7 +3,7 @@ using ModelContextProtocol.Protocol;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>/mcp 整條走 HTTP：用 SDK 的 MCP client 連上來、列 tool、呼叫 tool。tool 改成明確註冊（不掃 assembly）後要一個都不少，參數 schema 也要產得出來。</summary>
+/// <summary>/mcp over HTTP: connects with the SDK's MCP client, lists the tools and calls them. Now that tools are registered explicitly (no assembly scan), none may be missing, and their parameter schemas have to be generated.</summary>
 public sealed class McpTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     [Fact]
@@ -23,7 +23,7 @@ public sealed class McpTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFix
         Assert.True(read.TryGetProperty("until", out _));
     }
 
-    // SDK 只把 McpException 的訊息傳給 client，其他例外只剩一句通用錯誤：還沒匯入 cookie 時讀訊息，agent 要看得到原因
+    // The SDK only passes the message of an McpException to the client, and any other exception becomes one generic error: when messages are read before cookies are imported, the agent has to see why it fails
     [Fact]
     public async Task Tool_errors_tell_the_client_why()
     {
@@ -36,7 +36,7 @@ public sealed class McpTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFix
         Assert.Contains("No login cookie imported yet", Text(result));
     }
 
-    // 送 JSON：content type 不對的請求在挑 endpoint 時就回 415，輪不到授權，測不到 key
+    // Send JSON: a request with the wrong content type gets 415 while the endpoint is chosen, before authorization, so the key wouldn't be tested
     [Fact]
     public async Task Requires_api_key()
     {
