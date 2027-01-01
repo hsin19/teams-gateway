@@ -1,1 +1,3 @@
 extend = "hsin19"
+# Until the documents and comments are translated.
+ignore = ["non-english-text"]
