@@ -6,10 +6,13 @@ using Microsoft.Extensions.Options;
 namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
-/// Slack Socket Mode（ADR 0012）：relay 主動連出去收 <c>app_mention</c>、訊息改 / 刪（ADR 0013）與按鈕事件，部署那台不用開對外的 HTTP。
-/// 要 ack 的 envelope 先 ack（Slack 要 3 秒內），再丟給 <see cref="ISlackEnvelopeHandler"/> 在背景處理；
-/// Slack 要求換連線（<c>disconnect</c>）就馬上重連，其他斷線退避後重連。沒設 <c>Relay:Slack:AppToken</c> 就不連，只轉送。
-/// Native AOT 用不了 Slack 的 SDK，所以自己接 <see cref="ClientWebSocket"/>。
+/// Slack's Socket Mode (ADR 0012): the relay connects out to receive <c>app_mention</c>, edits / deletions of messages
+/// (ADR 0013) and button events, so the machine it is deployed on needs no public HTTP.
+/// An envelope that needs an ack gets it first (Slack wants it within 3 seconds), and then goes to
+/// <see cref="ISlackEnvelopeHandler"/> in the background;
+/// when Slack asks for a new connection (<c>disconnect</c>) it reconnects at once, and after any other break with a
+/// backoff. Without <c>Relay:Slack:AppToken</c> it does not connect, and the relay only relays.
+/// Slack's SDK does not work under Native AOT, hence its own <see cref="ClientWebSocket"/>.
 /// </summary>
 public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler handler, IOptions<RelayOptions> options, ILogger<SlackSocketMode> logger)
     : BackgroundService, ISlackSocket
@@ -18,7 +21,7 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
     private volatile bool _connected;
 
-    /// <summary>連著、而且收過 Slack 的 hello（給 <c>/health</c>）。</summary>
+    /// <summary>Connected, and Slack's hello has arrived (for <c>/health</c>).</summary>
     public bool Connected => _connected;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -33,20 +36,26 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
         await ReconnectAsync(token => ConnectAsync(appToken, token), Task.Delay, ct);
     }
 
-    /// <summary>連一次、收到連線結束為止；回 true = Slack 要求換連線。拿不到網址回 false。</summary>
+    /// <summary>
+    /// Connects once and receives until the connection ends; true = Slack asks for a new connection. False when there
+    /// is no URL to be had.
+    /// </summary>
     private async Task<bool> ConnectAsync(string appToken, CancellationToken ct)
     {
         if (await slack.OpenSocketAsync(appToken, ct) is not { } url)
             return false;
         using var ws = new ClientWebSocket();
-        // Slack 的連線偶爾半死不關：自己送 ping，等不到 pong 就斷，由外層重連
+        // Slack's connection is now and then half dead without closing: send pings ourselves, and break off when no
+        // pong comes, for the outer loop to reconnect.
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
         ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
         await ws.ConnectAsync(url, ct);
         return await ReceiveAsync(ws, ct);
     }
 
-    /// <summary>一直重連；<paramref name="wait"/> 是兩次之間的等待（測試換掉）。</summary>
+    /// <summary>
+    /// Keeps reconnecting; <paramref name="wait"/> is the wait between two connections (replaced in tests).
+    /// </summary>
     internal async Task ReconnectAsync(
         Func<CancellationToken, Task<bool>> connect, Func<TimeSpan, CancellationToken, Task> wait, CancellationToken ct)
     {
@@ -82,7 +91,10 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
         }
     }
 
-    /// <summary>收到連線結束；回 true = Slack 要求換連線（馬上重連），false = 對方關掉。</summary>
+    /// <summary>
+    /// Receives until the connection ends; true = Slack asks for a new connection (reconnect at once), false = the
+    /// other side closed it.
+    /// </summary>
     internal async Task<bool> ReceiveAsync(WebSocket ws, CancellationToken ct)
     {
         var buffer = new ArrayBufferWriter<byte>(16 * 1024);
@@ -92,7 +104,7 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
             ValueWebSocketReceiveResult result;
             do
             {
-                // 一則 envelope 可能分好幾個 frame
+                // One envelope may come in several frames.
                 result = await ws.ReceiveAsync(buffer.GetMemory(8 * 1024), ct);
                 buffer.Advance(result.Count);
             } while (!result.EndOfMessage && result.MessageType != WebSocketMessageType.Close);
@@ -115,7 +127,7 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
                 default:
                     if (envelope.EnvelopeId is { } id)
                         await ws.SendAsync(Ack(id), WebSocketMessageType.Text, endOfMessage: true, ct);
-                    // 例外在 HandleAsync 裡吞掉記 log
+                    // Exceptions are caught and logged in HandleAsync.
                     _ = Task.Run(() => handler.HandleAsync(envelope, ct), ct);
                     break;
             }
@@ -146,18 +158,21 @@ public sealed class SlackSocketMode(SlackClient slack, ISlackEnvelopeHandler han
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
         {
-            // 要換連線了，舊的關不乾淨也沒關係
+            // A new connection is coming, so it does not matter if the old one does not close cleanly.
         }
     }
 }
 
-/// <summary>處理 Socket Mode 收到的 envelope。沒有人等它的結果，例外要自己處理掉；同時可能有好幾個在跑。</summary>
+/// <summary>
+/// Handles the envelopes Socket Mode receives. Nobody waits for the result, so it has to deal with exceptions itself;
+/// several may run at once.
+/// </summary>
 public interface ISlackEnvelopeHandler
 {
     Task HandleAsync(SocketEnvelope envelope, CancellationToken ct);
 }
 
-/// <summary>Socket Mode 連著沒（給 <c>/health</c>；測試換成假的）。</summary>
+/// <summary>Whether Socket Mode is connected (for <c>/health</c>; replaced by a fake in tests).</summary>
 public interface ISlackSocket
 {
     bool Connected { get; }

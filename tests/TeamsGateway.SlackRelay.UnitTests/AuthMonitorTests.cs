@@ -11,8 +11,8 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 
 public class AuthMonitorTests
 {
-    // 一個頻道發告警失敗（Slack 限流、連不上）不能丟出去：BackgroundService 的例外會讓整個 relay 停掉，
-    // 其他頻道也要照發
+    // When the alert fails in one channel (Slack rate limits it or can't be reached), the exception must not get out: one in a BackgroundService stops the whole relay.
+    // The other channels still get the alert
     [Fact]
     public async Task Alert_failure_on_one_channel_does_not_throw_or_skip_the_rest()
     {
@@ -28,7 +28,7 @@ public class AuthMonitorTests
         Assert.Equal(2, slack.Calls);
     }
 
-    // gateway 連不上是另一種問題：當成認證失效的話，重啟 gateway 就會誤發「Teams 同步中斷」
+    // A gateway that can't be reached is another problem: treated as failed authentication, restarting the gateway would wrongly report "Teams sync interrupted"
     [Fact]
     public async Task Unreachable_gateway_is_unknown_not_failed()
     {
@@ -38,7 +38,7 @@ public class AuthMonitorTests
         Assert.Null(await status.IsTeamsAuthOkAsync(TestContext.Current.CancellationToken));
     }
 
-    /// <summary>第一個請求丟網路錯誤，之後回成功。</summary>
+    /// <summary>A network error for the first request, success after that.</summary>
     private sealed class FailFirstSlack : HttpMessageHandler
     {
         public int Calls { get; private set; }

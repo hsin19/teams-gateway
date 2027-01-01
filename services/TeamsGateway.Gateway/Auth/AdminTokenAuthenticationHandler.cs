@@ -8,8 +8,9 @@ using Microsoft.Extensions.Options;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// admin token（<c>X-Admin-Token</c> 等於 <c>Gateway:AdminToken</c>）：部署環境內部打 <c>/admin</c> 用（bootstrap、建 key），
-/// 給 <see cref="GatewayRoles.Admin"/>。沒設 <c>Gateway:AdminToken</c> 時這條路關閉，帶什麼都不認。
+/// The admin token (<c>X-Admin-Token</c> equal to <c>Gateway:AdminToken</c>): for calling <c>/admin</c> from inside the
+/// deployment (bootstrap, creating keys); gives <see cref="GatewayRoles.Admin"/>. Without <c>Gateway:AdminToken</c>
+/// this way in is closed, and no value is accepted.
 /// </summary>
 public sealed class AdminTokenAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, IOptions<GatewayOptions> gateway)

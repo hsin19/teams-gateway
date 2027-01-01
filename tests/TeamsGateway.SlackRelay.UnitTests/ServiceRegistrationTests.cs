@@ -8,7 +8,7 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 
 public class ServiceRegistrationTests
 {
-    // 少註冊一個，relay 要到部署後啟動才會失敗
+    // With a registration missing, the relay would only fail at startup after a deployment
     [Fact]
     public void Hosted_services_and_their_dependencies_resolve()
     {

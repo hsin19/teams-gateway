@@ -7,7 +7,7 @@ public class MessageWindowTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 10, 26, 9, 0, 0, TimeSpan.Zero);
 
-    // 發在 T0 + minutes 分；version 預設等於發話時間（沒被動過），edited 時用指定的 version
+    // Sent at T0 + minutes; version defaults to the send time (never touched), and an edited one has the version given
     private static MessageDto Msg(int minutes, long? version = null, string type = "RichText/Html")
     {
         var at = T0.AddMinutes(minutes);
@@ -17,7 +17,7 @@ public class MessageWindowTests
 
     private static long VersionAt(int minutes) => T0.AddMinutes(minutes).ToUnixTimeMilliseconds();
 
-    // 範圍內的訊息照發話時間由舊到新回；系統訊息（加人之類）不算
+    // Messages in the range come back from oldest to newest by send time; system messages (someone was added, and so on) don't count
     [Fact]
     public void Collects_text_messages_in_range_oldest_first()
     {
@@ -26,12 +26,12 @@ public class MessageWindowTests
         var done = collector.Add([Msg(50), Msg(30), Msg(25, type: "ThreadActivity/AddMember"), Msg(20), Msg(5)]);
         var window = collector.Build(reachedTop: false);
 
-        Assert.True(done); // m5 的 version 已經比 since 舊
+        Assert.True(done); // m5's version is already older than since
         Assert.Equal(["m20", "m30"], window.Messages.Select(m => m.Content));
         Assert.False(window.More);
     }
 
-    // chatsvc 照 version 排：被編輯過的舊訊息會排在前面，不能因為它的發話時間比 since 舊就停，後面還有範圍內的
+    // chatsvc sorts by version: an old message that was edited comes early. Its send time before since is no reason to stop, because there are more in the range after it
     [Fact]
     public void Edited_old_message_on_first_page_does_not_stop_paging()
     {
@@ -46,7 +46,7 @@ public class MessageWindowTests
         Assert.Equal(["m20", "m40"], window.Messages.Select(m => m.Content));
     }
 
-    // 超過 limit：留最新的，並標示範圍內還有更舊的
+    // Over the limit: keep the newest, and say there are older ones in the range
     [Fact]
     public void Keeps_newest_limit_and_reports_more()
     {
@@ -55,12 +55,12 @@ public class MessageWindowTests
         var done = collector.Add([Msg(30), Msg(20), Msg(10)]);
         var window = collector.Build(reachedTop: false);
 
-        Assert.True(done); // 已有 2 則，第 3 則的 version 比第 2 新的那則舊，後面都擠不進來
+        Assert.True(done); // there are already 2, and the third's version is older than the second newest, so nothing after it can get in
         Assert.Equal(["m20", "m30"], window.Messages.Select(m => m.Content));
         Assert.True(window.More);
     }
 
-    // 剛好收滿 limit 則就停（沒有被截掉的），但沒翻到 since 也沒到頂：範圍內可能還有更舊的
+    // Stopped with exactly limit messages (none cut off), but reached neither since nor the top: there may be older ones in the range
     [Fact]
     public void Exactly_limit_without_reaching_since_reports_more()
     {
@@ -74,7 +74,7 @@ public class MessageWindowTests
         Assert.True(window.More);
     }
 
-    // 翻到對話最頂：沒有更舊的了
+    // Paged to the top of the chat: nothing older
     [Fact]
     public void Reaching_the_top_means_no_more()
     {
@@ -87,7 +87,7 @@ public class MessageWindowTests
         Assert.False(window.More);
     }
 
-    // until 之後（含）的不收；拿上一次最舊那則的時間當 until 往回翻，不會重複
+    // At or after until is left out; paging back with the time of the oldest message as until repeats nothing
     [Fact]
     public void Until_is_exclusive()
     {

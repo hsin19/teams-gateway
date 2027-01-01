@@ -10,7 +10,8 @@ public static class TeamsExtensions
         var dataDir = builder.Configuration["Gateway:DataDir"]
             ?? Path.Combine(builder.Environment.ContentRootPath, ".data");
 
-        // DataProtection 的 key 存檔，重啟後才解得開存下來的 cookie（key 掉了就得重新匯入 cookie）
+        // The DataProtection keys are stored in a file, so the stored cookies can still be decrypted after a restart
+        // (without the keys, the cookies have to be imported again).
         builder.Services.AddDataProtection()
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")))
             .SetApplicationName("teams-gateway");

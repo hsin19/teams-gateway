@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>ServiceDefaults 對所有 HttpClient 套的 resilience：GET 重試，POST 不重試（避免重複發話 / 貼文）。</summary>
+/// <summary>The resilience ServiceDefaults gives every HttpClient: GET is retried, POST isn't (so nothing is sent / posted twice).</summary>
 public class ResilienceDefaultsTests
 {
     [Fact]
@@ -28,7 +28,7 @@ public class ResilienceDefaultsTests
 
         using var resp = await client.GetAsync("http://example.test/read", TestContext.Current.CancellationToken);
 
-        Assert.Equal(HttpStatusCode.OK, resp.StatusCode); // 第一次 503、重試後 200
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode); // 503 the first time, 200 after the retry
         Assert.Equal(2, handler.Calls);
     }
 
@@ -44,7 +44,7 @@ public class ResilienceDefaultsTests
             options.AttemptTimeout.Timeout = TimeSpan.FromMilliseconds(40);
             options.TotalRequestTimeout.Timeout = TimeSpan.FromMilliseconds(200);
             options.Retry.Delay = TimeSpan.Zero;
-            options.Retry.MaxRetryAttempts = 1000; // 重試次數用不完，一定是整個請求先逾時
+            options.Retry.MaxRetryAttempts = 1000; // more retries than can be used up, so the whole request is sure to time out first
         });
         builder.Services.AddHttpClient("test").ConfigurePrimaryHttpMessageHandler(() => new NeverResponds());
         await using var provider = builder.Services.BuildServiceProvider();
@@ -52,7 +52,7 @@ public class ResilienceDefaultsTests
 
         await Assert.ThrowsAnyAsync<Exception>(() => client.GetAsync("http://example.test/read", TestContext.Current.CancellationToken));
 
-        // 兩種都要真的出現過：Polly 改了策略名稱的話，這裡會失敗，不會默默變回 error
+        // Both must really have occurred: if Polly renames its strategies this fails, instead of silently going back to error
         Assert.Equal([LogLevel.Warning], logs.LevelsOf("Standard-AttemptTimeout"));
         Assert.Equal([LogLevel.Error], logs.LevelsOf("Standard-TotalRequestTimeout"));
     }
@@ -67,7 +67,7 @@ public class ResilienceDefaultsTests
         return (provider.GetRequiredService<IHttpClientFactory>().CreateClient("test"), handler);
     }
 
-    /// <summary>第一次回 503，之後回 200。</summary>
+    /// <summary>503 the first time, then 200.</summary>
     private sealed class FailOnce : HttpMessageHandler
     {
         public int Calls { get; private set; }
@@ -85,7 +85,7 @@ public class ResilienceDefaultsTests
         }
     }
 
-    /// <summary>收下 Polly 的 OnTimeout，看哪一層逾時記成什麼等級。</summary>
+    /// <summary>Collects Polly's OnTimeout, to see at which level each layer's timeout is logged.</summary>
     private sealed class TimeoutLogs : ILoggerProvider, ILogger
     {
         private readonly ConcurrentQueue<(LogLevel Level, string Message)> _entries = new();

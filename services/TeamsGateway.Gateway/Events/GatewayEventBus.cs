@@ -4,7 +4,10 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.Gateway.Events;
 
-/// <summary>要記進內部 log（<c>PublishedEvents</c>）的一個事件：一則訊息（新 / 編輯 / 刪除）或一次表情變動，兩者擇一（C# 15 Union）。</summary>
+/// <summary>
+/// An event to record in the internal log (<c>PublishedEvents</c>): either a message (new / edited / deleted) or a
+/// change of reaction (a C# 15 union).
+/// </summary>
 public sealed record GatewayEvent(EventPayload Payload)
 {
     public GatewayEvent(MessageDto? Message = null, ReactionDto? Reaction = null)
@@ -14,7 +17,7 @@ public sealed record GatewayEvent(EventPayload Payload)
 
     public ReactionDto? Reaction => Payload is ReactionDto r ? r : null;
 
-    /// <summary>SSE 的 event 名稱 / webhook header（見 <see cref="EventKinds"/>）。</summary>
+    /// <summary>The SSE event name / webhook header (see <see cref="EventKinds"/>).</summary>
     public string Kind => Payload switch
     {
         MessageDto => EventKinds.Message,
@@ -41,9 +44,11 @@ public sealed record GatewayEvent(EventPayload Payload)
 }
 
 /// <summary>
-/// 行程內「有新事件」的通知（ADR 0006）：<c>MessageIngestor</c> 把事件寫進內部 log、commit 之後 <see cref="Notify"/>，
-/// SSE 連線與各 sink 被叫醒後，自己從 log 讀游標之後的事件。通知會合併、也可能在訂閱前就發過，
-/// 都不會漏事件：內容一律從 log 讀，通知只負責「該去讀了」。
+/// The "there is a new event" notification inside the process (ADR 0006): <c>MessageIngestor</c> writes an event to the
+/// internal log and calls <see cref="Notify"/> after the commit; the SSE connections and the sinks wake up and read the
+/// events after their own cursors from the log.
+/// Notifications may be merged, or sent before someone subscribed, and no event is lost either way: the content always
+/// comes from the log, and a notification only says "time to read".
 /// </summary>
 public sealed class GatewayEventBus
 {
@@ -52,7 +57,8 @@ public sealed class GatewayEventBus
 
     public Subscription Subscribe()
     {
-        // 容量 1、丟舊的：還沒醒的訂閱者只需要知道「有新的」，通知幾次都一樣
+        // A capacity of 1, dropping the oldest: a subscriber that is not awake yet only needs to know that there is
+        // something new, however many notifications there were.
         var channel = Channel.CreateBounded<long>(new BoundedChannelOptions(1)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
@@ -63,7 +69,7 @@ public sealed class GatewayEventBus
         return new Subscription(this, channel);
     }
 
-    /// <summary>序號到 <paramref name="seq"/> 為止的事件都已經寫進 log。</summary>
+    /// <summary>Every event up to number <paramref name="seq"/> is in the log.</summary>
     public void Notify(long seq)
     {
         lock (_lock)
@@ -79,10 +85,13 @@ public sealed class GatewayEventBus
 
     public sealed class Subscription(GatewayEventBus bus, Channel<long> channel) : IDisposable
     {
-        /// <summary>收到的通知（值是當時最新的序號）；平常用 <see cref="WaitAsync"/>，測試用它看有沒有被通知。</summary>
+        /// <summary>
+        /// The notifications received (the value is the newest number at that time). Normally use
+        /// <see cref="WaitAsync"/>; tests use this to see whether there was one.
+        /// </summary>
         public ChannelReader<long> Reader => channel.Reader;
 
-        /// <summary>等到有新事件（true）或過了 <paramref name="timeout"/>（false）。</summary>
+        /// <summary>Waits until there is a new event (true) or <paramref name="timeout"/> has passed (false).</summary>
         public async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken ct)
         {
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);

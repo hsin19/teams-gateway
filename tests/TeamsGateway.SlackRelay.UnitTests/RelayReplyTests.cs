@@ -9,8 +9,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 回覆轉過的訊息：第一行「*Bob* replied to Alice」（名字連回被引用那則、不加冒號），內容在下一行。
-/// Teams 可以一次引用好幾則，每一則都要接得上。內容是合成的假資料。
+/// A reply to a relayed message: the first line is "*Bob* replied to Alice" (the name links back to the quoted message, without a colon) and the content is on the next line.
+/// Teams can quote several messages at once, and each one has to be linked. The contents are made up.
 /// </summary>
 public class RelayReplyTests
 {
@@ -39,7 +39,7 @@ public class RelayReplyTests
         Assert.Equal($"*Bob* replied to <{RecordingSlack.Permalink("111.100")}|Alice>, <{RecordingSlack.Permalink("111.200")}|Carol>\n789", text);
     }
 
-    // 引用的其中一則沒轉過：有轉過的接連結，沒轉過的照樣畫成 blockquote
+    // One of the quoted messages was never relayed: those that were get a link, and the other is still drawn as a blockquote
     [Fact]
     public async Task Unrelayed_quote_stays_a_blockquote()
     {
@@ -50,7 +50,7 @@ public class RelayReplyTests
         Assert.Equal($"*Bob* replied to <{RecordingSlack.Permalink("111.100")}|Alice>\n> *Carol*\n> 456\n789", text);
     }
 
-    // 引用 HTML 裡的作者名是 Teams 塞的（實際看過 "Display Name"）：照 MRI 查回本名，像 Teams 自己那樣
+    // Teams fills in the author's name in the quote's HTML (it really has been "Display Name"): look the real name up by MRI, as Teams itself does
     [Fact]
     public async Task Quoting_yourself_shows_your_name_not_the_html_one()
     {
@@ -67,7 +67,7 @@ public class RelayReplyTests
             relayed: [("100", "111.100")],
             earlierSenders: [("8:alice", "Alice Chen")]);
 
-        // 有連結的、沒轉過畫成 blockquote 的，都用查到的名字
+        // Both those with a link and those never relayed, drawn as a blockquote, use the name that was looked up
         Assert.Equal($"*Bob* replied to <{RecordingSlack.Permalink("111.100")}|Alice Chen>\n> *Alice Chen*\n> 456\n789", text);
     }
 
@@ -75,8 +75,8 @@ public class RelayReplyTests
         RelayAsync(content, relayed, earlierSenders: []);
 
     /// <summary>
-    /// 轉一則 Bob 的回覆，回傳貼到 Slack 的文字。<paramref name="relayed"/> 是已經轉過的（Teams id, Slack ts）；
-    /// <paramref name="earlierSenders"/> 是之前講過話的人（先各轉一則沒路由的訊息，讓 relay 記住名字）。
+    /// Relays one of Bob's replies and returns the text posted to Slack. <paramref name="relayed"/> is what has been relayed already (Teams id, Slack ts);
+    /// <paramref name="earlierSenders"/> are people who spoke before (a message without a route is relayed for each first, so the relay remembers the name).
     /// </summary>
     private static async Task<string?> RelayAsync(
         string content, (string TeamsId, string Ts)[] relayed, (string Mri, string Name)[] earlierSenders)

@@ -1,22 +1,29 @@
 namespace TeamsGateway.SlackRelay.Slack;
 
 /// <summary>
-/// relay 自己的 Slack bot 是誰（<c>auth.test</c>），查到就記住。
-/// user id 認 @bot 與 bot 按的狀態表情；bot id 認頻道裡哪些訊息是自己貼的：同一個頻道可能有別的 app
-/// （例如本機開發用的另一個 bot）也夾著同樣格式的 metadata，只認自己的，才不會把別人轉的當成自己轉的。
+/// Who the relay's own Slack bot is (<c>auth.test</c>), remembered once found.
+/// The user id recognizes @bot and the status emoji the bot added; the bot id recognizes which messages in a channel it
+/// posted itself. Another app in the same channel (such as another bot for local development) may have metadata in the
+/// same format, and only accepting its own keeps it from taking what another one relayed for its own.
 /// </summary>
 public sealed class SlackBotIdentity(SlackClient slack, ILogger<SlackBotIdentity> logger)
 {
-    // reference type：別的執行緒看到非 null 時兩個欄位一定都寫好了（struct 的寫入不是一次完成）
+    // A reference type: when another thread sees something other than null, both fields are certainly written (writing
+    // a struct is not done in one go).
     private BotIdentity? _identity;
 
     /// <summary>
-    /// 查不到就丟例外（讓呼叫端重試或回報），不回 null：讀 metadata 的過濾要是因為一時查不到就關掉，
-    /// 等於又把別的 bot 貼的當成自己的。Slack 回了 user id 卻沒給 bot id 時，<see cref="BotIdentity.BotId"/> 才是 null（不過濾）。
+    /// Throws when it cannot be found (for the caller to retry or report) rather than returning null: if the filter for
+    /// reading metadata were off because it could not be found for a moment, what another bot posted would be taken for
+    /// our own again. Only when Slack returns a user id without a bot id is <see cref="BotIdentity.BotId"/> null (no
+    /// filter).
     /// </summary>
     public async Task<BotIdentity> RequireAsync(CancellationToken ct) => _identity ??= await slack.GetBotIdentityAsync(ct);
 
-    /// <summary>查不到回 null：給認 @bot / 表情的地方用，查不到就當不是自己的（不會誤送）。</summary>
+    /// <summary>
+    /// Returns null when it cannot be found: for recognizing @bot / emoji, where not found counts as not ours (nothing
+    /// is sent by mistake).
+    /// </summary>
     public async Task<BotIdentity?> GetAsync(CancellationToken ct)
     {
         try
@@ -31,5 +38,5 @@ public sealed class SlackBotIdentity(SlackClient slack, ILogger<SlackBotIdentity
     }
 }
 
-/// <summary>bot 的 user id（<c>U…</c>）與 bot id（<c>B…</c>，它貼的訊息上的 <c>bot_id</c>）。</summary>
+/// <summary>The bot's user id (<c>U…</c>) and bot id (<c>B…</c>, the <c>bot_id</c> on messages it posts).</summary>
 public sealed record BotIdentity(string UserId, string? BotId);

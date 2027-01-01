@@ -2,11 +2,12 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13"]
 # ///
-"""Spike：用全新、沒登入的 profile 開 OneDrive 分享連結（1drv.ms），錄下檢視器怎麼匿名拿到檔案：
-打哪些 host 與路徑、用什麼認證、頁面上的圖多大。
-完整紀錄只寫進 spike/.local/onedrive_anonymous.jsonl，終端機只印去敏後的摘要。
+"""Spike: opens a OneDrive share link (1drv.ms) with a fresh profile that isn't signed in, and records how the
+viewer gets the file anonymously: which hosts and paths it calls, how it authenticates, and how large the image
+on the page is.
+The full record is only written to spike/.local/onedrive_anonymous.jsonl; the terminal shows a redacted summary.
 
-    uv run spike/onedrive_anonymous.py <1drv.ms 連結> [秒數]
+    uv run spike/onedrive_anonymous.py <1drv.ms link> [seconds]
 """
 
 import asyncio

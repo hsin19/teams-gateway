@@ -10,8 +10,10 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
-/// Teams → Slack：從 <see cref="IEventSource"/> 逐筆收 gateway 的事件，把 Teams 訊息轉貼進對應 Slack 頻道。
-/// 游標、續接、重連都在 source 裡（ADR 0006）；這裡處理完一筆才拿下一筆。
+/// Teams → Slack: takes the gateway's events one by one from <see cref="IEventSource"/>, and posts the Teams messages
+/// to the matching Slack channels.
+/// Cursor, resuming and reconnecting are all in the source (ADR 0006); here the next one is only taken once this one is
+/// done.
 /// </summary>
 public sealed class RelayWorker(
     IEventSource source,
@@ -26,18 +28,25 @@ public sealed class RelayWorker(
 {
     private const int MaxImagesPerMessage = 10;
 
-    // Teams 圖片網址 → 已上傳的 Slack file id：編輯時同一張圖不重傳（訊息是逐則處理，不用 concurrent）。
-    // 滿了就整個清掉：代價只是很舊的訊息被編輯時圖再傳一次，換來常駐時記憶體不會一直長
+    // Teams image URL → the Slack file id it was uploaded as: an edit does not upload the same image again (messages
+    // are handled one at a time, so it need not be concurrent).
+    // When full it is cleared completely: the only cost is uploading an image again when a very old message is edited,
+    // and in return memory does not keep growing in a long run.
     private readonly Dictionary<string, string> _uploadedImages = new();
     private const int MaxUploadedImages = 2000;
 
-    // Teams 帳號（MRI）→ 最近看到的顯示名稱。引用 HTML 裡的作者名不可靠（可能是舊名或 "Display Name"），
-    // Teams 自己也是拿 MRI 查名字。純記憶體：重啟後要等那個人講過話才查得到，查不到就退回 HTML 裡的名字
+    // Teams account (MRI) → the display name seen last. The author's name in a quote's HTML is unreliable (it may be an
+    // old name or "Display Name"), and Teams itself looks the name up by MRI too.
+    // In memory only: after a restart a name is not known until that person has spoken, and until then the name in the
+    // HTML is used.
     private readonly Dictionary<string, string> _senderNames = new();
     private const int MaxSenderNames = 5000;
 
-    // Slack thread（channel/ts）→ 裡面已經貼過的表情留言的事件序號。relay 重啟後從 afterMessage 續接會重送表情事件，
-    // 表情沒有版本號，靠序號認出貼過的。第一次碰到某個 thread 才去 Slack 讀；滿了整個清掉，代價只是再讀一次
+    // Slack thread (channel/ts) → the event numbers of the reaction notes already in it. When the relay restarts and
+    // resumes from afterMessage, reaction events are sent again, and a reaction has no version, so the number tells
+    // which ones are posted.
+    // A thread is only read from Slack the first time it comes up; when full it is cleared completely, which only costs
+    // reading it again.
     private readonly Dictionary<string, HashSet<long>> _reactionNotes = new();
     private const int MaxReactionThreads = 2000;
 
@@ -51,14 +60,17 @@ public sealed class RelayWorker(
             return;
         }
 
-        // 有路由就只訂閱那些對話；否則訂全部（走 DefaultChannel）
+        // With routes, subscribe to those chats only; otherwise to all of them (to DefaultChannel).
         IReadOnlyCollection<string>? chats = routes.Count > 0 ? routes.Keys : null;
         logger.LogInformation("Relay starting: {Count} routes, default={Default}", routes.Count, opts.Slack.DefaultChannel ?? "(none)");
 
-        // 從 Slack 歷史回補近期的訊息對應（metadata 夾著 Teams id），重啟後才連得回舊訊息的回覆 / 編輯
+        // Load the recent links back from Slack's history (the metadata has the Teams id), so that replies to / edits
+        // of old messages can be connected after a restart.
         await WarmupLinksAsync(routes, opts.Slack.DefaultChannel, opts.Links.RetentionHours, ct);
 
-        // 續接點看剛回補好的對應，所以要排在回補之後。單則的失敗在 WithRetryAsync 裡處理（等 Slack 恢復，或放棄那則），不會冒出來中斷串流
+        // The resume point comes from the links just loaded, so this has to come after them. A single message's failure
+        // is handled in WithRetryAsync (wait for Slack to recover, or give that one up), and never surfaces to
+        // interrupt the stream.
         await foreach (var evt in source.ReadAsync(chats, links.NewestTeamsId(), ct))
         {
             var task = evt.Payload switch
@@ -70,29 +82,37 @@ public sealed class RelayWorker(
         }
     }
 
-    /// <summary>單則轉送失敗後的重試間隔。Slack 連不上時用完了接著加倍等（見 <see cref="OutageMaxDelay"/>），其他錯誤用完就放棄這則。</summary>
+    /// <summary>
+    /// How long to wait before retrying a message that failed. When Slack cannot be reached, the wait keeps doubling
+    /// after these (see <see cref="OutageMaxDelay"/>); with any other error the message is given up after them.
+    /// </summary>
     internal TimeSpan[] RetryDelays { get; init; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)];
 
-    /// <summary>Slack 限流卻沒說要等多久時等這麼久。</summary>
+    /// <summary>How long to wait when Slack rate limits without saying for how long.</summary>
     internal TimeSpan RateLimitFallback { get; init; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Slack 連不上時，兩次重試最多隔這麼久。</summary>
+    /// <summary>The longest wait between two retries when Slack cannot be reached.</summary>
     internal TimeSpan OutageMaxDelay { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Slack 有回應、但一直說自己出錯（<c>internal_error</c> 之類）時最多試這麼久，從第一次出錯算起。跟連不上不同：可能是這一則的內容讓它出錯，
-    /// 一直等下去會把後面所有對話的訊息都卡住。
+    /// How long to keep trying when Slack does respond but keeps saying that it failed (<c>internal_error</c> and the
+    /// like), counted from the first time. Unlike an outage, this message's content may be what makes it fail, and
+    /// waiting forever would hold up the messages of every chat after it.
     /// </summary>
     internal TimeSpan SlackErrorPatience { get; init; } = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// 轉一則。Slack 不通時等到恢復，不放棄：放棄的那則重啟續接也補不回來（續接點是 Slack 上最新那則），而事件在 gateway
-    /// 留好幾天，等得起。後面的事件跟著排隊。
+    /// Relays one message. When Slack is down it waits until it is back, and does not give up: a message given up is
+    /// not made up for after a restart either (relaying resumes from the newest one on Slack), while the gateway keeps
+    /// events for days, so there is time to wait. The events after it queue up.
     /// <list type="bullet">
-    /// <item>限流：照 Retry-After 等到能送（睡眠醒來補的一批訊息很容易撞到每頻道約每秒一則的上限）。</item>
-    /// <item>連不上、逾時、5xx：退避重試，不限次數。</item>
-    /// <item>Slack 回 <c>internal_error</c> 之類：最多連續試 <see cref="SlackErrorPatience"/>；前面斷線等掉的時間不算。</item>
-    /// <item>其他（程式錯誤、看不懂的回應）：重試也不會好，試完 <see cref="RetryDelays"/> 就記 error 放棄這則。</item>
+    /// <item>Rate limited: waits as Retry-After says until it can send (a batch caught up after sleep easily hits the
+    /// limit of about one message per second per channel).</item>
+    /// <item>No connection, a timeout, 5xx: retries with a backoff, without a limit.</item>
+    /// <item>Slack returns <c>internal_error</c> or the like: tries for at most <see cref="SlackErrorPatience"/> in a
+    /// row; time spent waiting out a break before that does not count.</item>
+    /// <item>Anything else (a bug, a response that makes no sense): retrying will not help, so after
+    /// <see cref="RetryDelays"/> it logs an error and gives this message up.</item>
     /// </list>
     /// </summary>
     internal Task RelayWithRetryAsync(MessageDto message, Dictionary<string, string> routes, string? defaultChannel, CancellationToken ct) =>
@@ -132,8 +152,8 @@ public sealed class RelayWorker(
             }
             catch (Exception ex) when (IsOutage(ex) && !ct.IsCancellationRequested)
             {
-                attempt.MaybePosted = true; // 逾時、回應斷掉時可能其實貼成了
-                reported = 0; // 整個不通，就不是這一則的內容造成的：恢復後重新算
+                attempt.MaybePosted = true; // after a timeout or a broken response it may have been posted after all
+                reported = 0; // everything is down, so it is not this message's content: count anew after the recovery
                 delay = OutageDelay(outages++);
                 logger.LogWarning(ex, "Slack is unavailable while relaying {What} (attempt {Attempt}); retrying in {Delay}", what, outages, delay);
             }
@@ -153,13 +173,17 @@ public sealed class RelayWorker(
     }
 
     /// <summary>
-    /// 不是這一則的問題、等一下就會好：連不上（<see cref="HttpRequestException"/>、讀到一半斷線）、逾時、
-    /// resilience 擋下的（逾時、斷路器打開）、5xx。Slack 有回應但說自己出錯的不算（<see cref="SlackTransientException.Reported"/>）。
+    /// Not this message's problem, and it will pass: no connection (<see cref="HttpRequestException"/>, a break while
+    /// reading), a timeout, stopped by resilience (a timeout, an open circuit breaker), 5xx. Slack responding that it
+    /// failed does not count (<see cref="SlackTransientException.Reported"/>).
     /// </summary>
     private static bool IsOutage(Exception ex) =>
         ex is HttpRequestException or IOException or OperationCanceledException or ExecutionRejectedException or SlackTransientException { Reported: false };
 
-    /// <summary>第 <paramref name="failures"/> 次（從 0 起）失敗後等多久：先照 <see cref="RetryDelays"/>，用完從最後一個加倍，到 <see cref="OutageMaxDelay"/> 為止。</summary>
+    /// <summary>
+    /// How long to wait after failure number <paramref name="failures"/> (from 0): first as in
+    /// <see cref="RetryDelays"/>, then doubling from the last one, up to <see cref="OutageMaxDelay"/>.
+    /// </summary>
     internal TimeSpan OutageDelay(int failures)
     {
         if (failures < RetryDelays.Length)
@@ -168,25 +192,39 @@ public sealed class RelayWorker(
         return delay < OutageMaxDelay ? delay : OutageMaxDelay;
     }
 
-    /// <summary>同一筆事件重試之間要記得的事：重試不限次數，已經做過的不能每次都再做一遍。</summary>
+    /// <summary>
+    /// What to remember between retries of the same event: retries have no limit, so what is done already must not be
+    /// done again each time.
+    /// </summary>
     internal sealed class RelayAttempt
     {
-        /// <summary>第一次試的時間：重試時找「其實貼成了」的那則，從這時開始找就夠。</summary>
+        /// <summary>
+        /// When it was first tried: a retry that looks for the message that was posted after all only has to look from
+        /// here on.
+        /// </summary>
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
 
-        /// <summary>上一次失敗時可能其實已經貼成了（逾時、回應斷掉）：再貼之前先看頻道裡有沒有。</summary>
+        /// <summary>
+        /// The last failure may have posted it after all (a timeout, a broken response): look in the channel before
+        /// posting again.
+        /// </summary>
         public bool MaybePosted { get; set; }
 
-        /// <summary>編輯時舊版已經進 thread 留證：原地更新一直失敗時不要每次重試都再留一則。</summary>
+        /// <summary>
+        /// On an edit, the old version is already in the thread: when the update in place keeps failing, do not leave
+        /// another copy on every retry.
+        /// </summary>
         public bool Archived { get; set; }
     }
 
     /// <summary>
-    /// 有人在 Teams 按 / 收回表情：在那則 Slack 訊息的 thread 留一句「*誰* reacted 👀」/「removed」，
-    /// bot 也在原訊息按上同一個 Slack 表情（頻道裡就看得到有人按），最後一個人收回時拿掉。
-    /// 那則沒轉過（或太舊、對應已清掉）就沒地方掛，略過。
-    /// <paramref name="seq"/> 是 gateway 的事件序號：thread 裡已經有同一個序號的留言（relay 重啟後續接重送的）就不再貼；
-    /// 原生表情的按 / 收回本來就冪等，照做。
+    /// Someone added / removed a reaction in Teams: leaves a note in the Slack message's thread, "*who* reacted 👀" /
+    /// "removed", and the bot adds the same Slack emoji to the message itself (so the channel shows that someone
+    /// reacted), removing it when the last person does.
+    /// A message that was never relayed (or is too old, with its link dropped) has no place for it, and is skipped.
+    /// <paramref name="seq"/> is the gateway's event number: when the thread already has a note with it (sent again as
+    /// the relay resumes after a restart), it is not posted again;
+    /// adding / removing the native reaction is idempotent anyway, so that is done as usual.
     /// </summary>
     internal async Task RelayReactionAsync(ReactionDto reaction, long? seq, CancellationToken ct, RelayAttempt? attempt = null)
     {
@@ -196,19 +234,20 @@ public sealed class RelayWorker(
             return;
 
         if (attempt?.MaybePosted == true)
-            _reactionNotes.Remove(ThreadKey(target.Channel, target.Ts)); // 留言可能貼成了：重讀 thread 才知道
+            _reactionNotes.Remove(ThreadKey(target.Channel, target.Ts)); // the note may have been posted after all: only reading the thread again tells
         var notes = seq is null ? null : await ReactionNotesAsync(target.Channel, target.Ts, ct);
         if (notes is null || !notes.Contains(seq.GetValueOrDefault()))
         {
             var who = reaction.UserName ?? SenderName(reaction.UserMri) ?? "Someone";
             var verb = reaction.Added ? "reacted" : "removed";
-            // 貼成了才記：沒貼成的下次重送還會再試
+            // Only remembered once posted: one that was not is tried again the next time it is sent.
             if (await slack.PostReactionNoteAsync(target.Channel, target.Ts,
                     $"*{TeamsText.EscapeMrkdwn(who)}* {verb} {TeamsText.EscapeMrkdwn(TeamsEmoji.Glyph(reaction.Emoji))}", seq, ct))
                 notes?.Add(seq.GetValueOrDefault());
         }
 
-        // 不同 Teams 表情可能對到同一個 Slack 表情（like / yes 都是 👍）：其中一個收回到 0 就會拿掉，可以接受
+        // Different Teams reactions can map to the same Slack emoji (like and yes are both 👍): it is removed when one
+        // of them drops to 0, which is acceptable.
         if (TeamsEmoji.SlackName(reaction.Emoji) is { } name && (reaction.Added || reaction.Count == 0)
             && (target.ByBot || !sends.IsStatusEmoji(name)))
         {
@@ -225,19 +264,21 @@ public sealed class RelayWorker(
 
     private async Task RelayAsync(MessageDto message, Dictionary<string, string> routes, string? defaultChannel, RelayAttempt attempt, CancellationToken ct)
     {
-        RememberSender(message); // 先記：回覆引用自己的訊息時，這一則就查得到
+        RememberSender(message); // remember first: in a reply that quotes your own message, this one is then found already
         var channel = routes.GetValueOrDefault(message.ConversationId) ?? defaultChannel;
         if (channel is null)
-            return; // 沒對應頻道、也沒 default
+            return; // no channel for it, and no default either
 
         var version = message.Version;
 
-        // 這則我們轉過 → 編輯 / 刪除：原地更新，舊版進 thread 留證（不加 (edited)，靠 Slack 原生標記）
+        // We relayed this one before → an edit / deletion: update in place, and keep the old version in the thread (no
+        // "(edited)" is added; Slack marks it itself).
         if (links.Lookup(message.Id) is { } prior)
         {
             if (!IsNewer(message, prior.Version))
             {
-                // 重送（斷線補收等），Slack 上已經是這一版：不要再留證一次。
+                // Sent again (catching up after a break, for example), and Slack already shows this version: do not
+                // keep a copy again.
                 if (!prior.ByBot && sends.Pending(message.ClientMessageId) is { Confirmed: false } unconfirmed)
                     await TryConfirmAsync(unconfirmed, message, ct);
                 return;
@@ -247,7 +288,8 @@ public sealed class RelayWorker(
                 await RelayHumanSendEditAsync(message, prior, version, attempt, ct);
                 return;
             }
-            // bot 轉的那則一定記了版本（新貼的帶 message.Version，重啟回補只認帶版本的 metadata）
+            // What the bot relayed always has a version (a new post has message.Version, and loading back after a
+            // restart only accepts metadata with one).
             var shown = prior.Version!.Value;
             if (!attempt.Archived && attempt.MaybePosted
                 && await slack.ReadArchivedVersionAsync(prior.Channel, prior.Ts, message.Id, (await bot.RequireAsync(ct)).BotId, ct) >= shown)
@@ -256,7 +298,7 @@ public sealed class RelayWorker(
                 await slack.PostArchiveAsync(prior.Channel, prior.Ts, $"{VersionLabel(message.Id, shown)}\n{prior.Text}", prior.Images, message.Id, shown, ct);
             attempt.Archived = true;
             var updated = message.Deleted
-                ? new SlackContent("_(message deleted)_", []) // 誰說的、原本寫什麼，在上面那則 thread 留證裡
+                ? new SlackContent("_(message deleted)_", []) // who said it and what it said are in the thread's copy above
                 : await FormatAsync(message, prior.Channel, ct);
             if (await slack.UpdateMessageAsync(prior.Channel, prior.Ts, updated.Text, message.Id, version, updated.Images, ct, message.ConversationId,
                     await account.IsSelfAsync(message.From, ct)))
@@ -264,13 +306,15 @@ public sealed class RelayWorker(
             return;
         }
 
-        // 從 Slack 發過去的（ADR 0012）：頂層發的那則就代表 Teams 上的這句，不再貼；thread 裡發的照一般訊息貼到頂層
+        // Sent from Slack (ADR 0012): one posted at the top level already stands for this Teams message, so it is not
+        // posted again; one posted in a thread goes to the top level like any other message.
         if (await sends.MatchAsync(message, channel, ct) is { } sent)
         {
             if (!sent.InThread)
             {
                 await sends.ConfirmAsync(sent, message.Id, message.ConversationId, ct);
-                // 重啟後第一個收到的可能是 Teams 上的編輯 / 刪除，不是原本那則
+                // The first thing to arrive after a restart may be an edit / deletion in Teams, not the original
+                // message.
                 if (links.Lookup(message.Id) is { ByBot: false } recovered && IsNewer(message, recovered.Version))
                     await RelayHumanSendEditAsync(message, recovered, version, attempt, ct);
                 return;
@@ -279,7 +323,7 @@ public sealed class RelayWorker(
         }
 
         if (string.IsNullOrEmpty(message.Content) && message.Attachments is not { Count: > 0 })
-            return; // 新訊息但無文字也無附件（純系統事件），不轉
+            return; // a new message with neither text nor attachments (purely a system event) is not relayed
 
         if (attempt.MaybePosted && await FindPostedAsync(channel, message.Id, attempt.StartedAt, ct) is { } posted)
         {
@@ -291,10 +335,13 @@ public sealed class RelayWorker(
         var ts = await slack.PostMessageAsync(channel, content.Text, message.Id, version, content.Images, ct, message.ConversationId,
             await account.IsSelfAsync(message.From, ct));
         if (ts is not null)
-            links.Remember(message.Id, channel, ts, content.Text, version, content.Images, message.ConversationId); // 記住對應，給之後的回覆 / 編輯用
+            links.Remember(message.Id, channel, ts, content.Text, version, content.Images, message.ConversationId); // remember the link, for later replies / edits
     }
 
-    /// <summary>前幾次其實貼成了的那則：頻道裡 <paramref name="since"/> 之後、metadata 是這個 Teams id 的；沒有回 null。</summary>
+    /// <summary>
+    /// The message an earlier try posted after all: in the channel, after <paramref name="since"/>, with this Teams id
+    /// in its metadata; null when there is none.
+    /// </summary>
     private async Task<SlackClient.RelayedMessage?> FindPostedAsync(string channel, string teamsId, DateTimeOffset since, CancellationToken ct)
     {
         var oldest = (since - SendTracker.ClockSkew).ToUnixTimeSeconds();
@@ -305,8 +352,10 @@ public sealed class RelayWorker(
     }
 
     /// <summary>
-    /// 推回來時換成已送出表情，失敗只記 warning、不卡住後面的事件：送到的事已經記在記憶體（發話那邊不會再把它標成失敗），
-    /// 表情沒換成的話之後按 Send 也會先查到它已經送過。被限流就讓整筆等一下重來。
+    /// Switches to the sent emoji when the message is pushed back. A failure is only logged as a warning and does not
+    /// hold up the events after it: that it was delivered is in memory already (the sending side will not mark it as
+    /// failed), and if the emoji was not switched, pressing Send later finds out first that it was sent. When rate
+    /// limited, the whole event is tried again after a wait.
     /// </summary>
     private async Task TryConfirmAsync(PendingSend send, MessageDto message, CancellationToken ct)
     {
@@ -321,10 +370,13 @@ public sealed class RelayWorker(
     }
 
     /// <summary>
-    /// 人在 Slack 頂層發、送到 Teams 的那則（ADR 0012）在 Teams 上被改了：bot 改不了人發的訊息，新版貼在它的 thread。
-    /// 對應表沒記版本（剛送出、或重啟後從表情補回來的）、或上次試的時候可能貼成了，先看 thread 裡貼過哪一版：
-    /// 重啟後 gateway 會重送之前的編輯，不要每次重啟都再貼。
-    /// Slack 上本來就是這個樣子（從 Slack 同步過去的，ADR 0013）也不貼。貼成了才記版本，沒貼成的下次重送還會再試。
+    /// A message a person posted at the top level in Slack and sent to Teams (ADR 0012) was edited in Teams: the bot
+    /// cannot change a person's message, so the new version goes in its thread.
+    /// When the link has no version (just sent, or found again by its emoji after a restart), or the last try may have
+    /// posted it, first look at which version the thread has:
+    /// after a restart the gateway sends earlier edits again, and they must not be posted again on every restart.
+    /// When Slack looks like that already (synced from Slack, ADR 0013) it is not posted either. The version is only
+    /// remembered once posted; one that was not is tried again the next time it is sent.
     /// </summary>
     private async Task RelayHumanSendEditAsync(MessageDto message, MessageLinks.SlackRef prior, long version, RelayAttempt attempt, CancellationToken ct)
     {
@@ -347,9 +399,12 @@ public sealed class RelayWorker(
     }
 
     /// <summary>
-    /// Slack 上那則已經是 Teams 推回來的這個樣子，不用貼 note：刪除時 Slack 上也刪了；編輯時轉成送出用的 HTML 後文字一樣。
-    /// 從 Slack 同步過去的編輯 / 刪除（ADR 0013）推回來就是這樣，relay 重啟後重送也認得出來（不靠記憶體）。
-    /// Slack 上刪了、Teams 上只是改了也不貼：刪掉的訊息底下沒地方貼，那是本人刪的。
+    /// The message on Slack already looks like what Teams pushed back, so no note is needed: for a deletion, it is
+    /// deleted on Slack too; for an edit, its text is the same once turned into the HTML that is sent.
+    /// That is what an edit / deletion synced from Slack (ADR 0013) looks like when it is pushed back, also when it is
+    /// sent again after the relay restarts (it does not rely on memory).
+    /// Deleted on Slack but only edited in Teams gets no note either: there is no place under a deleted message, and
+    /// its author deleted it.
     /// </summary>
     private async Task<bool> SlackAlreadyShowsAsync(MessageDto message, MessageLinks.SlackRef prior, CancellationToken ct)
     {
@@ -361,15 +416,19 @@ public sealed class RelayWorker(
     }
 
     /// <summary>
-    /// 轉過的訊息又來一次時，是真的有新版（編輯 / 刪除）還是重送。
-    /// 對應表沒記版本（從 Slack 發過去、還沒看過 Teams 推回來的版本，見 <see cref="SendTracker"/>）時，只有帶編輯 / 刪除標記才當新版。
+    /// When a relayed message comes again, whether there really is a new version (an edit / deletion) or it was just
+    /// sent again.
+    /// When the link has no version (sent from Slack, and the version Teams pushes back not seen yet, see
+    /// <see cref="SendTracker"/>), only one marked as edited / deleted counts as new.
     /// </summary>
     public static bool IsNewer(MessageDto message, long? shownVersion) =>
         shownVersion is { } shown ? message.Version > shown : message.Edited || message.Deleted;
 
     /// <summary>
-    /// thread 留證的標題：那一版是原文還是編輯、什麼時候寫的。連續編輯時一眼看出新舊。
-    /// 時間用 Slack 的 <c>&lt;!date&gt;</c>，依看的人的時區顯示、精確到秒（同一分鐘內連改也分得出）。
+    /// The title of a version kept in the thread: whether it is the original or an edit, and when it was written, so
+    /// that after several edits it is clear which is newer.
+    /// The time uses Slack's <c>&lt;!date&gt;</c>, shown in the viewer's time zone, to the second (to tell apart edits
+    /// within a minute).
     /// </summary>
     public static string VersionLabel(string messageId, long version)
     {
@@ -378,7 +437,10 @@ public sealed class RelayWorker(
         return $"_{kind}_ · <!date^{version / 1000}^{{date_short_pretty}} {{time_secs}}|{fallback}>";
     }
 
-    /// <summary>加入各頻道並讀近 <paramref name="retentionHours"/> 的歷史，從 metadata 把 Teams id → Slack 訊息 撈回對應表。</summary>
+    /// <summary>
+    /// Joins each channel, reads the last <paramref name="retentionHours"/> of its history, and fills the links back in
+    /// from the metadata: Teams id → Slack message.
+    /// </summary>
     internal async Task WarmupLinksAsync(Dictionary<string, string> routes, string? defaultChannel, int retentionHours, CancellationToken ct)
     {
         var channels = new HashSet<string>(routes.Values);
@@ -393,11 +455,12 @@ public sealed class RelayWorker(
         {
             try
             {
-                await slack.JoinChannelAsync(channel, ct); // 要是成員才讀得到歷史
+                await slack.JoinChannelAsync(channel, ct); // only members can read the history
                 var recent = await slack.ReadRelayedAsync(channel, oldest, botId, ct);
                 foreach (var m in recent)
                     links.Remember(m.TeamsId, channel, m.Ts, m.Text, m.Version, chat: m.Chat);
-                // 近期沒轉過東西：往更早找最新一則當續接點，不然重啟後從「現在」開始，停機期間 gateway 發出的事件就漏了
+                // Nothing relayed recently: look further back for the newest one to resume from. Otherwise a restart
+                // would begin from "now", and the events the gateway published while it was down would be missed.
                 if (recent.Count == 0 && await slack.ReadNewestRelayedAsync(channel, botId, ct) is { } newest)
                     links.Remember(newest.TeamsId, channel, newest.Ts, newest.Text, newest.Version, chat: newest.Chat);
             }
@@ -409,7 +472,9 @@ public sealed class RelayWorker(
         logger.LogInformation("Loaded {Count} message links from Slack (last {Hours}h)", links.Count, retentionHours);
     }
 
-    /// <summary>回補前要先知道自己是哪個 bot：一時查不到就退避重試。</summary>
+    /// <summary>
+    /// Loading back needs to know which bot this is: when that cannot be found for a moment, retry with a backoff.
+    /// </summary>
     private async Task<string?> BotIdForWarmupAsync(CancellationToken ct)
     {
         for (var delay = RetryDelays.FirstOrDefault(TimeSpan.FromSeconds(1)); ; delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, RateLimitFallback.Ticks)))
@@ -440,7 +505,7 @@ public sealed class RelayWorker(
     private void RememberSender(string mri, string name)
     {
         if (_senderNames.Count >= MaxSenderNames && !_senderNames.ContainsKey(mri))
-            _senderNames.Clear(); // 滿了整個清掉：常駐很久也不會一直長，代價只是暫時退回 HTML 裡的名字
+            _senderNames.Clear(); // when full it is cleared completely: it does not keep growing in a long run, and only falls back to the name in the HTML for a while
         _senderNames[mri] = name;
     }
 
@@ -448,7 +513,10 @@ public sealed class RelayWorker(
 
     private static string ThreadKey(string channel, string ts) => $"{channel}/{ts}";
 
-    /// <summary>某則 Slack 訊息 thread 裡已經貼過的表情留言序號；第一次碰到這個 thread 才去 Slack 讀，之後用記憶體裡的。</summary>
+    /// <summary>
+    /// The numbers of the reaction notes already in a Slack message's thread; read from Slack the first time this
+    /// thread comes up, from memory after that.
+    /// </summary>
     private async Task<HashSet<long>> ReactionNotesAsync(string channel, string ts, CancellationToken ct)
     {
         var key = ThreadKey(channel, ts);
@@ -461,17 +529,24 @@ public sealed class RelayWorker(
         return notes;
     }
 
-    /// <summary>SSE 的 <c>id</c>（gateway 事件序號）；沒有或看不懂就 null，表情留言就不去重。</summary>
+    /// <summary>
+    /// The SSE <c>id</c> (the gateway's event number); null when it is missing or cannot be read, and then reaction
+    /// notes are not checked for duplicates.
+    /// </summary>
     private static long? Seq(string? eventId) =>
         long.TryParse(eventId, NumberStyles.None, CultureInfo.InvariantCulture, out var seq) ? seq : null;
 
-    /// <summary>發話者那行 + 內文：內文一律另起一行（單行、多行、回覆看起來都一致）；沒內文（只有圖 / 附件）就只有發話者。</summary>
+    /// <summary>
+    /// The line with the sender + the body: the body always starts on a new line (so one line, several lines and
+    /// replies all look alike); without a body (only images / attachments) there is just the sender.
+    /// </summary>
     internal static string Compose(string header, string body) => body.Length > 0 ? $"{header}\n{body}" : header;
 
     private async Task<SlackContent> FormatAsync(MessageDto message, string channel, CancellationToken ct)
     {
-        // 回覆：被引用的每一則若我們轉過，就在第一行接一個指向它的 permalink（Slack 會 unfurl 成原生引用）、不再畫 blockquote；
-        // 沒轉過的照樣畫成 blockquote。連結用作者名當標籤，不貼裸網址
+        // A reply: for each quoted message we relayed, the first line gets a permalink to it (which Slack unfurls into
+        // a native quote) instead of a blockquote;
+        // one we did not relay is still shown as a blockquote. The link's label is the author's name, not a bare URL.
         var replyLinks = new List<string>();
         var linkedQuotes = new HashSet<string>();
         foreach (var quote in TeamsText.Quotes(message.Content))
@@ -486,12 +561,13 @@ public sealed class RelayWorker(
         }
 
         var body = TeamsText.ToSlack(message.Content, linkedQuotes, SenderName);
-        // 回覆的第一行讀起來是一句話：「*Bob* replied to Alice, Carol」（不加冒號），內容在下一行
+        // A reply's first line reads as a sentence, "*Bob* replied to Alice, Carol" (without a colon), with the content
+        // on the next line.
         var header = replyLinks.Count == 0 ? Header(message) : $"{Name(message)} replied to {string.Join(", ", replyLinks)}";
 
         var text = Compose(header, body).TrimEnd();
 
-        // 圖片（內嵌的 + 附件裡的）貼成 image block；其他附件列成連結
+        // Images (inline + those among the attachments) become image blocks; other attachments are listed as links.
         var attachments = message.Attachments ?? [];
         var imageAttachments = attachments.Where(TeamsText.IsImage).ToList();
         var imageUrls = TeamsText.ImageUrls(message.Content)
@@ -514,7 +590,10 @@ public sealed class RelayWorker(
     private static string FileLink(AttachmentDto file) =>
         file.ShareUrl is null ? TeamsText.EscapeMrkdwn(file.Name) : $"<{file.ShareUrl}|{TeamsText.EscapeMrkdwn(file.Name)}>";
 
-    /// <summary>圖片經 gateway 抓下來、上傳 Slack，回傳 file id 與沒轉成的網址（含超過張數上限的）；同一張圖（編輯時）不重傳。</summary>
+    /// <summary>
+    /// Fetches the images through the gateway and uploads them to Slack; returns the file ids and the URLs that did not
+    /// make it (those past the limit included). The same image is not uploaded again (on an edit).
+    /// </summary>
     private async Task<(IReadOnlyList<string> FileIds, IReadOnlyList<string> Failed)> UploadImagesAsync(IReadOnlyList<string> urls, CancellationToken ct)
     {
         var fileIds = new List<string>();
@@ -542,8 +621,9 @@ public sealed class RelayWorker(
     {
         try
         {
-            // 訊息給的是 Teams 的預覽縮圖，先抓原圖；抓不到或格式 Slack 顯示不了（例如原檔是 webp）才退回預覽圖。
-            // OneDrive 分享連結本來就是原檔，直接抓
+            // The message has Teams' thumbnail, so try the original first; only when it cannot be fetched or Slack
+            // cannot show its format (a webp original, for example) use the thumbnail.
+            // A OneDrive share link is the original already, so it is fetched directly.
             var image = TeamsText.FullSizeImageUrl(url) is { } original ? await FetchImageAsync(original, ct) : null;
             image ??= await FetchImageAsync(url, ct);
             return image is { } found ? await slack.UploadFileAsync(found.Bytes, $"teams-image{found.Extension}", ct) : null;
@@ -555,7 +635,10 @@ public sealed class RelayWorker(
         }
     }
 
-    /// <summary>經 gateway 抓一張圖；抓不到、或不是 Slack image block 能顯示的格式回 null。</summary>
+    /// <summary>
+    /// Fetches an image through the gateway; null when it cannot be fetched, or is not in a format that Slack's image
+    /// block can show.
+    /// </summary>
     private async Task<(byte[] Bytes, string Extension)?> FetchImageAsync(string url, CancellationToken ct)
     {
         if (await media.GetAsync(url, ct) is not { } image)
@@ -566,7 +649,7 @@ public sealed class RelayWorker(
         return null;
     }
 
-    // image block 的 slack_file 只支援 png / jpg / gif
+    // slack_file in an image block only supports png / jpg / gif.
     private static string? ImageExtension(string contentType) => contentType switch
     {
         "image/jpeg" => ".jpg",
@@ -575,6 +658,6 @@ public sealed class RelayWorker(
         _ => null,
     };
 
-    /// <summary>要貼到 Slack 的內容：文字 + 已上傳圖片的 Slack file id。</summary>
+    /// <summary>What to post on Slack: the text + the Slack file ids of the uploaded images.</summary>
     private readonly record struct SlackContent(string Text, IReadOnlyList<string> Images);
 }

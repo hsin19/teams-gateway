@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>container healthcheck 打 /health：正式環境（不是只有 Development）也要有，而且不帶細節。</summary>
+/// <summary>The container healthcheck calls /health: production has to have it too (not only Development), without details.</summary>
 public sealed class HealthTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     [Theory]
@@ -18,7 +18,7 @@ public sealed class HealthTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         Assert.Equal("Healthy", await resp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
-    /// <summary>/version 回 build 時壓進的版本（版本 + 7 碼 commit），正式環境不用 key 也拿得到。</summary>
+    /// <summary>/version returns the version stamped in at build time (version + 7-character commit), in production as well and without a key.</summary>
     [Fact]
     public async Task Version_endpoint_reports_build_version()
     {

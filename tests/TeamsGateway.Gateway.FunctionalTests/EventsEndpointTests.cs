@@ -8,7 +8,7 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>SSE 整條走 HTTP：帶 Last-Event-ID 重連先補收、再接即時。事件用真的 ingest 路徑產生，不碰 Teams。</summary>
+/// <summary>SSE over HTTP: reconnecting with Last-Event-ID replays what was missed, then goes live. Events come from the real ingest path, without touching Teams.</summary>
 public sealed class EventsEndpointTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -47,19 +47,19 @@ public sealed class EventsEndpointTests(GatewayAppFixture fx) : IClassFixture<Ga
         resp.EnsureSuccessStatusCode();
         using var reader = new StreamReader(await resp.Content.ReadAsStreamAsync(timeout.Token));
 
-        // 補收：第一個事件之後的 B、A 的編輯，照序號
+        // Replay: B and the edit of A, which came after the first event, in sequence
         var b = await NextAsync(reader, timeout.Token);
         var edit = await NextAsync(reader, timeout.Token);
         Assert.Equal(($"{prefix}-b", firstSeq + 1), (b.Message.Id, b.Seq));
         Assert.Equal(($"{prefix}-a", firstSeq + 2, "A 改過"), (edit.Message.Id, edit.Seq, edit.Message.Content));
 
-        // 接即時
+        // Then live
         await ingestor.UpsertAsync(Msg("c", 1, "C"), "{}", publish: true, ct);
         var live = await NextAsync(reader, timeout.Token);
         Assert.Equal(($"{prefix}-c", firstSeq + 3), (live.Message.Id, live.Seq));
     }
 
-    // 按表情走 SSE 的 reaction 事件，不是 message
+    // A reaction is a reaction event on SSE, not a message
     [Fact]
     public async Task Reactions_stream_as_reaction_events()
     {
@@ -120,7 +120,7 @@ public sealed class EventsEndpointTests(GatewayAppFixture fx) : IClassFixture<Ga
     [Fact]
     public async Task Revoking_the_key_ends_the_stream()
     {
-        // 長連線只在連上時驗過 key：撤銷後要在下一次心跳斷掉
+        // A long-lived connection is only checked against its key when it connects: after a revocation it has to close at the next heartbeat
         var ct = TestContext.Current.CancellationToken;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -140,8 +140,8 @@ public sealed class EventsEndpointTests(GatewayAppFixture fx) : IClassFixture<Ga
     [Fact]
     public async Task Stopping_the_app_ends_open_streams()
     {
-        // 程式要關時 SSE 要跟著結束：不然 Kestrel 會等這條長連線到 ShutdownTimeout（預設 30 秒），
-        // Aspire 的停止 / rebuild 只等約 10 秒就放棄。真的 Kestrel 才會等進行中的請求（TestServer 不會），所以不共用 fixture
+        // SSE has to end when the program shuts down: otherwise Kestrel waits for the connection until ShutdownTimeout (30 seconds by default),
+        // while Aspire's stop / rebuild gives up after about 10. Only the real Kestrel waits for requests in progress (TestServer doesn't), so the fixture isn't shared
         var ct = TestContext.Current.CancellationToken;
         await using var app = new GatewayAppFixture();
         app.UseKestrel();

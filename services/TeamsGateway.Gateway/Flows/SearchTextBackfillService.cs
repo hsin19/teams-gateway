@@ -5,8 +5,10 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// 替還沒有 <see cref="MessageEvent.SearchText"/> 的訊息（加這個欄位之前存的）補上，啟動後在背景跑一次。
-/// 要解析 HTML，SQL 算不出來，所以不放在 migration 裡。沒補完就重啟，下次接著補。
+/// Fills in <see cref="MessageEvent.SearchText"/> for the messages that have none (stored before the column was added),
+/// once in the background after startup.
+/// It has to parse HTML, which SQL cannot do, so it is not in a migration. If a restart comes before it is done, the
+/// next run continues.
 /// </summary>
 public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext> factory, ILogger<SearchTextBackfillService> logger) : BackgroundService
 {
@@ -27,7 +29,7 @@ public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext
     internal async Task<int> FillAsync(CancellationToken ct, int batch = 200)
     {
         var filled = 0;
-        string? before = null; // 補到哪了：每批都從最新的找起的話，要一路跳過補好的，訊息越多越慢
+        string? before = null; // how far it got: if each batch searched from the newest, it would have to skip all that are done, slower with every message
         while (true)
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -41,7 +43,8 @@ public sealed class SearchTextBackfillService(IDbContextFactory<GatewayDbContext
             foreach (var message in pending)
             {
                 var text = StoredMessages.SearchTextOf(StoredMessages.ToDto(message));
-                // 讀出來之後那則可能剛被編輯、已經寫了新的：只補還是空的
+                // The message may have been edited after it was read, with a new text written already: only fill in one
+                // that is still empty.
                 await db.MessageEvents.Where(m => m.Id == message.Id && m.SearchText == null)
                     .ExecuteUpdateAsync(s => s.SetProperty(m => m.SearchText, text), ct);
             }

@@ -7,20 +7,20 @@ using TeamsGateway.SlackRelay.Gateway;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 送出結果不明時到對話裡找那則（ADR 0012）：只翻到那則 Slack 訊息寫下之前；確定沒有才回 null，
-/// 查不完（游標重複、翻到上限）要丟例外，呼叫端不能當成確定沒送而重送。
+/// When the outcome of a send is unknown, look for the message in the chat (ADR 0012): page back only to before the Slack message was written, and return null only when it is certainly not there.
+/// A search that can't be completed (a repeated cursor, the page limit) has to throw, so the caller can't take it as "certainly not sent" and send again.
 /// </summary>
 public class GatewaySendClientTests
 {
-    // clientMessageId = Slack ts 1729834567.123456；送出不可能早於這個時間減掉時鐘誤差
+    // clientMessageId = Slack ts 1729834567.123456; it can't have been sent earlier than that minus the clock difference
     private const string ClientMessageId = "1729834567123456";
     private static readonly DateTimeOffset? NotBefore = SendTracker.EarliestSend(ClientMessageId);
-    private const long Recent = 1729834600000;  // Slack 訊息之後
-    private const long Older = 1729000000000;   // Slack 訊息之前好幾天
+    private const long Recent = 1729834600000;  // after the Slack message
+    private const long Older = 1729000000000;   // days before the Slack message
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // 第一頁沒有：跟著 nextCursor 翻下一頁找到
+    // Not on the first page: follow nextCursor and find it on the next
     [Fact]
     public async Task Find_sent_follows_cursors_until_the_send_is_found()
     {
@@ -34,7 +34,7 @@ public class GatewaySendClientTests
         Assert.Contains("cursor=https%3A%2F%2Fteams.microsoft.com%2Fpage%3Ftoken%3Da%252Bb", gateway.Requests[1]);
     }
 
-    // 翻到比 Slack 訊息還舊的就停：再往前不可能有，長年的對話不用整段翻完
+    // Stop at messages older than the Slack message: it can't be further back, so a chat that goes back years needn't be paged through
     [Fact]
     public async Task Find_sent_stops_once_a_page_reaches_before_the_slack_message()
     {
@@ -46,10 +46,10 @@ public class GatewaySendClientTests
         Assert.Single(gateway.Requests);
     }
 
-    // Teams 的時鐘可能比 Slack 慢：比 Slack 訊息早、但還在時鐘誤差內的不能當停止點，送出的那則可能在下一頁
+    // Teams' clock may be behind Slack's: a message before the Slack one but within the clock difference is no stopping point, since the one sent may be on the next page
     [Theory]
-    [InlineData(1729834567000 - 4 * 60 * 1000)]   // 誤差範圍內
-    [InlineData(1729834567000 - 5 * 60 * 1000)]   // 剛好在停止點上：不算比它早
+    [InlineData(1729834567000 - 4 * 60 * 1000)]   // within the difference
+    [InlineData(1729834567000 - 5 * 60 * 1000)]   // exactly at the stopping point: doesn't count as before it
     public async Task Find_sent_keeps_paging_within_the_clock_skew_margin(long version)
     {
         var gateway = new PagedGateway(Page([Message("m1", version)], "c1"), Page([Message("teams-id", version, ClientMessageId)]));
@@ -58,7 +58,7 @@ public class GatewaySendClientTests
         Assert.Equal(2, gateway.Requests.Count);
     }
 
-    // 版本不明（0）的訊息不能當停止點：當成很舊會提早停，說「確定沒有」
+    // A message of unknown version (0) is no stopping point: taken as very old, it would stop too early and say "certainly not there"
     [Fact]
     public async Task Find_sent_ignores_messages_without_a_version_for_the_cutoff()
     {
@@ -67,7 +67,7 @@ public class GatewaySendClientTests
         Assert.Equal("teams-id", (await Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct))?.Id);
     }
 
-    // 空頁就是對話開頭（跟 gateway 自己翻頁的規則一樣），就算還帶著游標
+    // An empty page is the start of the chat (the same rule as the gateway's own paging), even if it still has a cursor
     [Fact]
     public async Task Find_sent_stops_on_an_empty_page()
     {
@@ -77,7 +77,7 @@ public class GatewaySendClientTests
         Assert.Single(gateway.Requests);
     }
 
-    // 游標重複：查不完，不能說確定沒有
+    // A repeated cursor: the search can't be completed, so don't say it is certainly not there
     [Fact]
     public async Task Find_sent_rejects_a_repeated_cursor_instead_of_claiming_the_send_is_missing()
     {
@@ -86,7 +86,7 @@ public class GatewaySendClientTests
         await Assert.ThrowsAsync<InvalidDataException>(() => Client(gateway).FindSentAsync("chat", ClientMessageId, NotBefore, Ct));
     }
 
-    // 翻到上限還沒到 Slack 訊息寫下的時間：一樣是查不完
+    // The page limit comes before the time the Slack message was written: that is an incomplete search too
     [Fact]
     public async Task Find_sent_gives_up_at_the_page_cap_without_claiming_the_send_is_missing()
     {
@@ -105,7 +105,7 @@ public class GatewaySendClientTests
     private static string Page(string[] messages, string? cursor = null) =>
         $$"""{"messages":[{{string.Join(",", messages)}}],"nextCursor":{{(cursor is null ? "null" : $"\"{cursor}\"")}}}""";
 
-    /// <summary>依請求順序回第 n 頁；頁數不夠時重複最後一頁。</summary>
+    /// <summary>Returns page n for the nth request; repeats the last page when they run out.</summary>
     private sealed class PagedGateway(Func<int, string> page) : HttpMessageHandler
     {
         public PagedGateway(params string[] pages) : this(i => pages[Math.Min(i, pages.Length - 1)])

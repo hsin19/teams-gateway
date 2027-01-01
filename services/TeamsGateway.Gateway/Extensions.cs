@@ -11,8 +11,10 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway;
 
 /// <summary>
-/// 把所有服務註冊與端點對應收在一處，讓 Program.cs 保持極薄（eShop 的 AddApplicationServices pattern）。
-/// 每個資料夾自己的註冊在它的 <c>*Extensions.cs</c>；這裡只放跨資料夾的設定，其餘就是把它們串起來。
+/// Puts all service registration and endpoint mapping in one place, to keep Program.cs very thin (eShop's
+/// AddApplicationServices pattern).
+/// Each folder's own registration is in its <c>*Extensions.cs</c>; here are only the settings that cross folders, and
+/// the calls that join them.
 /// </summary>
 public static class Extensions
 {
@@ -20,13 +22,15 @@ public static class Extensions
     {
         builder.Services.AddOptions<GatewayOptions>().BindConfiguration("Gateway");
 
-        // minimal API 的 request / response JSON 走 source-gen：wire DTO（Contracts）+ gateway 自己的型別
+        // The minimal API's request / response JSON uses source-gen: the wire DTOs (Contracts) + the gateway's own
+        // types.
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ContractsJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(1, GatewayJsonContext.Default);
         });
-        // TypedResults.Problem 的 ProblemDetails：AddProblemDetails 才會把框架自己的 source-gen context 串進上面那條鏈
+        // For TypedResults.Problem's ProblemDetails: only AddProblemDetails adds the framework's own source-gen context
+        // to the chain above.
         builder.Services.AddProblemDetails();
 
         builder.AddGatewayDatabase();

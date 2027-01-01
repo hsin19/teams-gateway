@@ -4,17 +4,19 @@ using System.Net.Sockets;
 namespace TeamsGateway.Gateway.Events;
 
 /// <summary>
-/// webhook 的目標網址是 API key 持有者自己填的，gateway 會照著 POST 訊息內容：不設限就能拿 gateway 當跳板打內網、
-/// 本機服務或雲端 metadata（169.254.169.254）。檢查做在「真的要連線」那一刻、對解析出來的 IP 做，
-/// 所以 DNS rebinding（登記時解析到外網、送的時候換成內網）也擋得住。
+/// A webhook's target URL is whatever the holder of an API key entered, and the gateway POSTs messages to it: without
+/// limits, the gateway could be used to reach the internal network, services on its own machine, or cloud metadata
+/// (169.254.169.254). The check happens at the moment of connecting, on the resolved IP, so it also stops DNS rebinding
+/// (resolving to a public address when registered and to an internal one when sending).
 /// </summary>
 public static class WebhookTargetGuard
 {
     public static bool IsAllowedScheme(Uri uri) => uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp;
 
     /// <summary>
-    /// link-local（含雲端 metadata）、未指定位址、multicast / 保留段一律不行；
-    /// loopback 與私有網段（10/8、172.16/12、192.168/16、100.64/10、IPv6 ULA）要 <paramref name="allowPrivate"/> 才行。
+    /// Link-local (cloud metadata included), unspecified addresses and multicast / reserved ranges are never allowed;
+    /// loopback and private networks (10/8, 172.16/12, 192.168/16, 100.64/10, IPv6 ULA) only with
+    /// <paramref name="allowPrivate"/>.
     /// </summary>
     public static bool IsAllowedAddress(IPAddress address, bool allowPrivate)
     {
@@ -42,7 +44,10 @@ public static class WebhookTargetGuard
         return true;
     }
 
-    /// <summary>webhook HttpClient 的 ConnectCallback：解析 DNS、濾掉不允許的位址，連剩下的；全被濾掉就拒絕。</summary>
+    /// <summary>
+    /// The webhook HttpClient's ConnectCallback: resolves the DNS name, drops the addresses that are not allowed, and
+    /// connects to the rest; refuses when none is left.
+    /// </summary>
     public static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, bool allowPrivate, CancellationToken ct)
     {
         var host = context.DnsEndPoint.Host;

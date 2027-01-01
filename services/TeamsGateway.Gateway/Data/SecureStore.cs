@@ -3,7 +3,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TeamsGateway.Gateway.Data;
 
-/// <summary>把機敏字串（登入 cookie 等）用 DataProtection 加密後存進 <see cref="SecureValue"/>。</summary>
+/// <summary>
+/// Encrypts sensitive strings (such as the login cookies) with DataProtection and stores them in
+/// <see cref="SecureValue"/>.
+/// </summary>
 public sealed class SecureStore(IDbContextFactory<GatewayDbContext> factory, IDataProtectionProvider dp)
 {
     private readonly IDataProtector _protector = dp.CreateProtector("teams-gateway.secure-values");

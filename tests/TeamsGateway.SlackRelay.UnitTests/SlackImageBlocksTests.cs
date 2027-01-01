@@ -20,7 +20,7 @@ public class SlackImageBlocksTests
         Assert.Equal(["F1", "F2"], blocks.Skip(1).Select(b => b.GetProperty("slack_file").GetProperty("id").GetString()));
     }
 
-    // section 文字上限 3000 字，超過要切成多塊，內容不能少
+    // A section's text is limited to 3000 characters: longer text is split over several blocks, without losing any
     [Fact]
     public void Long_text_splits_into_sections_within_limit()
     {

@@ -5,7 +5,7 @@ namespace TeamsGateway.Gateway.ApiDocs;
 
 public static class ApiDocsExtensions
 {
-    /// <summary>內建 OpenAPI + Scalar UI（/scalar）。</summary>
+    /// <summary>The built-in OpenAPI + Scalar UI (/scalar).</summary>
     public static void AddGatewayApiDocs(this IHostApplicationBuilder builder)
     {
         builder.Services.AddOpenApi(options =>
@@ -40,7 +40,8 @@ public static class ApiDocsExtensions
                     Description = "Token for the admin endpoints",
                 };
 
-                // 每個端點依路徑套對應 auth，Scalar 的 try-it 就會帶，不用手動貼 header
+                // Each endpoint gets the auth for its path, so Scalar's try-it sends it without pasting headers by
+                // hand.
                 var apiKey = new OpenApiSecuritySchemeReference("ApiKey", document);
                 var adminToken = new OpenApiSecuritySchemeReference("AdminToken", document);
                 foreach (var (path, item) in document.Paths)
@@ -58,12 +59,14 @@ public static class ApiDocsExtensions
 
     public static void MapGatewayApiDocs(this WebApplication app)
     {
-        // 根目錄轉到 API doc，Aspire dashboard 上 gateway 的連結點進去就是文件；liveness 用 /alive、/health
+        // The root redirects to the API docs, so the gateway's link on the Aspire dashboard opens them; liveness uses
+        // /alive and /health.
         app.MapGet("/", () => TypedResults.Redirect("/scalar"))
             .ExcludeFromDescription()
             .WithPublicDocsCache();
 
-        // API doc：/openapi/v1.json + Scalar UI /scalar（借 eShop：關掉預設字型下載，不打外部）
+        // The API docs: /openapi/v1.json + the Scalar UI at /scalar (from eShop: no default font download, so nothing
+        // is fetched from outside).
         app.MapOpenApi().WithPublicDocsCache();
         app.MapScalarApiReference(options => options.DefaultFonts = false).WithPublicDocsCache();
     }

@@ -1,12 +1,12 @@
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// 啟動失敗時 entry point 要回非 0 的 exit code，不能讓例外跑出 Main：在 container 裡 dotnet 是 PID 1，
-/// 例外跑出 Main 後 runtime 會 abort()，kernel 不送 SIGABRT 給 PID 1，process 會卡住不結束（ADR 0010）。
+/// When startup fails, the entry point has to return a non-zero exit code and not let the exception out of Main: in a container dotnet is PID 1,
+/// the runtime calls abort() once an exception leaves Main, the kernel doesn't deliver SIGABRT to PID 1, and the process hangs (ADR 0010).
 /// </summary>
 public sealed class StartupFailureTests
 {
-    // SQLite 檔所在的目錄不存在，跟部署時 /data 寫不進去一樣，啟動時套 migration 就失敗
+    // The SQLite file's folder doesn't exist, as when /data isn't writable in a deployment, so applying migrations at startup fails
     [Fact]
     public void Entry_point_returns_nonzero_when_the_database_cannot_be_opened()
     {

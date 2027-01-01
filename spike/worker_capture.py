@@ -2,11 +2,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：連 Worker 一起錄（網頁版的訊息功能跑在 Web Worker，只錄主頁面看不到 chatsvc 的請求）。
+"""Spike: records Workers too (the web client's messaging runs in a Web Worker, so recording just the main page
+shows no chatsvc requests).
 
-錄 chatsvc / endpoints / subscriptions / trouter 相關的請求與 WebSocket frame；中途往測試群組發一則訊息。
+Records the requests and WebSocket frames for chatsvc / endpoints / subscriptions / trouter, and sends a message
+to the test group partway through.
 
-    uv run worker_capture.py [秒數]
+    uv run worker_capture.py [seconds]
 """
 
 import asyncio
@@ -47,7 +49,7 @@ async def main(seconds: int) -> None:
         while (elapsed := loop.time() - start) < seconds:
             if not sent and elapsed > 45:
                 sent = True
-                print(f"[{elapsed:5.1f}s] === 往測試群組發訊息 ===")
+                print(f"[{elapsed:5.1f}s] === sending a message to the test group ===")
                 subprocess.run(
                     [sys.executable, "send.py", "worker capture 推播測試"], cwd=LOCAL.parent, capture_output=True
                 )

@@ -5,12 +5,12 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>送到 Teams 之後在 Slack 上改、刪（ADR 0013）：問過才同步，Update / Delete / Keep。</summary>
+/// <summary>Edited or deleted in Slack after it was sent to Teams (ADR 0013): only synced after asking, with Update / Delete / Keep.</summary>
 public partial class SlackSenderTests
 {
     private const string SentReaction = """[{"name":"outbox_tray","users":["UBOT"],"count":1}]""";
 
-    // 送出後在 Slack 上改了：不自動同步，只問本人要不要也改 Teams 上那則
+    // Edited in Slack after sending: not synced automatically, only the author is asked whether to change the one in Teams too
     [Fact]
     public async Task Edit_of_a_sent_message_offers_to_update_teams()
     {
@@ -28,7 +28,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "PUT");
     }
 
-    // 還沒按 Send 就改了：按 Send 時本來就讀最新的，不用問
+    // Edited before Send was pressed: Send reads the newest version anyway, so don't ask
     [Fact]
     public async Task Edit_of_a_message_not_yet_sent_is_ignored()
     {
@@ -39,7 +39,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postEphemeral");
     }
 
-    // 沒有 edited 的 message_changed 是 Slack 自己補的（連結預覽之類），內容沒變；不在白名單的人改的也不管
+    // A message_changed without edited was added by Slack itself (a link preview, say) and the content is the same; edits by someone not on the allowlist are ignored too
     [Theory]
     [InlineData(false, "UME")]
     [InlineData(true, "UOTHER")]
@@ -53,7 +53,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method is "chat.postEphemeral" or "conversations.history");
     }
 
-    // 按 Update：重讀那則、整則換掉 Teams 上那則（用 clientMessageId 找到它）
+    // Update: reads the message again and replaces the whole one in Teams (found by its clientMessageId)
     [Fact]
     public async Task Update_replaces_the_message_in_teams()
     {
@@ -70,7 +70,7 @@ public partial class SlackSenderTests
         Assert.Contains("Updated in Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 頂層發的那則改過去之後 Teams 會推回來：Slack 上本來就是這個樣子，不再貼「Edited in Teams」
+    // After the edit of a top-level message goes through, Teams pushes it back: Slack already looks like that, so "Edited in Teams" isn't posted
     [Fact]
     public async Task Update_from_slack_is_not_echoed_back_as_a_teams_edit()
     {
@@ -85,7 +85,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 引用看 Teams 上那則現在引用誰，不從 Slack 的 thread 上層推（上層可能已經刪了）：Teams 的編輯整則換掉，不再帶就變成普通訊息
+    // The quote is whatever the message in Teams quotes now, not worked out from the parent of the Slack thread (which may be deleted): an edit in Teams replaces the whole message, and without the quote it would become an ordinary one
     [Fact]
     public async Task Update_keeps_the_quote_the_teams_message_has()
     {
@@ -99,7 +99,7 @@ public partial class SlackSenderTests
         Assert.Equal("1793210000000", JsonDocument.Parse(put.Body).RootElement.GetProperty("replyToId").GetString());
     }
 
-    // Teams 上已經刪了（409）：重試也沒用，直接說明
+    // Already deleted in Teams (409): retrying won't help, so just say so
     [Fact]
     public async Task Update_of_a_message_deleted_in_teams_says_so()
     {
@@ -112,7 +112,7 @@ public partial class SlackSenderTests
         Assert.Contains("deleted in Teams", Responses(s)[^1].GetProperty("text").GetString());
     }
 
-    // 連不上、5xx：改是重送安全的，給 Retry（還是 Update）
+    // Can't be reached, 5xx: an edit is safe to send again, so offer Retry (which is still Update)
     [Fact]
     public async Task Update_failure_offers_a_retry()
     {
@@ -126,7 +126,7 @@ public partial class SlackSenderTests
         Assert.Equal("update", last.GetProperty("blocks")[1].GetProperty("elements")[0].GetProperty("action_id").GetString());
     }
 
-    // 不是 gateway 回的「沒有這則」的 404（例如路徑打錯）、或請求被拒（400）：不是「Teams 上沒有了」，重試也沒用
+    // A 404 that isn't the gateway's "no such message" (a wrong path, say), or a refused request (400): that isn't "gone from Teams", and retrying won't help
     [Theory]
     [InlineData(HttpStatusCode.NotFound, "")]
     [InlineData(HttpStatusCode.BadRequest, """{"error":"replyToId must be a message in this chat that the gateway has received"}""")]
@@ -143,7 +143,7 @@ public partial class SlackSenderTests
         Assert.False(last.TryGetProperty("blocks", out _));
     }
 
-    // 送出後在 Slack 上刪了：問要不要也刪 Teams 上那則
+    // Deleted in Slack after sending: ask whether to delete the one in Teams too
     [Fact]
     public async Task Delete_of_a_sent_message_offers_to_delete_in_teams()
     {
@@ -160,7 +160,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Gateway.Requests, r => r.Method == "DELETE");
     }
 
-    // 有回覆的頂層訊息被刪：Slack 送 message_changed、新版是 tombstone，一樣當成刪除；之後那則 thread 有動靜再送的（舊版也是 tombstone）不再問
+    // A top-level message with replies is deleted: Slack sends message_changed with a tombstone as the new version, which counts as a deletion too; what it sends on later activity in that thread (with a tombstone as the old version as well) isn't asked about again
     [Fact]
     public async Task Deleted_thread_parent_counts_as_a_delete_once()
     {
@@ -177,7 +177,7 @@ public partial class SlackSenderTests
         Assert.Equal(["delete", "cancel"], ActionIds(ephemeral));
     }
 
-    // 刪除事件沒附表情時：開頭是 @bot 的到 Teams 查一次，送過才問
+    // The deletion event has no reactions: for one that starts with @bot, look in Teams once, and ask only if it was sent
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -192,7 +192,7 @@ public partial class SlackSenderTests
         Assert.Equal(inTeams ? 1 : 0, s.Slack.Requests.Count(r => r.Method == "chat.postEphemeral"));
     }
 
-    // thread 裡發的那則被刪：確認也貼在那個 thread
+    // One sent in a thread is deleted: the confirmation goes in that thread too
     [Fact]
     public async Task Deleted_thread_send_is_asked_about_in_its_thread()
     {
@@ -206,7 +206,7 @@ public partial class SlackSenderTests
         Assert.Equal(ThreadTs, ephemeral.GetProperty("thread_ts").GetString());
     }
 
-    // 按 Delete：刪 Teams 上那則；推回來的刪除不再貼「Deleted in Teams」（Slack 上那則也刪了）
+    // Delete: deletes the one in Teams; the deletion that is pushed back doesn't post "Deleted in Teams" (the one in Slack is deleted as well)
     [Fact]
     public async Task Delete_removes_the_message_from_teams()
     {
@@ -227,7 +227,7 @@ public partial class SlackSenderTests
         Assert.DoesNotContain(s.Slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // Teams 上已經沒有了：沒事可做
+    // Already gone from Teams: nothing to do
     [Fact]
     public async Task Delete_of_a_message_missing_from_teams_says_so()
     {
@@ -252,13 +252,13 @@ public partial class SlackSenderTests
     private static string[] ActionIds(JsonElement ephemeral) =>
         ephemeral.GetProperty("blocks")[1].GetProperty("elements").EnumerateArray().Select(e => e.GetProperty("action_id").GetString()!).ToArray();
 
-    /// <summary>gateway 讀回來的一頁：從 Slack 發過去的那則（Teams id 與 clientMessageId 對得上），內容是 <paramref name="contentJson"/>（已跳脫成 JSON 字串內容）。</summary>
+    /// <summary>A page read back from the gateway: the message sent from Slack (its Teams id and clientMessageId match) with <paramref name="contentJson"/> as its content (already escaped for a JSON string).</summary>
     private static string Page(string contentJson) => $$"""
         {"messages":[{"id":"{{TeamsId}}","conversationId":"{{Chat}}","from":"8:me","fromName":"Me","type":"RichText/Html","content":"{{contentJson}}",
           "sequenceId":1,"time":"2026-10-29T00:00:00Z","version":{{TeamsId}},"clientMessageId":"{{ClientMessageId}}"}]}
         """;
 
-    /// <summary>改 / 刪之後 Teams 推回來的那則。</summary>
+    /// <summary>The message Teams pushes back after an edit / deletion.</summary>
     private static TeamsGateway.Contracts.MessageDto Pushed(string? content, bool deleted = false) =>
         new(TeamsId, Chat, "8:me", "Me", "RichText/Html", content, 1, DateTimeOffset.FromUnixTimeSeconds(1729834567 + 30),
             1793220599999, Edited: !deleted, Deleted: deleted, ClientMessageId: ClientMessageId);

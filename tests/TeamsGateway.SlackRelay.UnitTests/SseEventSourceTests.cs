@@ -7,10 +7,10 @@ using TeamsGateway.SlackRelay.Gateway;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>SSE source（ADR 0006）：游標、續接、重連都在這裡，worker 拿到的是一條不會斷的串流。</summary>
+/// <summary>SSE source (ADR 0006): the cursor, resuming and reconnecting all live here, and the worker gets a stream that never breaks.</summary>
 public class SseEventSourceTests
 {
-    // 剛啟動沒有序號：從呼叫端給的那則之後續接
+    // Just started, without a sequence number: resume after the message the caller gives
     [Fact]
     public async Task First_connect_resumes_after_the_given_message()
     {
@@ -26,7 +26,7 @@ public class SseEventSourceTests
         Assert.Equal("19:x@thread.v2", first.Chats);
     }
 
-    // 斷線重連帶的是「處理完的最後一筆」：呼叫端來拿下一筆時，上一筆才算處理完
+    // A reconnect gives the last event that was fully handled: the previous one only counts as handled when the caller comes for the next
     [Fact]
     public async Task Reconnects_with_the_last_processed_event_id()
     {
@@ -44,7 +44,7 @@ public class SseEventSourceTests
         Assert.Equal(["5", "6", "7"], ids);
         var reconnect = gateway.Requests[1];
         Assert.Equal("6", reconnect.LastEventId);
-        Assert.Null(reconnect.AfterMessage); // 有序號就不再用 afterMessage
+        Assert.Null(reconnect.AfterMessage); // with a sequence number, afterMessage is no longer used
     }
 
     private static SseEventSource Source(ScriptedGateway gateway) =>
@@ -57,7 +57,7 @@ public class SseEventSourceTests
     private static string Event(string id, string messageId) =>
         $"id: {id}\nevent: message\ndata: {{\"id\":\"{messageId}\",\"conversationId\":\"19:x@thread.v2\",\"sequenceId\":1,\"time\":\"2026-10-21T00:00:00+00:00\"}}\n\n";
 
-    /// <summary>假的 gateway：第 n 次連線回第 n 段 body，然後關掉連線；記下每次帶的續接參數。</summary>
+    /// <summary>Fake gateway: the nth connection gets the nth body and is then closed; records the resume parameters of each.</summary>
     private sealed class ScriptedGateway(params string[] bodies) : HttpMessageHandler
     {
         public List<(string? LastEventId, string? AfterMessage, string? Chats)> Requests { get; } = [];

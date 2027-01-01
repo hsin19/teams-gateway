@@ -7,12 +7,17 @@ using TeamsGateway.Contracts;
 
 namespace TeamsGateway.Gateway.Teams;
 
-/// <summary>Trouter 推給 gateway 的一則訊息：新的或編輯，什麼類型都有（<see cref="MessageTypes"/>），要不要收由處理的那邊決定。</summary>
+/// <summary>
+/// A message Trouter pushed to the gateway: new or edited, of any type (<see cref="MessageTypes"/>). Whether to take it
+/// is up to whoever handles it.
+/// </summary>
 public sealed record IncomingMessage(MessageDto Message, string? ThreadTopic, string RawJson);
 
 /// <summary>
-/// 不透過瀏覽器，自己連 Trouter WebSocket、註冊推播、收新訊息。對照 spike/FINDINGS.md「即時事件」與 spike/trouter_client.py。
-/// 一次 <see cref="RunAsync"/> 跑一條連線直到斷掉或取消；重連由 TrouterBackgroundService 負責。
+/// Connects to the Trouter WebSocket itself, without a browser, registers for pushes and receives new messages. See
+/// spike/FINDINGS.md, "Real-time events", and spike/trouter_client.py.
+/// One <see cref="RunAsync"/> runs one connection until it breaks or is canceled; reconnecting is up to
+/// TrouterBackgroundService.
 /// </summary>
 public sealed class TrouterClient(
     SkypeTokenProvider tokens,
@@ -24,7 +29,8 @@ public sealed class TrouterClient(
     internal static readonly string ClientInfo = JsonSerializer.Serialize(
         new TrouterClientInfo("2026.39.01.1", "TeamsCDL", "", TeamsAuthConstants.ClientVersion), TeamsJsonContext.Default.TrouterClientInfo);
 
-    // 過期沒續約 Teams 就不再推，而連線本身還活著，keepalive 抓不到
+    // Once it expires without a renewal, Teams stops pushing while the connection itself is still alive, which
+    // keepalive cannot notice.
     private static readonly TimeSpan RegistrationTtl = TimeSpan.FromHours(1);
     private static readonly TimeSpan RenewInterval = RegistrationTtl * 2 / 3;
 
@@ -41,8 +47,9 @@ public sealed class TrouterClient(
                     $"&cor_id={Guid.NewGuid()}&con_num={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_0";
 
         using var ws = new ClientWebSocket();
-        // 偵測 half-open 死連線：定期送 WS ping，對方沒回 pong 就 abort，ReceiveAsync 會丟例外 → 觸發重連。
-        // 少了這個，TCP 靜默斷線時 ReceiveAsync 會永遠卡住、收不到也不重連。
+        // Notices half-open, dead connections: sends a WS ping regularly, and aborts when no pong comes back, so
+        // ReceiveAsync throws → reconnects.
+        // Without this, when TCP breaks silently, ReceiveAsync would hang forever, neither receiving nor reconnecting.
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
         ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
         await ws.ConnectAsync(new Uri(TrouterUrl + query), ct);
@@ -63,7 +70,10 @@ public sealed class TrouterClient(
         }
     }
 
-    /// <summary>到期前定期續約推播註冊；續約失敗就 abort 連線，讓背景服務重連（重連會重新註冊）。</summary>
+    /// <summary>
+    /// Renews the push registration regularly before it expires. When that fails it aborts the connection, so the
+    /// background service reconnects (which registers again).
+    /// </summary>
     private async Task RenewRegistrationLoopAsync(ClientWebSocket ws, string epid, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -78,7 +88,7 @@ public sealed class TrouterClient(
             }
 
             if (_surl is not { } surl)
-                continue; // 還沒收到 trouter.connected
+                continue; // trouter.connected has not arrived yet
 
             try
             {
@@ -123,7 +133,8 @@ public sealed class TrouterClient(
     }
 
     /// <summary>
-    /// 收完一則完整的 WebSocket 訊息（可能分好幾段）再一次做 UTF-8 解碼；對方關閉回 null。
+    /// Receives one whole WebSocket message (possibly in several fragments) before decoding it as UTF-8 at once;
+    /// returns null when the other side closes.
     /// </summary>
     internal static async Task<string?> ReceiveTextAsync(WebSocket ws, byte[] buffer, ArrayBufferWriter<byte> message, CancellationToken ct)
     {
@@ -239,9 +250,10 @@ public sealed class TrouterClient(
     }
 
     /// <summary>
-    /// 跟網頁版 worker 一樣註冊兩筆：一般的 <c>TeamsCDLWebWorker_2.7</c>，再加 GoldenGate 雙重註冊
-    /// （<c>_2.3</c>、registrationId 加 <c>_GG</c>、productContext 空、path 無結尾斜線）。
-    /// 回傳兩筆中較差的 HTTP 狀態（都 2xx 才算成功）。
+    /// Registers twice, as the web version's worker does: the ordinary <c>TeamsCDLWebWorker_2.7</c>, and GoldenGate's
+    /// double registration (<c>_2.3</c>, a registrationId ending in <c>_GG</c>, an empty productContext, a path without
+    /// a trailing slash).
+    /// Returns the worse HTTP status of the two (it only succeeded when both are 2xx).
     /// </summary>
     internal async Task<int> RegisterAsync(string skypeToken, string epid, string surl, CancellationToken ct)
     {

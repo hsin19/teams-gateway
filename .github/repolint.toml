@@ -1,3 +1,1 @@
 extend = "hsin19"
-# The documents are in English; until the comments are too.
-ignore = ["non-english-text"]

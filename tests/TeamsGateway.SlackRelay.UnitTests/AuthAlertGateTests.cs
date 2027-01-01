@@ -5,7 +5,7 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 
 public class AuthAlertGateTests
 {
-    // 門檻 2：連續兩次 failed 才放行
+    // Threshold 2: lets an alert through only after two failures in a row
     private static AuthAlertGate Gate() => new(failuresBeforeAlert: 2);
 
     [Fact]
@@ -20,10 +20,10 @@ public class AuthAlertGateTests
     public void Alerts_once_on_ok_to_failed_transition()
     {
         var gate = Gate();
-        Assert.False(gate.Observe(true));   // 正常
-        Assert.False(gate.Observe(false));  // 第 1 次失效，未達門檻
-        Assert.True(gate.Observe(false));   // 第 2 次失效 → 發
-        Assert.False(gate.Observe(false));  // 持續失效，不再發
+        Assert.False(gate.Observe(true));   // healthy
+        Assert.False(gate.Observe(false));  // 1st failure, below the threshold
+        Assert.True(gate.Observe(false));   // 2nd failure → alert
+        Assert.False(gate.Observe(false));  // still failing, no further alert
         Assert.False(gate.Observe(false));
     }
 
@@ -41,8 +41,8 @@ public class AuthAlertGateTests
     {
         var gate = Gate();
         gate.Observe(true);
-        Assert.False(gate.Observe(false)); // 只掉一次
-        Assert.False(gate.Observe(true));  // 又好了
+        Assert.False(gate.Observe(false)); // only dropped once
+        Assert.False(gate.Observe(true));  // healthy again
     }
 
     [Fact]
@@ -51,10 +51,10 @@ public class AuthAlertGateTests
         var gate = Gate();
         gate.Observe(true);
         gate.Observe(false);
-        Assert.True(gate.Observe(false));  // 第一次中斷
-        gate.Observe(true);                // 恢復
+        Assert.True(gate.Observe(false));  // first interruption
+        gate.Observe(true);                // recovered
         gate.Observe(false);
-        Assert.True(gate.Observe(false));  // 第二次中斷，會再發
+        Assert.True(gate.Observe(false));  // second interruption, alerts again
     }
 
     [Fact]
@@ -62,9 +62,9 @@ public class AuthAlertGateTests
     {
         var gate = Gate();
         gate.Observe(true);
-        Assert.False(gate.Observe(null));   // 未知
-        Assert.False(gate.Observe(false));  // 第 1 次失效
-        Assert.False(gate.Observe(null));   // 未知不累計
-        Assert.True(gate.Observe(false));   // 第 2 次失效 → 發
+        Assert.False(gate.Observe(null));   // unknown
+        Assert.False(gate.Observe(false));  // 1st failure
+        Assert.False(gate.Observe(null));   // unknown doesn't count
+        Assert.True(gate.Observe(false));   // 2nd failure → alert
     }
 }

@@ -1,10 +1,13 @@
 namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
-/// gateway 綁的 Teams 帳號是誰（<c>/v1/status</c> 的 <c>accountMri</c>），查到就記住。
-/// 經這個帳號發的訊息（從 Slack、別的 API key、MCP 發的）推回來轉貼時，metadata 標 <c>from_self</c>：
-/// 讀頻道的 agent 靠它認出是自己這邊送出去的話，不當成對方新說的。
-/// 查不到（gateway 還沒換到 token、連不上）就先當不是，下一則再查：標漏只是少一個提示，不影響轉貼。
+/// Which Teams account the gateway is linked to (<c>accountMri</c> in <c>/v1/status</c>), remembered once found.
+/// When a message sent by this account (from Slack, another API key, or MCP) is pushed back and relayed, its metadata
+/// is marked <c>from_self</c>:
+/// an agent reading the channel uses it to tell that our own side sent it, rather than take it for something new from
+/// the others.
+/// When it cannot be found (the gateway has no token yet, or cannot be reached) it counts as not ours for now, and is
+/// looked up again with the next message: a missing mark only loses a hint, and does not affect relaying.
 /// </summary>
 public sealed class TeamsAccount(GatewayStatusClient gateway)
 {

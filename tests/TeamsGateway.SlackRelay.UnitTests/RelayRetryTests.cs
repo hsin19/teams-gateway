@@ -13,7 +13,7 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 單則轉送失敗：Slack 不通就等到恢復，重試也不會好的才放棄這則；不管哪種都不能把例外丟給外層（會被當成 SSE 斷線、訊息默默消失）。
+/// Relaying one message fails: if Slack can't be reached, wait until it is back; give the message up only when retrying can't help. Either way the exception must not reach the outer loop (it would be taken for an SSE disconnect, and the message would vanish silently).
 /// </summary>
 public class RelayRetryTests
 {
@@ -40,11 +40,11 @@ public class RelayRetryTests
 
         await worker.RelayWithRetryAsync(Message, Routes, null, TestContext.Current.CancellationToken);
 
-        Assert.Equal(3, slack.Posts); // 第一次 + 兩次重試
+        Assert.Equal(3, slack.Posts); // the first time + two retries
         Assert.Null(links.Lookup(Message.Id));
     }
 
-    // 放棄的那則重啟續接也補不回來（續接點是 Slack 上最新那則），所以 Slack 斷多久就等多久
+    // A message given up can't be recovered by resuming after a restart either (the resume point is the newest one in Slack), so wait as long as Slack is down
     [Fact]
     public async Task Message_survives_an_outage_longer_than_the_retry_delays()
     {
@@ -56,7 +56,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // Slack 掛掉時前面的 proxy 回 5xx + HTML，跟連不上一樣要等
+    // When Slack is down the proxy in front returns 5xx + HTML: wait, as when it can't be reached
     [Fact]
     public async Task Server_error_without_a_json_body_counts_as_an_outage()
     {
@@ -69,7 +69,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // 可能是這一則的內容讓 Slack 出錯：一直等會卡住後面所有對話
+    // Something in this very message may make Slack fail: waiting forever would block all the chats behind it
     [Fact]
     public async Task Error_reported_by_slack_gives_up_once_patience_runs_out()
     {
@@ -94,7 +94,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // 逾時不代表沒貼成：重試不限次數，不先看頻道的話每次逾時都可能多一則
+    // A timeout doesn't mean it wasn't posted: retries are unlimited, so without checking the channel first, every timeout could add another copy
     [Fact]
     public async Task Post_that_succeeded_despite_a_timeout_is_not_posted_again()
     {
@@ -108,7 +108,7 @@ public class RelayRetryTests
         Assert.Equal(Message.Version, links.Lookup(Message.Id)?.Version);
     }
 
-    // Slack 整個掛掉時，重試前查頻道的那幾個呼叫也一樣拿到 proxy 的 HTML：不能死在那裡、把訊息放棄掉
+    // When all of Slack is down, the calls that check the channel before a retry get the proxy's HTML too: they must not fail there and give the message up
     [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.TooManyRequests)]
@@ -124,7 +124,7 @@ public class RelayRetryTests
         Assert.NotNull(links.Lookup(Message.Id));
     }
 
-    // 斷線等掉的時間不算 Slack 出錯的耐心：不然恢復時剛好碰到一次 internal_error 就放棄了
+    // Time spent waiting for the connection doesn't use up the patience for Slack's own errors, or one internal_error right after it is back would be enough to give up
     [Fact]
     public async Task One_error_right_after_an_outage_is_retried()
     {
@@ -151,7 +151,7 @@ public class RelayRetryTests
         Assert.Null(links.Lookup(Message.Id));
     }
 
-    // 查不到跟「沒貼過」是兩回事：當成沒貼過就會多貼一則
+    // "Can't find out" is not "not posted": taking it as not posted would post another copy
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, "ratelimited")]
     [InlineData(HttpStatusCode.OK, "ratelimited")]
@@ -176,7 +176,7 @@ public class RelayRetryTests
         Assert.Equal(slack.Messages[0].Ts, links.Lookup(Message.Id)?.Ts);
     }
 
-    // app 沒有讀歷史的權限時永遠查不到：寧可可能多一則，也不能因此不貼
+    // Without permission to read history the app can never find out: a possible duplicate is better than not posting at all
     [Fact]
     public async Task Lookup_without_permission_does_not_block_the_message()
     {
@@ -218,7 +218,7 @@ public class RelayRetryTests
         Assert.Equal(1, slack.Calls["reactions.add"]);
     }
 
-    // 編輯：留證其實貼成了、只是回應沒等到
+    // Edit: the record in the thread was in fact posted, only its response never came
     [Fact]
     public async Task Archived_version_is_not_posted_again_after_a_timeout()
     {
@@ -230,11 +230,11 @@ public class RelayRetryTests
         await worker.RelayWithRetryAsync(edited, Routes, null, TestContext.Current.CancellationToken);
         await worker.RelayWithRetryAsync(edited with { Version = edited.Version + 1000 }, Routes, null, TestContext.Current.CancellationToken);
 
-        Assert.Equal(2, slack.Messages.Count); // 兩次編輯各留一則，第一次的沒有重複
+        Assert.Equal(2, slack.Messages.Count); // one per edit in the thread; the first one isn't repeated
         Assert.Equal(edited.Version + 1000, links.Lookup(Message.Id)?.Version);
     }
 
-    // 人從 Slack 發的那則在 Teams 上改第二次：對應表已經記了版本，逾時重試時一樣要先看 thread
+    // A message a person sent from Slack is edited in Teams for the second time: the link already has a version, and a retry after a timeout still has to check the thread first
     [Fact]
     public async Task Edit_note_on_a_human_message_is_not_posted_again_after_a_timeout()
     {
@@ -250,7 +250,7 @@ public class RelayRetryTests
         Assert.Equal(edited.Version, links.Lookup(Message.Id)?.Version);
     }
 
-    // 編輯：留證貼成了、原地更新一直失敗，重試時不能每次都再留一則
+    // Edit: the record in the thread was posted but the update in place keeps failing: a retry must not add another record each time
     [Fact]
     public async Task Failing_edit_archives_the_old_version_once()
     {
@@ -266,7 +266,7 @@ public class RelayRetryTests
         Assert.Equal(edited.Version, links.Lookup(Message.Id)?.Version);
     }
 
-    // 關掉 relay 時不能卡在等 Slack 恢復
+    // Shutting the relay down must not hang on waiting for Slack to come back
     [Fact]
     public async Task Waiting_out_an_outage_stops_on_shutdown()
     {
@@ -288,7 +288,7 @@ public class RelayRetryTests
         Assert.Equal(60, worker.OutageDelay(100_000).TotalSeconds);
     }
 
-    // Slack 限流不是丟例外，是 HTTP 429 + {"ok":false,"error":"ratelimited"}：一樣要重試，不然那則就掉了
+    // Slack's rate limit is not an exception but HTTP 429 + {"ok":false,"error":"ratelimited"}: retry it too, or the message is lost
     [Fact]
     public async Task Rate_limited_post_is_retried()
     {
@@ -301,7 +301,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // 429 的 body 不一定是 JSON：先看狀態碼，不能死在解析上、被當成一般錯誤耗掉重試次數
+    // The body of a 429 isn't always JSON: look at the status code first, so parsing doesn't fail and use up retries as an ordinary error
     [Fact]
     public async Task Rate_limit_without_a_json_body_does_not_use_up_retries()
     {
@@ -314,7 +314,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // 限流一定會過去：等多久照 Slack 說的，不算重試次數（一般錯誤只重試兩次，限流連來三次也要撐過去）
+    // A rate limit always passes: wait as long as Slack says, without counting a retry (an ordinary error is only retried twice, and three rate limits in a row have to be survived too)
     [Fact]
     public async Task Rate_limit_does_not_use_up_retries()
     {
@@ -327,7 +327,7 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // Slack 自己出錯（ok:false + internal_error）是暫時的，跟網路錯誤一樣重試
+    // An error of Slack's own (ok:false + internal_error) is temporary: retry it like a network error
     [Fact]
     public async Task Slack_internal_error_is_retried()
     {
@@ -340,11 +340,11 @@ public class RelayRetryTests
         Assert.Equal("111.222", links.Lookup(Message.Id)?.Ts);
     }
 
-    // 編輯：chat.update 被拒時 Slack 上還是舊版，對照表不能記成新版（不然之後就以為已經更新過了）
+    // Edit: when chat.update is refused, Slack still has the old version, so the link must not record the new one (or it would look as if it had been updated)
     [Fact]
     public async Task Failed_edit_keeps_the_shown_version()
     {
-        // 留證的 thread 回覆成功，原地更新被拒
+        // The record in the thread succeeds, and the update in place is refused
         var slack = new ScriptedSlack(Ok, Error("cant_update_message"));
         var (worker, links) = Worker(slack);
         links.Remember(Message.Id, "C1", "111.222", "*Me*:\nhi", Message.Version);
@@ -385,7 +385,7 @@ public class RelayRetryTests
         return (worker, links);
     }
 
-    /// <summary>重試前查頻道用的 method 的回應；不是那幾個回 null。<paramref name="posted"/> 是頻道裡已經有的那則 Teams 訊息。</summary>
+    /// <summary>Responses of the methods used to check the channel before a retry; null for any other. <paramref name="posted"/> is the Teams message already in the channel.</summary>
     private static HttpResponseMessage? Lookup(string method, MessageDto? posted)
     {
         var body = method switch
@@ -410,8 +410,8 @@ public class RelayRetryTests
     };
 
     /// <summary>
-    /// 記得貼過什麼的假 Slack：查頻道、thread 讀得到前面貼的那幾則（連同 metadata）。
-    /// <see cref="Fail"/> 依 method 與第幾次呼叫決定這次出什麼錯，回 null 就正常回應。
+    /// Fake Slack that remembers what was posted: reading the channel or a thread returns the earlier posts (with their metadata).
+    /// <see cref="Fail"/> decides by method and call number what goes wrong this time; null responds normally.
     /// </summary>
     private sealed class RememberingSlack : HttpMessageHandler
     {
@@ -466,10 +466,10 @@ public class RelayRetryTests
 
     private sealed record Fault(HttpStatusCode Status, string? Body, string Kind = "answer")
     {
-        /// <summary>連不上：什麼都沒做。</summary>
+        /// <summary>Can't be reached: nothing was done.</summary>
         public static readonly Fault Unreachable = new(default, null, "unreachable");
 
-        /// <summary>做成了，但回應沒等到（逾時）。</summary>
+        /// <summary>It was done, but the response never came (timeout).</summary>
         public static readonly Fault ResponseLost = new(default, null, "lost");
 
         public static Fault Answer(HttpStatusCode status, string body) => new(status, body);
@@ -477,7 +477,7 @@ public class RelayRetryTests
         public static Fault Error(string error) => new(HttpStatusCode.OK, $$"""{"ok":false,"error":"{{error}}"}""");
     }
 
-    /// <summary>第一次貼成了、但回應沒等到（逾時）；再貼就是第二則。</summary>
+    /// <summary>The first post worked, but its response never came (timeout); posting again makes a second one.</summary>
     private sealed class TimesOutAfterPosting : HttpMessageHandler
     {
         public int Posts { get; private set; }
@@ -496,8 +496,8 @@ public class RelayRetryTests
     }
 
     /// <summary>
-    /// 貼、改訊息時照順序回給定的回應（429 時帶 <c>Retry-After: 0</c>，測試不用真的等），用完就一直回最後一個；
-    /// 重試前查頻道用的 <c>auth.test</c>、<c>conversations.history</c> 一律成功、頻道是空的。
+    /// Gives the listed responses in order when posting or updating a message (a 429 has <c>Retry-After: 0</c>, so tests don't really wait), and then keeps repeating the last one;
+    /// <c>auth.test</c> and <c>conversations.history</c>, which check the channel before a retry, always succeed with an empty channel.
     /// </summary>
     private sealed class ScriptedSlack(params (HttpStatusCode Status, string Body)[] script) : HttpMessageHandler
     {
@@ -519,7 +519,7 @@ public class RelayRetryTests
         }
     }
 
-    /// <summary>前 <paramref name="failures"/> 次丟網路錯誤，之後回 Slack 成功。</summary>
+    /// <summary>A network error for the first <paramref name="failures"/> times, then success from Slack.</summary>
     private sealed class FlakySlack(int failures) : HttpMessageHandler
     {
         public int Calls { get; private set; }

@@ -10,7 +10,7 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary><c>/v1/messages/search</c> 走 HTTP：SQLite、Postgres 要找到一樣的東西（子字串比對、照 id 翻頁都交給 DB 做）。</summary>
+/// <summary><c>/v1/messages/search</c> over HTTP: SQLite and Postgres have to find the same things (substring matching and paging by id are both left to the DB).</summary>
 public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     private const string Mine = "19:search-mine@thread.v2";
@@ -24,7 +24,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         await SeedAsync();
         var client = await fx.CreateApiClientAsync(Ct);
 
-        var first = await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE&limit=2"); // 出款
+        var first = await SearchAsync(client, "q=%E5%87%BA%E6%AC%BE&limit=2"); // `出款`
         var second = await SearchAsync(client, $"q=%E5%87%BA%E6%AC%BE&limit=2&cursor={first.NextCursor}");
 
         Assert.Equal(["1792640008003", "1792640008002"], first.Messages.Select(m => m.Id));
@@ -40,7 +40,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
 
         Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=100%25%20ab_c")).Messages.Select(m => m.Id));
         Assert.Empty((await SearchAsync(client, "q=abxc")).Messages);
-        Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=c%3A%5Clogs")).Messages.Select(m => m.Id)); // c:\logs：反斜線是 LIKE 的跳脫字元
+        Assert.Equal(["1792640008003"], (await SearchAsync(client, "q=c%3A%5Clogs")).Messages.Select(m => m.Id)); // c:\logs: the backslash is LIKE's escape character
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class SearchTests(GatewayAppFixture fx) : IClassFixture<GatewayApp
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/v1/messages/search" + query, Ct)).StatusCode);
     }
 
-    // 沒擋的話是 stack overflow：不是這個請求失敗，是整個 gateway 結束（這個測試行程也是）
+    // Without the guard this is a stack overflow: not a failed request, but the end of the whole gateway (and of this test run)
     [Theory]
     [InlineData(21)]
     [InlineData(1000)]

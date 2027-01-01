@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 把 repo 的寫法規則做成會失敗的檢查：掃原始碼、文件、workflow，不跑服務。規則的理由寫在各測試的失敗訊息裡 -->
+  <!-- Turns the repo's conventions into checks that fail: scans source code, documents and workflows without running a service. Each test's failure message gives the reason for its rule -->
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\packages\TeamsGateway.Contracts\TeamsGateway.Contracts.csproj" />
-    <!-- 拿 options 類別的預設值跟 README 對（DocumentedDefaultsTests） -->
+    <!-- Compares the options classes' defaults with the README (DocumentedDefaultsTests) -->
     <ProjectReference Include="..\..\services\TeamsGateway.Gateway\TeamsGateway.Gateway.csproj" />
     <ProjectReference Include="..\..\services\TeamsGateway.SlackRelay\TeamsGateway.SlackRelay.csproj" />
   </ItemGroup>

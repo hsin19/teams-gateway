@@ -4,7 +4,7 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>重啟 / 睡眠補缺口的水位線：只有整段同步會推進，先到的單則新訊息不能讓缺口被跳過。</summary>
+/// <summary>The watermark for filling gaps after a restart / sleep: only a complete sync moves it, and a single new message that arrives first must not make it skip the gap.</summary>
 public class SyncWatermarkTests
 {
     private const string Conv = "19:x@thread.v2";
@@ -21,7 +21,7 @@ public class SyncWatermarkTests
     [Fact]
     public async Task Gap_starts_at_watermark_even_if_a_newer_message_arrived_first()
     {
-        // 停機一小時；重啟後 Trouter 先推來一則新的。舊做法拿「已存最新一則」當起點 → 這一小時被跳過
+        // Down for an hour; after the restart Trouter pushes a new message first. Starting from the newest stored message, as before, → that hour is skipped
         using var db = new TestDb();
         await AddConversationAsync(db, Now.AddHours(-1));
         await using (var ctx = db.CreateDbContext())
@@ -77,8 +77,8 @@ public class SyncWatermarkTests
     }
 
     [Theory]
-    [InlineData(null, true)]   // 從沒同步過
-    [InlineData(-60, true)]    // 睡了一小時：輪詢只回看 15 分鐘，補不到
+    [InlineData(null, true)]   // never synced
+    [InlineData(-60, true)]    // asleep for an hour: polling only looks back 15 minutes, which isn't enough
     [InlineData(-14, false)]
     [InlineData(-1, false)]
     public void Poll_backfills_when_watermark_is_beyond_lookback(int? minutesAgo, bool expected) =>

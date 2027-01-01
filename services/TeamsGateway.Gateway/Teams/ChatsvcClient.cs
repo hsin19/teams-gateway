@@ -7,8 +7,9 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.Teams;
 
 /// <summary>
-/// 個人版 Teams 的 chatsvc REST client（列對話、讀訊息、發話、改 / 刪自己的訊息）。對照 spike/FINDINGS.md「讀取」「發話」「編輯與刪除」。
-/// token 從 <see cref="SkypeTokenProvider"/> 拿，401 時強制換一次再重試。
+/// The REST client of personal Teams' chatsvc (list chats, read messages, send, edit / delete your own). See
+/// spike/FINDINGS.md, "Reading", "Sending", "Editing and deleting your own messages".
+/// The token comes from <see cref="SkypeTokenProvider"/>; a 401 forces a new one, then it retries.
 /// </summary>
 public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, ILogger<ChatsvcClient> logger)
 {
@@ -44,8 +45,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     }
 
     /// <summary>
-    /// thread id（19:...）直接用；否則當群名比對（見 <see cref="MatchByName"/>）。找不到或對到不只一個就丟例外。
-    /// <paramref name="allowed"/> 是呼叫端能碰的對話：只在裡面比對，錯誤訊息的候選也不會洩漏別的群名。
+    /// A thread id (19:...) is used as it is; anything else is matched against the group names (see
+    /// <see cref="MatchByName"/>). No match, or more than one, throws.
+    /// <paramref name="allowed"/> is which chats the caller can touch: only those are matched, so the candidates in the
+    /// error message do not reveal other groups' names.
     /// </summary>
     public async Task<string> ResolveChatAsync(string spec, Func<string, bool> allowed, CancellationToken ct = default)
     {
@@ -60,19 +63,26 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         };
     }
 
-    /// <summary>群名對到不只一個時的說明，列出候選讓呼叫端改給完整名稱或 id。</summary>
+    /// <summary>
+    /// What to say when a group name matches more than one: lists the candidates, so that the caller gives the full
+    /// name or the id.
+    /// </summary>
     public static string Ambiguous(string spec, IReadOnlyList<ConversationDto> hits) =>
         $"'{spec}' matches {hits.Count} chats: {string.Join(", ", hits.Take(10).Select(h => $"{h.Topic} ({h.Id})"))}; give a fuller name or the thread id";
 
-    /// <summary>Teams 訊息 id 與 clientmessageid 都是數字字串（最長 19 碼，放得進 long）。</summary>
+    /// <summary>
+    /// Teams message ids and clientmessageids are both strings of digits (19 at most, which fits in a long).
+    /// </summary>
     public static bool IsMessageId(string id) => id.Length is > 0 and <= 19 && id.All(char.IsAsciiDigit);
 
     public static bool IsThreadId(string spec) =>
         spec.StartsWith("19:", StringComparison.Ordinal) || spec.Contains("@thread", StringComparison.Ordinal);
 
     /// <summary>
-    /// 群名對 topic 比對，不分大小寫，依序：完全相同 → 前綴 → 包含，回第一個有結果那層的全部符合。
-    /// 呼叫端只在剛好一個時採用：發話不能撤回，「dev」不能默默挑到「devops-alerts」。
+    /// Matches a group name against the topics, case-insensitive, in this order: equal → prefix → contains. Returns
+    /// every match of the first level that has any.
+    /// Callers only accept exactly one: a sent message cannot be taken back, so "dev" must not silently pick
+    /// "devops-alerts".
     /// </summary>
     public static IReadOnlyList<ConversationDto> MatchByName(IReadOnlyList<ConversationDto> chats, string spec)
     {
@@ -87,10 +97,11 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return [];
     }
 
-    /// <summary>一則訊息連同原始 JSON（給持久化留存）。</summary>
+    /// <summary>A message with its original JSON (to store).</summary>
     public readonly record struct RawMessage(MessageDto Dto, string Raw);
 
-    /// <param name="cursor">上一頁回的 <c>NextCursor</c>；外部傳進來的，必須先過 <see cref="IsValidCursor"/>。</param>
+    /// <param name="cursor">The previous page's <c>NextCursor</c>; one from outside has to pass
+    /// <see cref="IsValidCursor"/> first.</param>
     public async Task<MessagePage> GetMessagesAsync(string threadId, int pageSize, string? cursor, CancellationToken ct = default)
     {
         if (cursor is not null && !IsValidCursor(threadId, cursor))
@@ -99,13 +110,15 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return new MessagePage(items.Select(i => i.Dto).ToList(), next);
     }
 
-    // backwardLink 沒抓過非 base 主機的樣本；保險起見也收 Teams / Skype 的訊息主機（skypetoken 本來就會送去那些地方）
+    // No backwardLink with a host other than the base has been captured; to be safe, Teams' / Skype's message hosts are
+    // accepted too (the skypetoken goes to those anyway).
     private static readonly string[] CursorHostSuffixes = [".teams.microsoft.com", ".skype.com"];
 
     /// <summary>
-    /// 翻頁游標就是 chatsvc 回的 backwardLink（絕對網址），會帶著 skypetoken 原樣打出去。
-    /// 所以只收「同一個對話的 messages 端點、主機是 Teams / Skype」的網址——不然任何 API key 持有者
-    /// 都能叫 gateway 把 token 送到自己的主機，或拿它打內網。
+    /// The paging cursor is the backwardLink chatsvc returns (an absolute URL), and it is requested as it is, with the
+    /// skypetoken.
+    /// So only URLs of this chat's messages endpoint on a Teams / Skype host are accepted. Otherwise anyone with an API
+    /// key could have the gateway send the token to their own host, or use it to reach the internal network.
     /// </summary>
     public bool IsValidCursor(string threadId, string cursor) => IsCursorFor(http.BaseAddress!.Host, threadId, cursor);
 
@@ -118,7 +131,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             || CursorHostSuffixes.Any(s => uri.Host.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
         && Uri.UnescapeDataString(uri.AbsolutePath).EndsWith($"/users/ME/conversations/{threadId}/messages", StringComparison.Ordinal);
 
-    /// <summary>往回翻頁抓歷史，直到訊息比 <paramref name="cutoff"/> 舊或到頂（或到 <paramref name="maxMessages"/> 上限）。給回補用。</summary>
+    /// <summary>
+    /// Pages back through the history until the messages are older than <paramref name="cutoff"/> or there are no more
+    /// (or <paramref name="maxMessages"/> is reached). For backfill.
+    /// </summary>
     public async Task<IReadOnlyList<RawMessage>> GetHistoryAsync(string threadId, DateTimeOffset cutoff, int maxMessages, CancellationToken ct = default, int pageSize = 200)
     {
         var result = new List<RawMessage>();
@@ -145,7 +161,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     private const int WindowPageSize = 200;
     private const int MaxWindowPages = 40;
 
-    /// <summary>讀 [since, until) 內最新的 limit 則文字訊息（給 MCP）。什麼時候停見 <see cref="MessageWindowCollector"/>。</summary>
+    /// <summary>
+    /// Reads the newest limit text messages in [since, until) (for MCP). See <see cref="MessageWindowCollector"/> for
+    /// when it stops.
+    /// </summary>
     public async Task<MessageWindow> GetWindowAsync(string threadId, DateTimeOffset? since, DateTimeOffset? until, int limit, CancellationToken ct = default)
     {
         var collector = new MessageWindowCollector(since, until, limit);
@@ -164,7 +183,8 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     }
 
     /// <summary>
-    /// 找一則訊息（給 MCP 看圖）。訊息 id 就是發話時間（Unix 毫秒），翻到 version 比它舊就表示不在了。
+    /// Finds one message (for MCP to look at images). A message's id is the time it was sent (Unix milliseconds), so
+    /// once the versions are older than it, it is not there.
     /// </summary>
     public async Task<MessageDto?> FindMessageAsync(string threadId, string messageId, CancellationToken ct = default)
     {
@@ -222,8 +242,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     }
 
     /// <summary>
-    /// 改綁定帳號自己發的那則：整則換掉，原本是引用回覆的話引用要再帶（<see cref="OutgoingMessage.Quote"/>）。
-    /// 不回新版本，編輯會照常推回來。刪掉的 → <see cref="ChatsvcException"/> 403 <c>MessageAlreadyDeleted</c>；沒有這則 → 404。
+    /// Edits a message the linked account sent, replacing all of it; if it was a quoted reply, the quote has to be
+    /// given again (<see cref="OutgoingMessage.Quote"/>).
+    /// The new version is not returned; the edit is pushed back as usual. Deleted → <see cref="ChatsvcException"/> 403
+    /// <c>MessageAlreadyDeleted</c>; no such message → 404.
     /// </summary>
     public async Task EditMessageAsync(string threadId, string messageId, OutgoingMessage message, string displayName, CancellationToken ct = default)
     {
@@ -236,7 +258,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             ct);
     }
 
-    /// <summary>刪掉綁定帳號自己發的那則。刪過的再刪一樣成功；沒有這則 → <see cref="ChatsvcException"/> 404。</summary>
+    /// <summary>
+    /// Deletes a message the linked account sent. Deleting it again succeeds too; no such message →
+    /// <see cref="ChatsvcException"/> 404.
+    /// </summary>
     public async Task DeleteMessageAsync(string threadId, string messageId, CancellationToken ct = default)
     {
         using var _ = await SendAsync(
@@ -249,14 +274,17 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         if (message.Quote is not { } quote)
             return new(message.Content, message.Html ? "RichText/Html" : "Text", "text", clientMessageId, displayName);
 
-        // 引用只能放在 HTML 裡，純文字先轉成段落
+        // A quote can only be in HTML, so plain text is turned into paragraphs first.
         var html = message.Html ? message.Content : TextToHtml(message.Content);
         var id = long.Parse(quote.Id, NumberStyles.None, CultureInfo.InvariantCulture);
         var refs = JsonSerializer.Serialize([new QuotedMessageRef(quote.Id, quote.SenderMri, id)], TeamsJsonContext.Default.QuotedMessageRefArray);
         return new(QuoteBlock(quote) + html, "RichText/Html", "text", clientMessageId, displayName, new ChatsvcSendProperties(refs));
     }
 
-    /// <summary>Teams 的 Reply blockquote。伺服器會照 <c>qtdMsgs</c> 重寫作者與預覽，這裡給的只在它沒重寫時用得到。</summary>
+    /// <summary>
+    /// Teams' Reply blockquote. The server rewrites the author and the preview from <c>qtdMsgs</c>; what is given here
+    /// only matters when it does not.
+    /// </summary>
     internal static string QuoteBlock(QuotedMessage quote) =>
         $"<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{quote.Id}\">"
         + $"<strong itemprop=\"mri\" itemid=\"{HtmlEscape(quote.SenderMri)}\">{HtmlEscape(quote.SenderName ?? "")}</strong>"
@@ -265,12 +293,15 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
 
     internal static string TextToHtml(string text) => $"<p>{HtmlEscape(text).ReplaceLineEndings("<br>")}</p>";
 
-    // 不用 WebUtility.HtmlEncode：它會把 emoji（與 U+00A0–U+00FF）轉成數字 entity
+    // Not WebUtility.HtmlEncode: it turns emoji (and U+00A0–U+00FF) into numeric entities.
     private static string HtmlEscape(string s) =>
         s.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
 
-    /// <summary>新訊息的 Teams id：201 的 body 是 <c>{"OriginalArrivalTime": id}</c>，<c>Location</c> 結尾也是它。都沒有就 null。</summary>
+    /// <summary>
+    /// The new message's Teams id: the body of the 201 is <c>{"OriginalArrivalTime": id}</c>, and <c>Location</c> ends
+    /// with it too. Null when neither has it.
+    /// </summary>
     internal static string? SentMessageId(string body, Uri? location)
     {
         try
@@ -281,15 +312,16 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         }
         catch (JsonException)
         {
-            // 沒有 body 或不是 JSON：看 Location
+            // No body, or not JSON: look at Location.
         }
         var last = location?.OriginalString.TrimEnd('/').Split('/')[^1];
         return last is { Length: > 0 } && last.All(char.IsAsciiDigit) ? last : null;
     }
 
     /// <summary>
-    /// static 版的訊息解析，給 Trouter 推播事件共用。編輯看 properties.edittime、刪除看 properties.deletetime
-    /// （實際資料是數字，偶爾是字串）。version 不能拿來判斷編輯：訊息有任何變動（例如有人按表情）都會往上跳。
+    /// The static message parser, shared with Trouter's push events. An edit shows in properties.edittime, a deletion
+    /// in properties.deletetime (numbers in practice, now and then a string). version cannot tell an edit: any change
+    /// to the message (someone reacting, for example) raises it.
     /// </summary>
     public static MessageDto? ParseMessage(JsonElement m, string conversationId)
     {
@@ -316,7 +348,10 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
             GetString(m, "clientmessageid"));
     }
 
-    /// <summary>從存下來的原始 JSON 取附件（DB 只存了內容欄位，附件留在 RawJson 裡）。</summary>
+    /// <summary>
+    /// Takes the attachments from the stored original JSON (the database only has the content's columns; attachments
+    /// stay in RawJson).
+    /// </summary>
     public static IReadOnlyList<AttachmentDto>? ParseAttachments(string rawJson)
     {
         try
@@ -331,8 +366,8 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     }
 
     /// <summary>
-    /// <c>properties.emotions</c> → 表情代碼 →（按的人 MRI → 按的時間）。chatsvc 給的是陣列
-    /// <c>[{key, users: [{mri, time}]}]</c>，也接字串化的 JSON（跟 files 一樣）。沒人按的表情不列。
+    /// <c>properties.emotions</c> → reaction code → (MRI of who reacted → when). chatsvc gives an array, <c>[{key,
+    /// users: [{mri, time}]}]</c>; JSON in a string is accepted too (as for files). Reactions nobody has are left out.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, DateTimeOffset>> ParseReactions(string rawJson)
     {
@@ -370,7 +405,9 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return result;
     }
 
-    /// <summary><c>properties.files</c> → 附件。chatsvc 給的是「字串化的 JSON 陣列」，也接直接是陣列的情況。</summary>
+    /// <summary>
+    /// <c>properties.files</c> → attachments. chatsvc gives a JSON array in a string; a plain array is accepted too.
+    /// </summary>
     private static IReadOnlyList<AttachmentDto>? ParseAttachments(JsonElement props)
     {
         var files = Child(props, "files");
@@ -407,7 +444,7 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         return result.Count > 0 ? result : null;
     }
 
-    // 圖只在 OneDrive、媒體服務沒有預覽時，Teams 給的 previewUrl 是空字串
+    // When an image is only on OneDrive and the media service has no preview, Teams gives an empty previewUrl.
     private static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
     private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> make, CancellationToken ct)
@@ -449,13 +486,14 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
     private static string? GetString(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    /// <summary>有這個欄位而且不是 null（數字、字串都算）。</summary>
+    /// <summary>Whether the field is there and not null (a number or a string both count).</summary>
     private static bool HasValue(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
 
     private static long GetInt64(JsonElement e, string name)
     {
-        // chatsvc 讀回來是數字，Trouter 推播也是數字，但偶爾是字串，兩種都接
+        // A number both when read from chatsvc and when pushed by Trouter, but now and then a string, so both are
+        // accepted.
         if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var v))
             return 0;
         return v.ValueKind switch
@@ -472,15 +510,21 @@ public sealed class ChatsvcClient(HttpClient http, SkypeTokenProvider tokens, IL
         DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t) ? t : null;
 }
 
-/// <summary>要發的一則訊息。<paramref name="Html"/> 為 true 時 <paramref name="Content"/> 是 HTML（送 <c>RichText/Html</c>）；<paramref name="ClientMessageId"/> 是 null 就產生亂數。</summary>
+/// <summary>
+/// A message to send. When <paramref name="Html"/> is true, <paramref name="Content"/> is HTML (sent as
+/// <c>RichText/Html</c>); a null <paramref name="ClientMessageId"/> gets a random one.
+/// </summary>
 public sealed record OutgoingMessage(string Content, bool Html = false, string? ClientMessageId = null, QuotedMessage? Quote = null);
 
-/// <summary>引用回覆的對象：Teams 訊息 id（數字）、作者 MRI 與名字、純文字預覽。</summary>
+/// <summary>
+/// What a quoted reply quotes: the Teams message id (digits), the author's MRI and name, and a plain text preview.
+/// </summary>
 public sealed record QuotedMessage(string Id, string SenderMri, string? SenderName, string Preview);
 
 /// <summary>
-/// chatsvc 回了非 2xx。<see cref="SubCode"/> 是錯誤 body 裡的細項（例如 <c>MessageNotFound</c>、<c>MessageAlreadyDeleted</c>），
-/// 藏在 <c>message</c> 欄位那段 JSON 字串裡；讀不到是 null。
+/// chatsvc returned something other than 2xx. <see cref="SubCode"/> is the detail in the error body (such as
+/// <c>MessageNotFound</c> or <c>MessageAlreadyDeleted</c>), hidden in the JSON string of the <c>message</c> field; null
+/// when it cannot be read.
 /// </summary>
 public sealed class ChatsvcException(HttpStatusCode status, string? subCode, string message) : InvalidOperationException(message)
 {

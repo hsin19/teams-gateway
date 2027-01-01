@@ -1,4 +1,4 @@
-# spike 的本機資料：profile 複本、抓到的封包、token，絕不進版控
+# Local data of the spikes: profile copies, captured traffic, tokens. Never commit it
 spike/.local/
 .venv/
 __pycache__/
@@ -15,9 +15,9 @@ obj/
 *.db-wal
 .data/
 
-# macOS 上的開發工具有時會寫到 repo 根目錄（裝置 ID 之類）
+# macOS developer tools sometimes write to the repo root (device IDs and the like)
 /Library/
 
-# 本機 / 部署專屬設定（relay 的 Routes、AppHost 的 secret 等），不進 repo
+# Settings of this machine or deployment (the relay's Routes, the AppHost's secrets); not committed
 appsettings.Local.json
 **/appsettings.Local.json

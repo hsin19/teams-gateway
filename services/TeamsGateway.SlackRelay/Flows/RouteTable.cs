@@ -1,15 +1,17 @@
 namespace TeamsGateway.SlackRelay.Flows;
 
-/// <summary>轉送路由（<c>Relay:Slack:Routes</c>）：Teams 對話 id → Slack 頻道 id。</summary>
+/// <summary>The routes (<c>Relay:Slack:Routes</c>): Teams chat id → Slack channel id.</summary>
 internal static class RouteTable
 {
-    /// <summary>worker 要不要啟動、<c>/health</c> 算不算在轉送，用同一個條件。</summary>
+    /// <summary>
+    /// Whether the worker starts, and whether <c>/health</c> counts it as relaying, use this same condition.
+    /// </summary>
     internal static bool HasDestination(RelayOptions.SlackSettings slack, Dictionary<string, string> routes) =>
         !string.IsNullOrWhiteSpace(slack.BotToken) && (slack.DefaultChannel is not null || routes.Count > 0);
 
     /// <summary>
-    /// Routes → 對照表。同一個 Teams 對話設了兩次以後面為準並警告（用 ToDictionary 會丟例外、整個 relay 起不來），
-    /// 缺 chat / channel 的略過。
+    /// Routes → a lookup table. When a Teams chat is set twice the later one counts, with a warning (ToDictionary would
+    /// throw, and the whole relay would not start); one without a chat / channel is skipped.
     /// </summary>
     internal static Dictionary<string, string> Build(IEnumerable<RelayOptions.ChannelRoute> routes, ILogger logger)
     {

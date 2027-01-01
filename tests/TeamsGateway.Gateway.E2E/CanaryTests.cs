@@ -6,15 +6,15 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.E2E;
 
 /// <summary>
-/// 對實際在跑的 gateway 打真帳號、驗跟 Teams 的溝通沒被它改版打爛的 canary。
-/// 每天定期跑（GitHub cron），失敗代表非官方 API 可能變了，要去看。
-/// 沒配置 live 目標（<c>GATEWAY_API_KEY</c> 未設）時整組 skip（<see cref="LiveFactAttribute"/>），所以一般 CI 不會誤跑。
+/// Canary against a running gateway and a real account: checks that Teams hasn't changed in a way that breaks our communication with it.
+/// Runs every day (GitHub cron). A failure means the unofficial API may have changed and needs a look.
+/// Without a live target (<c>GATEWAY_API_KEY</c> not set) the whole group is skipped (<see cref="LiveFactAttribute"/>), so ordinary CI never runs it by accident.
 /// </summary>
 public sealed class CanaryTests(GatewayFixture fx) : IClassFixture<GatewayFixture>
 {
     /// <summary>
-    /// 列對話成功，就隱含證明了：skypetoken 換發正常（打得到 chatsvc）、chatsvc 讀路徑正常、
-    /// 回傳形狀還能反序列化進我們的 wire DTO（Teams 改 schema 會在這裡爆）。
+    /// Listing the chats successfully also proves that the skypetoken exchange works (chatsvc is reachable), that chatsvc's read path works,
+    /// and that the response still deserializes into our wire DTO (a Teams schema change blows up here).
     /// </summary>
     [LiveFact]
     public async Task Chats_lists_conversations_with_expected_shape()
@@ -29,8 +29,8 @@ public sealed class CanaryTests(GatewayFixture fx) : IClassFixture<GatewayFixtur
     }
 
     /// <summary>
-    /// 先連上 SSE 再發一則帶唯一標記的訊息到自測群：驗即時推播（Trouter → SSE）和 send + 讀回整條活著。
-    /// 一則訊息驗兩條路，不多發。自測群要在 gateway 上訂閱，不然進不了事件串流。
+    /// Connects to SSE first, then sends a message with a unique marker to the self-test group: checks that live push (Trouter → SSE) and send + read back work end to end.
+    /// One message covers both, so no more are sent. The gateway has to be subscribed to the self-test group, or its messages never reach the event stream.
     /// </summary>
     [LiveFact]
     public async Task Send_is_pushed_over_sse_and_read_back()
@@ -38,7 +38,7 @@ public sealed class CanaryTests(GatewayFixture fx) : IClassFixture<GatewayFixtur
         var ct = TestContext.Current.CancellationToken;
         var marker = $"e2e-canary {Guid.NewGuid():N}";
 
-        // 收到 header 時 gateway 已經定好游標，之後才進來的事件一定會送到
+        // The gateway has fixed the cursor by the time the header arrives, so any later event is sure to be delivered
         using var events = await fx.Client.GetAsync(
             $"/v1/events?chats={Uri.EscapeDataString(fx.Chat)}", HttpCompletionOption.ResponseHeadersRead, ct);
         events.EnsureSuccessStatusCode();
@@ -47,7 +47,7 @@ public sealed class CanaryTests(GatewayFixture fx) : IClassFixture<GatewayFixtur
         var send = await fx.Client.PostAsJsonAsync($"/v1/chats/{fx.Chat}/messages", new SendMessageRequest(marker), ct);
         send.EnsureSuccessStatusCode();
 
-        // 輪詢會把 10 秒內的新訊息留給 Trouter（PollService 的 Grace）：這段時間內推到，才是 Trouter 推的、不是輪詢補的
+        // Polling leaves messages from the last 10 seconds to Trouter (PollService's Grace): what arrives within that time was pushed by Trouter, not picked up by polling
         try
         {
             await pushed.WaitAsync(TimeSpan.FromSeconds(10), ct);
@@ -57,7 +57,7 @@ public sealed class CanaryTests(GatewayFixture fx) : IClassFixture<GatewayFixtur
             Assert.Fail($"Message '{marker}' was not pushed over SSE within 10s; Trouter push may be broken (polling would only catch it later)");
         }
 
-        // Teams 寫入到讀得到有延遲，poll 幾次
+        // Teams takes a moment before a write can be read, so poll a few times
         for (var attempt = 0; attempt < 6; attempt++)
         {
             var page = await fx.Client.GetFromJsonAsync<MessagePage>($"/v1/chats/{fx.Chat}/messages?limit=20", ct);

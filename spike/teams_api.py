@@ -1,6 +1,6 @@
-"""Spike 共用：chatsvc（teams.live.com 個人版）REST 呼叫。
+"""Shared by the spikes: REST calls to chatsvc (personal Teams, teams.live.com).
 
-token 借用 teams skill 快取的 skypetoken，沒有就用 http_refresh.py 換的。
+Borrows the skypetoken the teams skill has cached, or else the one http_refresh.py got.
 """
 
 import base64
@@ -19,7 +19,7 @@ def skypetoken() -> str:
     for path in (Path.home() / ".claude/teams/session.json", LOCAL / "http_skypetoken.json"):
         if path.exists():
             return json.loads(path.read_text())["token"]
-    raise SystemExit("沒有 skypetoken：先跑 uv run http_refresh.py")
+    raise SystemExit("No skypetoken: run uv run http_refresh.py first")
 
 
 def claims(token: str) -> dict:
@@ -27,7 +27,7 @@ def claims(token: str) -> dict:
 
 
 def headers(token: str) -> dict:
-    # 只帶 token 時 chatsvc 只回一對一對話；要帶網頁 client 的識別 header 才回群組
+    # With only the token chatsvc returns just 1:1 chats; groups need the web client's identifying headers
     return {
         "x-skypetoken": token,
         "authentication": f"skypetoken={token}",
@@ -52,5 +52,5 @@ def hours_left(token: str) -> float:
     return round((claims(token)["exp"] - time.time()) / 3600, 1)
 
 
-# spike 自己建的測試群組 id 等，存在本機（gitignored）
+# The id of the test group the spikes created and the like, kept on this machine (gitignored)
 LOCAL_STATE = LOCAL / "state.json"

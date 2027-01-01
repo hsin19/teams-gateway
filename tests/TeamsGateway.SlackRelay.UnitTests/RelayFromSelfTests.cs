@@ -9,8 +9,8 @@ using TeamsGateway.SlackRelay.Gateway;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// gateway 綁的帳號發的訊息（從 Slack、別的 API key、MCP 發的）推回來轉貼時，metadata 標 from_self，
-/// 讀頻道的 agent 才認得出是自己這邊送出去的話。
+/// Messages sent by the account the gateway is linked to (from Slack, another API key, or MCP) are marked from_self in the metadata when they are pushed back and posted,
+/// so an agent reading the channel can tell that they came from its own side.
 /// </summary>
 public class RelayFromSelfTests
 {
@@ -57,7 +57,7 @@ public class RelayFromSelfTests
         Assert.False(Payload(slack, "chat.postMessage", 1).TryGetProperty("from_self", out _));
     }
 
-    // 顯示名稱是對方自己取的：不跳脫的話，取名叫 <!channel> 就能通知整個頻道
+    // People choose their own display name: without escaping, calling yourself <!channel> could notify the whole channel
     [Fact]
     public async Task Sender_names_cannot_inject_slack_syntax()
     {
@@ -69,7 +69,7 @@ public class RelayFromSelfTests
         Assert.StartsWith("*&lt;!channel&gt;*:", text);
     }
 
-    // chat.update 沒帶 blocks 時 Slack 會留著舊的：沒圖的新版要明確送空陣列，不然舊圖一直在
+    // Slack keeps the old blocks when chat.update has none: a new version without images has to send an explicit empty array, or the old image stays forever
     [Fact]
     public async Task Edits_without_images_clear_the_old_ones()
     {
@@ -82,7 +82,7 @@ public class RelayFromSelfTests
         Assert.Equal(0, slack.Requests.Single(r => r.Method == "chat.update").Body.GetProperty("blocks").GetArrayLength());
     }
 
-    // 原地更新時 metadata 整份重寫，不帶的話標記就掉了
+    // An update in place rewrites the whole metadata, so without it the mark would be lost
     [Fact]
     public async Task Edits_of_the_gateway_account_messages_stay_marked()
     {
@@ -95,7 +95,7 @@ public class RelayFromSelfTests
         Assert.True(Payload(slack, "chat.update").GetProperty("from_self").GetBoolean());
     }
 
-    // gateway 剛啟動還沒換到 token 時不知道帳號：先不標，之後再問；知道了就記住，不再每則都問
+    // A gateway that just started and has no token yet doesn't know the account: leave the mark out for now and ask again later; once known it is remembered and not asked for every message
     [Fact]
     public async Task Account_is_asked_again_until_the_gateway_knows_it_then_remembered()
     {

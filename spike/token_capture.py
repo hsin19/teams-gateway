@@ -2,12 +2,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13"]
 # ///
-"""Spike：逼網頁版重新拿 token，錄下整條認證流程（含 Worker）。
+"""Spike: forces the web client to get its tokens again and records the whole authentication flow (Workers included).
 
-    uv run token_capture.py skypetoken   # 只刪 skypetoken cookie → 看 skypetoken 怎麼換
-    uv run token_capture.py msal         # 再清掉 teams.live.com 的 storage（MSAL 快取）→ 看靜默授權
+    uv run token_capture.py skypetoken   # deletes only the skypetoken cookie → how a skypetoken is obtained
+    uv run token_capture.py msal         # also clears teams.live.com's storage (MSAL cache) → silent authorization
 
-每次都從 teams skill 的 profile 重新複製一份，不影響原本的登入。完整紀錄存 spike/.local/token_<mode>.jsonl。
+Each run copies the teams skill's profile again, so the original sign-in isn't affected.
+The full record goes to spike/.local/token_<mode>.jsonl.
 """
 
 import asyncio
@@ -47,7 +48,8 @@ def params_summary(text: str) -> dict:
 async def main(mode: str) -> None:
     profile = copy_profile(refresh=True)
     if mode == "msal":
-        # MSAL 快取與網頁快取的 skypetoken 都在這些 storage；只留 cookie（含 login.live.com 的登入狀態）
+        # The MSAL cache and the skypetoken the web client caches are both in these storages;
+        # only the cookies stay (with login.live.com's sign-in)
         for sub in ("Local Storage", "Session Storage", "IndexedDB", "Service Worker", "File System"):
             shutil.rmtree(profile / "Default" / sub, ignore_errors=True)
     out = (LOCAL / f"token_{mode}.jsonl").open("w")

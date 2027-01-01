@@ -2,13 +2,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["requests"]
 # ///
-"""Spike：列出對話（含群組）與成員數，找沒有其他人的對話。"""
+"""Spike: lists the chats (groups included) with their number of members, to find one without anyone else."""
 
 import html
 
 from teams_api import VIEW, get, hours_left, skypetoken
 
-print("skypetoken 剩", hours_left(skypetoken()), "小時")
+print("skypetoken has", hours_left(skypetoken()), "hours left")
 data = get("/conversations", view=VIEW, pageSize=500)
 for c in sorted(data["conversations"], key=lambda c: int(c.get("version") or 0), reverse=True):
     tp = c.get("threadProperties") or {}

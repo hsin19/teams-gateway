@@ -7,20 +7,26 @@ using System.Text.RegularExpressions;
 namespace TeamsGateway.SlackRelay.Formatting;
 
 /// <summary>
-/// Slack 訊息 → 送到 Teams 的 HTML（ADR 0012）。從 rich_text blocks 轉：樣式、連結、條列、引用、程式碼區塊都有結構，
-/// emoji 也直接帶著 unicode，不用自己準備 <c>:smile:</c> → 😄 的對照表；沒有 blocks 才退回 mrkdwn 的 text。
-/// 訊息開頭的 @bot 拿掉。
+/// A Slack message → the HTML sent to Teams (ADR 0012). Converted from the rich_text blocks, which have the structure
+/// of styles, links, lists, quotes and code blocks, and the unicode of each emoji, so no table of <c>:smile:</c> → 😄 is
+/// needed; only without blocks does it fall back to the mrkdwn text.
+/// The @bot at the start of the message is removed.
 /// </summary>
 internal static partial class SlackRichText
 {
-    /// <summary>訊息是不是 @bot 開頭（@bot 在句子中間的是在討論 bot 本身，不算）。</summary>
+    /// <summary>
+    /// Whether a message starts with @bot (@bot in the middle of a sentence is talk about the bot itself, and does not
+    /// count).
+    /// </summary>
     public static bool StartsWithMention(string? text, string botUserId)
     {
         var t = text?.TrimStart() ?? "";
         return t.StartsWith($"<@{botUserId}>", StringComparison.Ordinal) || t.StartsWith($"<@{botUserId}|", StringComparison.Ordinal);
     }
 
-    /// <summary>內容裡 @ 到的人與 # 到的頻道：轉之前先查好名字。</summary>
+    /// <summary>
+    /// The people @mentioned and the #channels in the content: look their names up before converting.
+    /// </summary>
     public static (HashSet<string> Users, HashSet<string> Channels) References(string? text, JsonElement? blocks)
     {
         var users = new HashSet<string>();
@@ -41,7 +47,7 @@ internal static partial class SlackRichText
         return (users, channels);
     }
 
-    /// <summary>轉成 HTML。查不到名字的人 / 頻道用 id。</summary>
+    /// <summary>Converts to HTML. A person / channel whose name cannot be found is shown by id.</summary>
     public static string ToHtml(string? text, JsonElement? blocks, string botUserId, Func<string, string?> userName, Func<string, string?> channelName)
     {
         var renderer = new Renderer(botUserId, userName, channelName);
@@ -58,12 +64,16 @@ internal static partial class SlackRichText
         return renderer.ToString();
     }
 
-    /// <summary>HTML 裡有沒有看得到的內容（拿掉開頭的 @bot 後可能什麼都不剩）。</summary>
+    /// <summary>
+    /// Whether the HTML has anything visible in it (there may be nothing left without the @bot at the start).
+    /// </summary>
     public static bool IsBlank(string html) => string.IsNullOrWhiteSpace(WebUtility.HtmlDecode(TagRegex().Replace(html, "")));
 
     /// <summary>
-    /// 兩段 HTML 看起來的文字一不一樣（ADR 0013：推回來的編輯是不是 Slack 上現在這個樣子）。只比文字：Teams 存回來的 HTML 會多
-    /// <c>\r\n</c>、<c>&lt;tbody&gt;</c> 之類（spike/FINDINGS.md），標籤換成空白、空白縮成一個再比。比錯了只是多貼一則 note。
+    /// Whether two pieces of HTML look the same as text (ADR 0013: is an edit that was pushed back what Slack shows
+    /// now). Only the text is compared: the HTML Teams returns has extra <c>\r\n</c>, <c>&lt;tbody&gt;</c> and the like
+    /// (spike/FINDINGS.md), so tags become spaces, and runs of spaces become one, before comparing. Getting it wrong
+    /// only posts one note too many.
     /// </summary>
     public static bool SameText(string? a, string? b) => VisibleText(a) == VisibleText(b);
 
@@ -72,8 +82,10 @@ internal static partial class SlackRichText
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>
-    /// 確認訊息裡的預覽：原文（拿掉開頭的 @bot）放在 Slack 的引用裡，Slack 自己畫格式與名字。
-    /// 太長就截斷：section 上限 3000 字，超過的話整則確認貼不出來。
+    /// The preview in the confirmation: the original text (without the @bot at the start) inside a Slack quote, so that
+    /// Slack renders the formatting and the names itself.
+    /// It is cut when too long: a section holds 3000 characters at most, and beyond that the whole confirmation cannot
+    /// be posted.
     /// </summary>
     public static string Preview(string? text, string botUserId, int maxChars = PreviewMaxChars)
     {
@@ -120,17 +132,18 @@ internal static partial class SlackRichText
             Collect(child, users, channels);
     }
 
-    // 不用 WebUtility.HtmlEncode：它會把 emoji 轉成數字 entity
+    // Not WebUtility.HtmlEncode: it turns emoji into numeric entities.
     private static string Escape(string s) =>
         s.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
 
-    // Slack 的 text 裡 & < > 已經轉成 entity
+    // In Slack's text, & < > are entities already.
     private static string SlackDecode(string s) =>
         s.Replace("&lt;", "<", StringComparison.Ordinal).Replace("&gt;", ">", StringComparison.Ordinal).Replace("&amp;", "&", StringComparison.Ordinal);
 
     /// <summary>
-    /// 逐個 block 寫出 HTML。<c>_leading</c>：還在訊息最開頭，這時遇到的 @bot 與空白都拿掉。
+    /// Writes the HTML block by block. <c>_leading</c>: still at the very start of the message, where @bot and spaces
+    /// are removed.
     /// </summary>
     private sealed class Renderer(string botUserId, Func<string, string?> userName, Func<string, string?> channelName)
     {
@@ -247,7 +260,8 @@ internal static partial class SlackRichText
             return url.Length == 0 ? Escape(label) : $"<a href=\"{Escape(url)}\">{Escape(label)}</a>";
         }
 
-        // unicode 是連字號分隔的 16 進位碼位（例如 1f44d-1f3fb）；workspace 自訂的表情沒有，留 :name:
+        // unicode is hexadecimal code points separated by hyphens (such as 1f44d-1f3fb); a workspace's custom emoji has
+        // none, and stays as :name:
         private static string Emoji(JsonElement e)
         {
             if (Str(e, "unicode") is { Length: > 0 } unicode)
@@ -258,13 +272,13 @@ internal static partial class SlackRichText
                 }
                 catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException)
                 {
-                    // 看不懂就退回名字
+                    // When it cannot be read, fall back to the name.
                 }
             }
             return $":{Escape(Str(e, "name") ?? "")}:";
         }
 
-        // mrkdwn 的 <…>：<@U…>、<#C…|名字>、<!here>、<網址|文字>
+        // mrkdwn's <…>: <@U…>, <#C…|name>, <!here>, <URL|text>
         private string Token(string token) => token switch
         {
             ['@', .. var user] => "@" + Escape(userName(user.Split('|')[0]) ?? user.Split('|')[0]),

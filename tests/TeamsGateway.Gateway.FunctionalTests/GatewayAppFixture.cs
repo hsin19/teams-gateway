@@ -14,8 +14,8 @@ using TeamsGateway.Gateway.Flows;
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// 把整個 gateway 跑在測試宿主裡、打真 HTTP，但資料落臨時目錄（或 <see cref="TestDatabase"/> 的 Postgres）、關掉會連 Teams 的背景服務。
-/// 測的是「我們的接線」（auth / 路由 / EF / 序列化）；會連 chatsvc 的讀發交給 E2E canary。
+/// Runs the whole gateway in a test host and calls it over real HTTP, with its data in a temporary folder (or the Postgres of <see cref="TestDatabase"/>) and the background services that connect to Teams turned off.
+/// It tests our own wiring (auth / routing / EF / serialization); reads and sends that reach chatsvc are left to the E2E canary.
 /// </summary>
 public class GatewayAppFixture : WebApplicationFactory<Program>
 {
@@ -25,28 +25,28 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        // 資料（SQLite + DataProtection key）落臨時目錄，不碰真的 .data
+        // Data (SQLite + the DataProtection key) goes in a temporary folder, away from the real .data
         builder.UseSetting("Gateway:DataDir", _dataDir);
         if (TestDatabase.PostgresConnectionString is { } server)
         {
-            // GATEWAY_TEST_DB=postgres：共用的 Postgres server 上每個 fixture 一個資料庫（migration 會建），平行跑也互不干擾
+            // GATEWAY_TEST_DB=postgres: one database per fixture on the shared Postgres server (migrations create it), so parallel runs don't disturb each other
             var database = new NpgsqlConnectionStringBuilder(server) { Database = "tgw_func_" + Guid.NewGuid().ToString("N") };
             builder.UseSetting("Gateway:Database:Provider", "Postgres");
             builder.UseSetting("ConnectionStrings:gateway", database.ConnectionString);
         }
         builder.UseSetting("Gateway:AdminToken", AdminToken);
-        builder.UseSetting("Gateway:SseHeartbeatSeconds", "1"); // 心跳 / 撤銷檢查測試不用等 20 秒
+        builder.UseSetting("Gateway:SseHeartbeatSeconds", "1"); // so the heartbeat and revocation tests don't wait 20 seconds
 
         builder.ConfigureTestServices(services =>
         {
-            // 這些會在背景連 Teams（Trouter 連線、歷史回補、慢更新、輪詢）——functional test 不要
+            // These connect to Teams in the background (Trouter, history backfill, slow sync, polling), which functional tests don't want
             RemoveHostedService<TrouterBackgroundService>(services);
             RemoveHostedService<StartupBackfillService>(services);
             RemoveHostedService<ReconcileService>(services);
             RemoveHostedService<PollService>(services);
 
-            // 模擬 AOT：API 的 JSON 拿掉 reflection，只剩 source-gen context。
-            // 端點的 request / response 型別沒註冊進 context 就會直接失敗，不用等真的 publish AOT 才發現
+            // Simulates AOT: takes reflection out of the API's JSON and leaves only the source-gen context.
+            // An endpoint's request / response type that isn't registered in it fails right away, instead of only after a real AOT publish
             services.PostConfigure<JsonOptions>(options =>
             {
                 foreach (var reflection in options.SerializerOptions.TypeInfoResolverChain.OfType<DefaultJsonTypeInfoResolver>().ToList())
@@ -57,12 +57,12 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
         ConfigureGateway(builder);
     }
 
-    /// <summary>子類別在預設設定之後再改（後設的 UseSetting 蓋過前面的）：測不同的 admin 設定組合用。</summary>
+    /// <summary>Lets a subclass change the default settings (a later UseSetting overrides an earlier one), to test other combinations of admin settings.</summary>
     protected virtual void ConfigureGateway(IWebHostBuilder builder)
     {
     }
 
-    /// <summary>帶 admin token 的 client。</summary>
+    /// <summary>A client with the admin token.</summary>
     public HttpClient CreateAdminClient()
     {
         var admin = CreateClient();
@@ -70,7 +70,7 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
         return admin;
     }
 
-    /// <summary>走 admin 端點真的建一把 key（順便驗 admin happy path 回得到明文 apiKey）。</summary>
+    /// <summary>Creates a real key through the admin endpoint (which also checks that the admin happy path returns the plain apiKey).</summary>
     public async Task<(Guid Id, string ApiKey)> CreateApiKeyAsync(CancellationToken ct)
     {
         var resp = await CreateAdminClient().PostAsJsonAsync("/admin/api-keys", new { name = "func" }, ct);
@@ -79,7 +79,7 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
         return (created.GetProperty("id").GetGuid(), created.GetProperty("apiKey").GetString()!);
     }
 
-    /// <summary>帶一把新 key 的 client。</summary>
+    /// <summary>A client with a new key.</summary>
     public async Task<HttpClient> CreateApiClientAsync(CancellationToken ct) => ApiClient((await CreateApiKeyAsync(ct)).ApiKey);
 
     public HttpClient ApiClient(string apiKey)
@@ -101,6 +101,6 @@ public class GatewayAppFixture : WebApplicationFactory<Program>
     {
         base.Dispose(disposing);
         if (disposing && Directory.Exists(_dataDir))
-            try { Directory.Delete(_dataDir, recursive: true); } catch { /* 臨時目錄，清不掉就算了 */ }
+            try { Directory.Delete(_dataDir, recursive: true); } catch { /* a temporary folder: no matter if it can't be removed */ }
     }
 }

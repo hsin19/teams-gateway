@@ -6,7 +6,7 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>從內部事件 log 補收：照事件序號，不是訊息 id。</summary>
+/// <summary>Catches up from the internal event log: by event sequence number, not message id.</summary>
 public class CatchUpTests
 {
     private const string Conv = "19:x@thread.v2";
@@ -14,7 +14,7 @@ public class CatchUpTests
     private static MessageDto Msg(string id, long version, string content) =>
         new(id, Conv, "8:me", "me", "Text", content, 1, DateTimeOffset.UtcNow, version);
 
-    /// <summary>A、B 兩則新訊息 + A 被編輯，都 publish → 序號 1、2、3。</summary>
+    /// <summary>Two new messages A and B, then an edit of A, all published → sequence numbers 1, 2, 3.</summary>
     private static async Task SeedAsync(TestDb db)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -38,13 +38,13 @@ public class CatchUpTests
         var missed = await EventLog.ReadAfterAsync(db, 1, limit: 500, TestContext.Current.CancellationToken);
 
         Assert.Equal([2L, 3L], missed.Select(e => e.Seq));
-        Assert.Equal(["200", "100"], missed.Select(e => e.MessageId)); // 編輯是新事件，排在後面
+        Assert.Equal(["200", "100"], missed.Select(e => e.MessageId)); // an edit is a new event, so it comes after
     }
 
     [Fact]
     public async Task Edit_as_last_event_replays_nothing_older()
     {
-        // 舊做法用訊息 id 當錨點：最後收到的是「舊訊息的編輯」時會退回那則的時間、把之後的全部重送
+        // Anchoring on a message id, as before, went back to the original time when the last event was an edit of an old message, and sent everything after it again
         using var db = new TestDb();
         await SeedAsync(db);
 
@@ -64,11 +64,11 @@ public class CatchUpTests
 
     [Theory]
     [InlineData("2", 2)]
-    [InlineData(null, 3)]            // 沒帶 → 從現在開始
+    [InlineData(null, 3)]            // not given → start from now
     [InlineData("", 3)]
     [InlineData("garbage", 3)]
     [InlineData("-1", 3)]
-    [InlineData("1792527319389", 3)] // 把訊息 id 當成序號帶：比最大序號大，不能當游標（不然之後的事件全被當成送過）
+    [InlineData("1792527319389", 3)] // a message id given as a sequence number: above the highest one, so it can't be a cursor (or every later event would count as delivered)
     public async Task Start_cursor_falls_back_to_now_unless_valid(string? lastEventId, long expected)
     {
         using var db = new TestDb();
@@ -77,12 +77,12 @@ public class CatchUpTests
         Assert.Equal(expected, await EventsApi.StartCursorAsync(db, lastEventId, afterMessage: null, chats: null, TestContext.Current.CancellationToken));
     }
 
-    // 訂閱者重啟：沒有序號，但知道最後轉出去的是哪則 → 從那則第一次發出之後補（A 的編輯、B 都會重送）
+    // A subscriber restarts: it has no sequence number but knows the last message it forwarded → catch up from when that one was first published (A's edit and B are both sent again)
     [Theory]
     [InlineData(null, "100", 1)]
     [InlineData(null, "200", 2)]
-    [InlineData(null, "unknown", 3)] // 找不到（太舊被清掉了）→ 從現在開始
-    [InlineData("2", "100", 2)]      // 有合法序號就用序號
+    [InlineData(null, "unknown", 3)] // not found (too old, cleaned up) → start from now
+    [InlineData("2", "100", 2)]      // a valid sequence number takes precedence
     public async Task Start_cursor_can_resume_after_a_message(string? lastEventId, string afterMessage, long expected)
     {
         using var db = new TestDb();

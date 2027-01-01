@@ -6,7 +6,7 @@ using System.Xml.Linq;
 
 namespace TeamsGateway.RepoTests;
 
-/// <summary>寫在不同地方、但要一起升的版本。只改了其中一邊時多半還是 build 得過，要到執行或發版才壞。</summary>
+/// <summary>Versions written in different places that have to be upgraded together. With only one side changed it mostly still builds, and breaks when run or released.</summary>
 public partial class VersionCouplingTests
 {
     private const string ReleaseWorkflow = ".github/workflows/release.yml";
@@ -40,7 +40,7 @@ public partial class VersionCouplingTests
     public void Aspire_hosting_packages_have_the_same_version() =>
         AssertSame("Aspire.Hosting packages are released together; set them to the same version", [.. Packages("Aspire.Hosting.")]);
 
-    // 沒裝 global.json 那一版、往上找到別的 SDK 時沒得比
+    // When global.json's version isn't installed and another SDK further up is found, there is nothing to compare
     [Fact]
     public void Roslyn_matches_the_compiler_in_the_sdk()
     {
@@ -51,7 +51,7 @@ public partial class VersionCouplingTests
             [($"SDK {Sdk()} compiler", MajorMinor(FileVersionInfo.GetVersionInfo(compiler).ProductVersion!)), .. Packages("Microsoft.CodeAnalysis.CSharp").Select(p => (p.Where, MajorMinor(p.Version)))]);
     }
 
-    // 少於兩個就沒有東西可比：多半是寫法變了、抓不到，不能算通過
+    // With fewer than two there is nothing to compare: most likely they are written differently now and weren't found, which must not count as passing
     private static void AssertSame(string how, IReadOnlyList<(string Where, string Version)> versions)
     {
         Assert.True(versions.Count > 1, "Expected at least two places to compare; update this test if the version moved. Found: " + string.Join(", ", versions.Select(v => v.Where)));
@@ -71,7 +71,7 @@ public partial class VersionCouplingTests
             .Select(e => (Where: (string)e.Attribute("Include")!, Version: (string)e.Attribute("Version")!))
             .Where(p => p.Where.StartsWith(prefix, StringComparison.Ordinal));
 
-    /// <summary>workflow 與文件裡用來編 relay 的 image；<c>release.yml</c> 那個一定要抓得到。</summary>
+    /// <summary>Images used to compile the relay in workflows and documents; the one in <c>release.yml</c> has to be found.</summary>
     private static List<(string Where, string Ubuntu)> AotImages()
     {
         var images = Matches(AotImage(), ".yml", ".md").Select(m => (m.Where, m.Match.Groups[1].Value)).ToList();
@@ -79,7 +79,7 @@ public partial class VersionCouplingTests
         return images;
     }
 
-    // ADR 記的是當時的決定，不跟著升
+    // ADRs record the decision at the time and aren't upgraded along
     private static IEnumerable<(string Where, Match Match)> Matches(Regex pattern, params string[] extensions) =>
         from file in Repo.Files
         where extensions.Any(e => file.EndsWith(e, StringComparison.Ordinal)) && !file.StartsWith("docs/adr/", StringComparison.Ordinal)

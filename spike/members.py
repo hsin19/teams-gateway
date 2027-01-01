@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["requests"]
 # ///
-"""Spike：查指定對話的成員與最近訊息時間。"""
+"""Spike: looks up a chat's members and the time of its latest message."""
 
 import sys
 

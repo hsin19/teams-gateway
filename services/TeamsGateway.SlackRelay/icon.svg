@@ -6,10 +6,10 @@
     </linearGradient>
   </defs>
 
-  <!-- app-icon 圓角底 -->
+  <!-- The app icon's rounded background -->
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
 
-  <!-- 訊息氣泡 -->
+  <!-- Message bubble -->
   <path d="M150 132
            h212 a58 58 0 0 1 58 58
            v108 a58 58 0 0 1 -58 58
@@ -18,7 +18,7 @@
            v-108 a58 58 0 0 1 58 -58 z"
         fill="#ffffff"/>
 
-  <!-- 轉送（relay）：上箭頭往右、下箭頭往左，兩路對流 -->
+  <!-- Relaying: the upper arrow points right and the lower one left, both ways -->
   <g stroke="#565AB0" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none">
     <path d="M186 212 h120" />
     <path d="M286 188 l24 24 -24 24" />

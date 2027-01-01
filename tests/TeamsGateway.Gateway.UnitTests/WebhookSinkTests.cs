@@ -13,7 +13,7 @@ using TeamsGateway.Gateway.Flows;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>webhook sink（ADR 0006）：各自的游標、依序送、成功才推進、失敗重送同一筆、落後太久停用。</summary>
+/// <summary>Webhook sink (ADR 0006): each has its own cursor, delivers in order, moves on only after success, resends the same event after a failure, and is disabled when too far behind.</summary>
 public class WebhookSinkTests
 {
     private const string Conv = "19:x@thread.v2";
@@ -42,7 +42,7 @@ public class WebhookSinkTests
         Assert.Equal(["https://kept.example/all"], hooks.Select(h => h.TargetUrl));
     }
 
-    // 依序送、header 帶事件序號與格式版本、body 簽 HMAC；送成功才推進游標
+    // Delivers in order, with the event's sequence number and the format version in headers and the body signed with HMAC; the cursor only moves after a successful delivery
     [Fact]
     public async Task Delivers_pending_events_in_order_and_advances_the_cursor()
     {
@@ -61,7 +61,7 @@ public class WebhookSinkTests
         Assert.Equal(2, await CursorAsync(db, hook.Id));
     }
 
-    // 目標掛了：停在那筆、不跳過；下次從同一筆重送
+    // The target is down: stay at that event, don't skip it; the next time starts with the same one
     [Fact]
     public async Task Failed_delivery_keeps_the_cursor_and_retries_the_same_event()
     {
@@ -69,7 +69,7 @@ public class WebhookSinkTests
         var ct = TestContext.Current.CancellationToken;
         var hook = await AddHookAsync(db);
         await PublishAsync(db, "100", "200");
-        var target = new RecordingTarget { FailFirst = 2 }; // 第 1 筆成功前先失敗兩次
+        var target = new RecordingTarget { FailFirst = 2 }; // fails twice before the first event succeeds
 
         Assert.False(await Sink(db, target).DrainAsync(hook, ct));
         Assert.Equal(0, await CursorAsync(db, hook.Id));
@@ -81,7 +81,7 @@ public class WebhookSinkTests
         Assert.Equal(2, await CursorAsync(db, hook.Id));
     }
 
-    // 逾時丟的也是 OperationCanceledException，但不是我們要停：算送失敗，不能讓整個 sink 跟著停
+    // A timeout also throws OperationCanceledException, but it isn't us stopping: count it as a failed delivery, don't let it stop the whole sink
     [Fact]
     public async Task Timeout_counts_as_a_failed_delivery()
     {
@@ -96,7 +96,7 @@ public class WebhookSinkTests
         Assert.Equal(0, await CursorAsync(db, hook.Id));
     }
 
-    // 只訂某個對話：別的對話的事件不送，但游標照樣往前（不然 pruner 永遠清不掉）
+    // Subscribed to one chat only: events of other chats aren't sent, but the cursor still moves (or the pruner could never clean up)
     [Fact]
     public async Task Other_conversations_are_skipped_but_the_cursor_moves_on()
     {
@@ -112,7 +112,7 @@ public class WebhookSinkTests
         Assert.Equal(1, await CursorAsync(db, hook.Id));
     }
 
-    // 落後超過保留天數還送不出去：停用，不讓它撐著事件 log 無限長大
+    // Still undeliverable after falling further behind than the retention days: disable it, so it can't make the event log grow forever
     [Fact]
     public async Task Webhook_lagging_beyond_retention_is_deactivated()
     {
@@ -134,7 +134,7 @@ public class WebhookSinkTests
         Assert.False((await ReloadAsync(db, hook.Id)).Active);
     }
 
-    // pruner 只清所有 sink 都送過、又超過保留天數的事件；沒 webhook 等著就只看時間
+    // The pruner only removes events that every sink has delivered and that are past the retention days; with no webhook waiting, only the age counts
     [Fact]
     public async Task Pruner_keeps_old_events_a_webhook_has_not_received()
     {
@@ -145,7 +145,7 @@ public class WebhookSinkTests
             await ctx.PublishedEvents.ExecuteUpdateAsync(s => s.SetProperty(e => e.PublishedAt, DateTimeOffset.UtcNow.AddDays(-8)), ct);
         var hook = await AddHookAsync(db);
         await using (var ctx = db.CreateDbContext())
-            await ctx.WebhookSubscriptions.ExecuteUpdateAsync(s => s.SetProperty(w => w.DeliveredSeq, 1L), ct); // 只送到 1
+            await ctx.WebhookSubscriptions.ExecuteUpdateAsync(s => s.SetProperty(w => w.DeliveredSeq, 1L), ct); // only delivered up to 1
         var sink = Sink(db, new RecordingTarget());
         var cutoff = DateTimeOffset.UtcNow.AddDays(-7);
 
@@ -158,11 +158,11 @@ public class WebhookSinkTests
         Assert.Equal(2, await PublishedEventPruner.PruneAsync(db, [sink], cutoff, ct));
     }
 
-    // 一個目標很慢（還沒失敗、也還沒逾時）：其他 webhook 的新事件照樣即時送，不用等它這一輪送完
+    // One target is slow (not failed or timed out yet): other webhooks still get new events right away, without waiting for it to finish its round
     [Fact]
     public async Task Slow_webhook_does_not_hold_up_the_others()
     {
-        using var db = TestDb.OnDisk(); // 各 webhook 同時投遞，要各自的 DB 連線
+        using var db = TestDb.OnDisk(); // webhooks deliver at the same time, so each needs its own DB connection
         var ct = TestContext.Current.CancellationToken;
         var bus = new GatewayEventBus();
         await AddHookAsync(db, url: "https://slow.example/in");
@@ -174,7 +174,7 @@ public class WebhookSinkTests
         try
         {
             await PublishAsync(db, bus, "100");
-            Assert.Equal("1", await target.NextFastAsync(ct)); // 慢的那個卡在第 1 筆
+            Assert.Equal("1", await target.NextFastAsync(ct)); // the slow one is stuck at the first event
 
             await PublishAsync(db, bus, "200");
             Assert.Equal("2", await target.NextFastAsync(ct));
@@ -238,7 +238,7 @@ public class WebhookSinkTests
         CreatedAt = DateTimeOffset.UtcNow,
     };
 
-    /// <summary>假的 webhook 目標：記下每次收到的請求；<see cref="FailFirst"/> 次之前都回 503。</summary>
+    /// <summary>Fake webhook target: records each request; returns 503 until <see cref="FailFirst"/> requests have come in.</summary>
     private sealed class RecordingTarget : HttpMessageHandler
     {
         public int FailFirst { get; init; }
@@ -255,7 +255,7 @@ public class WebhookSinkTests
         }
     }
 
-    /// <summary>送到 <paramref name="slowHost"/> 的請求停住、等 <see cref="Release"/>；其他的照收、回 200，收到的序號依序可讀。</summary>
+    /// <summary>Requests to <paramref name="slowHost"/> stop and wait for <see cref="Release"/>; others are taken and get 200, and the sequence numbers received can be read in order.</summary>
     private sealed class GatedTarget(string slowHost) : HttpMessageHandler
     {
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -263,7 +263,7 @@ public class WebhookSinkTests
 
         public void Release() => _release.TrySetResult();
 
-        /// <summary>快的那個收到的下一個事件序號；5 秒沒收到就失敗。</summary>
+        /// <summary>The next event sequence number the fast one receives; fails after 5 seconds without one.</summary>
         public async Task<string> NextFastAsync(CancellationToken ct)
         {
             try

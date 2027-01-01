@@ -1,7 +1,7 @@
 name: Pull Request
 
-# PR 要跑的全部：共用的 check.yml，加上只對 PR 有意義的規則——commit 訊息、ADR 只加不改、dependency review 與 Dependabot 自動 merge。
-# 用觸發它的事件命名、不叫 `ci.yml`：release.yml 也呼叫同一套檢查，CI 不是分辨它們的地方。
+# Everything a PR runs: the shared check.yml, plus the rules that only make sense on a PR: commit messages, append-only ADRs, dependency review and Dependabot auto-merge.
+# Named after the event that triggers it, not `ci.yml`: release.yml calls the same checks, so "CI" wouldn't tell them apart.
 on:
   pull_request:
 
@@ -16,8 +16,8 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
 
-  # 只看這個 PR 帶進來的變更：commit 訊息（Dependabot 的跳過：標題由 dependabot.yml 決定，沒對到設定的目錄就沒有 prefix）、
-  # 已經存在的 ADR 只能加字
+  # Looks only at what this PR brings in: commit messages (Dependabot's are skipped: dependabot.yml decides the title, and one
+  # for a directory not configured there has no prefix), and that existing ADRs only gain text
   history:
     name: PR History
     runs-on: ubuntu-latest
@@ -32,11 +32,11 @@ jobs:
       - name: Setup Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
 
-      # 兩個檢查都跑完才回報：tools/check-commit-msg.sh、tools/check-adr-append-only.sh
+      # Reports after both checks have run: tools/check-commit-msg.sh, tools/check-adr-append-only.sh
       - name: Commit messages and existing ADRs
         run: task history HISTORY_RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
 
-  # 要先開 Dependency graph（見 README.md），沒開之前每個 PR 都會在這裡失敗。
+  # The Dependency graph has to be turned on first (see README.md); until then every PR fails here.
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-latest
@@ -55,9 +55,9 @@ jobs:
           fail-on-severity: moderate
           comment-summary-in-pr: on-failure
 
-  # 經 hsin19/actions 的共用 workflow merge 綠燈的 Dependabot PR；這裡的「綠燈」就是 `needs` 列的那些。
-  # AUTOMERGE_TOKEN 是 Dependabot secret、不是 GITHUB_TOKEN，merge 後 push 到 main 才會照樣跑 check.yml。
-  # token 怎麼設見 README.md。
+  # Merges green Dependabot PRs through the shared workflow in hsin19/actions; "green" means the jobs listed in `needs`.
+  # AUTOMERGE_TOKEN is a Dependabot secret, not GITHUB_TOKEN, so the push to main after a merge still runs check.yml.
+  # README.md says how to set the token.
   auto-merge:
     needs: [check, dependency-review]
     uses: hsin19/actions/.github/workflows/dependabot-automerge.yml@v1

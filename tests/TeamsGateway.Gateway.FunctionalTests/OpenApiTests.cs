@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 namespace TeamsGateway.Gateway.FunctionalTests;
 
 /// <summary>
-/// TypedResults 讓 OpenAPI 文件帶得出 response schema（之前回匿名物件，/scalar 上看不到回應長相）。
-/// fixture 關掉了 reflection，所以文件產得出來也代表 schema 用到的型別都在 source-gen context 裡。
+/// TypedResults put response schemas into the OpenAPI document (anonymous objects used to be returned, and /scalar didn't show what a response looks like).
+/// The fixture turns reflection off, so a generated document also means that every type the schemas use is in the source-gen context.
 /// </summary>
 public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
@@ -31,7 +31,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.True(response.GetProperty("content").GetProperty("application/json").TryGetProperty("schema", out _));
     }
 
-    // 根目錄轉到 API doc：Aspire dashboard 上 gateway 的連結點進去就是文件
+    // The root redirects to the API docs, so the gateway's link in the Aspire dashboard opens them
     [Fact]
     public async Task Root_redirects_to_scalar()
     {
@@ -44,7 +44,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.Equal("/scalar", response.Headers.Location?.OriginalString);
     }
 
-    // 公開文件端點帶短 Cache-Control（含 SWR）給瀏覽器與 CDN / 反向代理快取；302 轉址不掛 ETag
+    // Public document endpoints have a short Cache-Control (with SWR) for browsers and CDNs / reverse proxies; the 302 redirect gets no ETag
     [Theory]
     [InlineData("/")]
     [InlineData("/scalar")]
@@ -71,7 +71,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
             Assert.Null(response.Headers.ETag);
     }
 
-    // 帶著相符的 If-None-Match 回源時直接回 304（附帶 ETag 與 Cache-Control 讓快取層續命）；不同協定不會誤命中
+    // Revalidating with a matching If-None-Match gives 304 right away (with ETag and Cache-Control, so caches can renew it); another scheme never matches by mistake
     [Theory]
     [InlineData("/scalar/")]
     [InlineData("/openapi/v1.json")]
@@ -95,7 +95,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.Equal(TimeSpan.FromSeconds(60), notModified.Headers.CacheControl?.SharedMaxAge);
         Assert.Empty(await notModified.Content.ReadAsByteArrayAsync(ct));
 
-        // 換成 https（OpenAPI servers URL 不同）時 ETag 不同，不該回 304
+        // On https (another servers URL in the OpenAPI document) the ETag is different, so it must not be 304
         using var differentScheme = new HttpRequestMessage(HttpMethod.Get, $"https://localhost{path}");
         differentScheme.Headers.IfNoneMatch.Add(etag);
         using var fresh = await client.SendAsync(differentScheme, ct);
@@ -104,7 +104,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.NotEqual(etag, fresh.Headers.ETag);
     }
 
-    // * 是「有任何版本就好」：回 304 的話，從沒拿過內容的人會拿到空的
+    // * means "any version will do": with a 304, someone who never had the content would get nothing
     [Fact]
     public async Task Wildcard_if_none_match_still_gets_the_document()
     {
@@ -116,7 +116,7 @@ public sealed class OpenApiTests(GatewayAppFixture fx) : IClassFixture<GatewayAp
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    // Scalar 內建的 JS 自己已經帶 no-cache + ETag，不該被覆寫；非文件端點不該帶 public 快取
+    // Scalar's own JS already comes with no-cache + ETag and must not be overridden; endpoints that aren't documents must not get public caching
     [Fact]
     public async Task Cache_control_preserves_scalar_assets_and_skips_non_doc_endpoints()
     {

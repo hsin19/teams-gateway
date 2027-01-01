@@ -4,9 +4,11 @@ using System.Text.Json.Serialization;
 namespace TeamsGateway.Contracts;
 
 /// <summary>
-/// wire DTO 的 System.Text.Json source-gen context（<see cref="JsonSerializerDefaults.Web"/>：camelCase、讀的時候不分大小寫）。
-/// 服務端與 client 序列化這些型別都走它：不靠 reflection，比較快，也是之後能轉 AOT 的前提。
-/// 各服務自己的型別放各自的 context，用 <c>TypeInfoResolverChain</c> 串在一起。
+/// The System.Text.Json source-gen context of the wire DTOs (<see cref="JsonSerializerDefaults.Web"/>: camelCase,
+/// case-insensitive when reading).
+/// Services and clients both serialize these types through it: without reflection it is faster, and it is what makes
+/// AOT possible later.
+/// A service's own types go in its own context, joined with <c>TypeInfoResolverChain</c>.
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ConversationDto))]

@@ -10,10 +10,13 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.Flows;
 
 /// <summary>
-/// Slack → Teams 發話（ADR 0012）：訊息開頭 @bot → 只有本人看得到的確認 → 按 Send 才重讀那則、經 gateway 發出。
-/// 事件由 <see cref="SlackSocketMode"/> 收進來、ack 完丟給 <see cref="HandleAsync"/> 在背景處理，所以同時可能有好幾個在跑。
-/// 按鈕只帶著頻道與 ts，不記待確認的東西：relay 中間重啟，按鈕照樣有效。
-/// 送出後在 Slack 上改 / 刪的同步在 <c>SlackSender.Edits.cs</c>（ADR 0013）。
+/// Sending from Slack to Teams (ADR 0012): @bot at the start of a message → a confirmation only its author can see →
+/// only when Send is pressed is the message read again and sent through the gateway.
+/// Events come in through <see cref="SlackSocketMode"/>, which acks them and hands them to <see cref="HandleAsync"/> in
+/// the background, so several may run at once.
+/// The buttons only carry the channel and the ts, and nothing waiting for confirmation is remembered: they still work
+/// after the relay restarts in between.
+/// Syncing edits / deletions made on Slack after sending is in <c>SlackSender.Edits.cs</c> (ADR 0013).
 /// </summary>
 public sealed partial class SlackSender(
     SlackClient slack,
@@ -28,15 +31,18 @@ public sealed partial class SlackSender(
     internal const string CancelAction = "cancel";
     internal const string RetryAction = "retry";
 
-    /// <summary>gateway 沒給明確結果時，等多久再去對話裡找那則有沒有送到（測試調短）。</summary>
+    /// <summary>
+    /// How long to wait before looking in the chat whether it was delivered, when the gateway gave no clear result
+    /// (shortened in tests).
+    /// </summary>
     internal TimeSpan VerifyDelay { get; init; } = TimeSpan.FromSeconds(5);
 
     private static readonly TimeSpan TopicsTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SeenEventsTtl = TimeSpan.FromMinutes(10);
 
-    // 正在送的那幾則（頻道/ts），擋連點
+    // The messages being sent (channel/ts), to stop double clicks.
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
-    // Socket Mode 沒及時 ack 會重送同一個事件
+    // Socket Mode sends the same event again when it is not acked in time.
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenEvents = new();
     private (IReadOnlyDictionary<string, string?> Topics, DateTimeOffset At)? _topics;
 
@@ -44,7 +50,8 @@ public sealed partial class SlackSender(
     {
         try
         {
-            // message.channels 會送來頻道裡的每一則：只有改 / 刪要處理，其他的連去重表都不進
+            // message.channels sends every message in the channel: only edits / deletions are handled, and the rest do
+            // not even enter the table of seen events.
             if (envelope is { Type: "events_api", Payload: { } events }
                 && events.Deserialize(SlackJsonContext.Default.EventCallback) is { Event: { } evt } callback
                 && (evt.Type == "app_mention" || evt is { Type: "message", Subtype: MessageChanged or MessageDeleted })
@@ -65,7 +72,10 @@ public sealed partial class SlackSender(
         }
     }
 
-    /// <summary>有人 @bot：開頭是 @bot、白名單裡的人、目標對話確定，才回確認；不然回 ephemeral 說明。</summary>
+    /// <summary>
+    /// Someone wrote @bot: only with @bot at the start, from someone on the allow list, and with a certain target chat
+    /// does it answer with a confirmation; otherwise with an ephemeral explanation.
+    /// </summary>
     internal async Task OnMentionAsync(SlackEvent mention, CancellationToken ct)
     {
         if (mention is not { User: { } user, Channel: { } channel, Ts: { } ts, BotId: null }
@@ -86,7 +96,8 @@ public sealed partial class SlackSender(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // 讀不到 thread 上層那則（或查不到它在 Teams 上是哪則）就不知道送去哪，不能退回頻道的規則亂猜
+            // When the thread's parent cannot be read (or which Teams message it is cannot be found), there is no
+            // telling where to send it; do not fall back to guessing by the channel's rule.
             logger.LogWarning(ex, "Resolving the Teams chat for {Channel}/{Ts} failed", channel, ts);
             await slack.PostEphemeralAsync(channel, user, $"Couldn't work out where to send this ({ex.Message}). @mention again to retry.", null, threadTs, ct);
             return;
@@ -155,12 +166,12 @@ public sealed partial class SlackSender(
         }
         var key = $"{r.Channel}/{r.Ts}";
         if (!_inFlight.TryAdd(key, 0))
-            return; // 連點：第一次的還在送
+            return; // a double click: the first one is still sending
         try
         {
             var bot = await tracker.BotUserIdAsync(ct) ?? throw new InvalidOperationException("Slack auth.test failed; can't tell which reactions are the bot's");
 
-            // 按 Send 時才讀內容：確認前改過的錯字照改過的送
+            // The content is only read when Send is pressed: a typo fixed before confirming is sent as fixed.
             HistoryMessage? message;
             try
             {
@@ -209,7 +220,7 @@ public sealed partial class SlackSender(
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                await RespondReadFailedAsync(responseUrl, r, ex, ct); // @人、#頻道的名字查不到：不送出一串 id
+                await RespondReadFailedAsync(responseUrl, r, ex, ct); // the name of a @person or #channel cannot be found: do not send a string of ids
                 return;
             }
             if (SlackRichText.IsBlank(html))
@@ -221,8 +232,10 @@ public sealed partial class SlackSender(
             var clientMessageId = SendTracker.ClientMessageId(r.Ts);
             if (SendTracker.IsSending(message, bot) || SendTracker.IsFailed(message, bot))
             {
-                // 上次的嘗試沒有結論就先到對話裡找（這裡已經上了鎖，沒人在送）：停在 ⏳ 是送到一半 relay 重啟或 Slack 出錯；
-                // ⚠️ 是當時查不到，但訊息可能之後才出現在對話裡。Teams 不去重，直接重送可能變兩則
+                // The last try came to no conclusion, so look in the chat first (the lock is held here, so nobody is
+                // sending): stuck at ⏳ means that the relay restarted or Slack failed halfway;
+                // ⚠️ means that it was not found then, but the message may have appeared in the chat later. Teams does
+                // not remove duplicates, so sending right away could make two.
                 string? earlier;
                 try
                 {
@@ -230,7 +243,8 @@ public sealed partial class SlackSender(
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    // 查不了還是不知道：留著 Retry 之後再查（換一則重新 @bot 會是新的 ts，等於跳過這個檢查）
+                    // It could not be checked, so it is still unknown: keep Retry to check again later (a new message
+                    // with @bot would have a new ts, which skips this check).
                     await RespondUnknownAsync(responseUrl, r, ex.Message, ct);
                     return;
                 }
@@ -249,7 +263,8 @@ public sealed partial class SlackSender(
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // 還沒送：⏳ 沒按上的話 Retry 直接送，按上了也只是先查一次再送
+                // Nothing was sent: when ⏳ was not added Retry sends right away, and when it was, it only checks once
+                // before sending.
                 logger.LogWarning(ex, "Marking Slack message {Channel}/{Ts} as sending failed; nothing was sent", r.Channel, r.Ts);
                 await RespondWithRetryAsync(responseUrl, r, "Not sent to Teams", $"Couldn't mark the message as sending ({ex.Message}), so nothing was sent.", ct);
                 return;
@@ -260,7 +275,8 @@ public sealed partial class SlackSender(
             string? verifyError = null;
             if (outcome.Status == SendStatus.Unknown)
             {
-                // Teams 不會用 clientmessageid 去重，直接重送可能變兩則：先到對話裡找
+                // Teams does not use clientmessageid to remove duplicates, so sending again could make two: look in the
+                // chat first.
                 await Task.Delay(VerifyDelay, ct);
                 try
                 {
@@ -281,7 +297,8 @@ public sealed partial class SlackSender(
 
             if (outcome.Status == SendStatus.Unknown && verifyError is not null)
             {
-                // 結果不明：⏳ 與登記都留著（推回來時還認得），Retry 會先再查一次
+                // The result is unclear: both ⏳ and the registration stay (so it is still recognized when it is pushed
+                // back), and Retry checks again first.
                 await RespondUnknownAsync(responseUrl, r, verifyError, ct);
                 return;
             }
@@ -293,13 +310,14 @@ public sealed partial class SlackSender(
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // ⚠️ 沒按上也一樣給 Retry：還停在 ⏳ 的話 Retry 會先查一次再送
+                // Retry is offered even when ⚠️ was not added: with ⏳ still there, it checks once before sending.
                 logger.LogWarning(ex, "Marking Slack message {Channel}/{Ts} as failed didn't work", r.Channel, r.Ts);
                 failed = true;
             }
             if (!failed)
             {
-                // 標失敗前已經推回來了：送到了。那邊換表情要是失敗過，這裡再試一次
+                // It was pushed back before it was marked as failed, so it was delivered. If switching the emoji failed
+                // there, this tries once more.
                 await ConfirmAndRespondAsync(pending, null, target.Chat, responseUrl, r, ct);
                 return;
             }
@@ -316,9 +334,11 @@ public sealed partial class SlackSender(
     }
 
     /// <summary>
-    /// Teams 收下了：換成已送出表情，確認那則收掉（給了 <paramref name="done"/> 就改成這句）。換表情失敗也要回話：
-    /// 訊息已經在 Teams 上，不能給 Retry（Teams 不去重）。relay 沒重啟的話，推回來時會再試一次換表情；
-    /// 一直沒換成的那則停在 ⏳，之後有人按 Send 也會先查到它已經送過。
+    /// Teams took it: switches to the sent emoji and removes the confirmation (or changes it to <paramref name="done"/>
+    /// when given). It has to answer even when switching the emoji fails:
+    /// the message is in Teams already, so Retry must not be offered (Teams does not remove duplicates). Unless the
+    /// relay restarts, the push tries to switch the emoji once more;
+    /// one that is never switched stays at ⏳, and someone pressing Send later finds out first that it was sent.
     /// </summary>
     private async Task ConfirmAndRespondAsync(
         PendingSend send, string? teamsId, string? chat, string responseUrl, MessageRef r, CancellationToken ct, string? done = null)
@@ -334,14 +354,16 @@ public sealed partial class SlackSender(
             return;
         }
         if (done is null)
-            await slack.RespondAsync(responseUrl, new ResponseUrlRequest(DeleteOriginal: true), ct); // 已送出看表情
+            await slack.RespondAsync(responseUrl, new ResponseUrlRequest(DeleteOriginal: true), ct); // the emoji shows that it was sent
         else
             await Respond(responseUrl, done, ct);
     }
 
     /// <summary>
-    /// 送出中的過場訊息，附一個 Check again：relay 送到一半重啟、或最後的結果沒回到這裡時，使用者還有路可走
-    /// （那時沒人在送，按了會先到對話裡找再決定）。送出中按了會被鎖擋掉，什麼都不做。過場而已，回不了也照送。
+    /// The message shown while sending, with a Check again button: when the relay restarts halfway, or the final result
+    /// does not get back here, the user still has a way on (nobody is sending then, so pressing it looks in the chat
+    /// first and decides). Pressed while sending, it is stopped by the lock and does nothing. It is only for the
+    /// meantime: the message is sent even when this cannot be shown.
     /// </summary>
     private async Task RespondSendingAsync(string responseUrl, MessageRef r, CancellationToken ct)
     {
@@ -359,7 +381,10 @@ public sealed partial class SlackSender(
         }
     }
 
-    /// <summary>讀 Slack 失敗（不是那則不見了）：沒送新的東西，給 Retry 再讀一次。</summary>
+    /// <summary>
+    /// Reading from Slack failed (not because the message is gone): nothing new was sent, so offer Retry to read it
+    /// again.
+    /// </summary>
     private Task RespondReadFailedAsync(string responseUrl, MessageRef r, Exception ex, CancellationToken ct)
     {
         logger.LogWarning(ex, "Reading Slack message {Channel}/{Ts} for sending failed", r.Channel, r.Ts);
@@ -384,8 +409,11 @@ public sealed partial class SlackSender(
     }
 
     /// <summary>
-    /// 送去哪個對話。thread 裡：上層是自己的 bot 轉過來的 Teams 訊息，就送到它所在的對話、當成它的引用回覆；
-    /// 上層是別的 app 轉的就不送；上層是從 Slack 發過去的那則，也是引用回覆它。其他（頂層、上層是頻道裡的討論）：頻道只對到一個對話才送。
+    /// Which chat to send to. In a thread: when the parent is a Teams message our own bot relayed, to the chat it is
+    /// in, as a quoted reply to it;
+    /// when another app relayed the parent, it is not sent; when the parent was sent from Slack, also as a quoted reply
+    /// to it. Anything else (top level, or a parent that is a discussion in the channel) is only sent when the channel
+    /// maps to exactly one chat.
     /// </summary>
     internal async Task<SendTarget> ResolveTargetAsync(string channel, string? threadTs, CancellationToken ct)
     {
@@ -399,8 +427,10 @@ public sealed partial class SlackSender(
                 ? new SendTarget(chat, teamsId, null)
                 : SendTarget.Fail("This thread's Teams message doesn't say which chat it came from, so it can't be answered from here. Reply in Teams directly.");
         }
-        // 上層是從 Slack 發過去的（bot 按了已送出表情）：它在 Teams 上就是一則訊息，回它就是引用它。
-        // 頂層發話只會出現在只對到一個對話的頻道；Teams id 用它的 clientMessageId 到對話裡找，relay 重啟過也找得到
+        // The parent was sent from Slack (the bot added the sent emoji): in Teams it is a message, and replying to it
+        // means quoting it.
+        // Sending from the top level only happens in channels that map to one chat; its Teams id is found in the chat
+        // by its clientMessageId, which also works after the relay restarts.
         if (parent is { BotId: null, Ts: { } parentTs } && routed is [var sentTo]
             && tracker.IsSent(parent, (await bot.RequireAsync(ct)).UserId))
         {
@@ -416,7 +446,11 @@ public sealed partial class SlackSender(
         };
     }
 
-    /// <summary>從這則 Slack 訊息（<paramref name="ts"/>）送出去、在 Teams 上的那則；確定沒有回 null，查不完丟例外。只翻到它寫下的時間，不翻完整個對話。</summary>
+    /// <summary>
+    /// The Teams message that was sent from this Slack message (<paramref name="ts"/>); null when there certainly is
+    /// none, and an exception when that could not be checked to the end. It only pages back to when it was written, not
+    /// through the whole chat.
+    /// </summary>
     private Task<MessageDto?> FindSentAsync(string chat, string ts, CancellationToken ct)
     {
         var clientMessageId = SendTracker.ClientMessageId(ts);
@@ -424,8 +458,9 @@ public sealed partial class SlackSender(
     }
 
     /// <summary>
-    /// 這個頻道收哪些 Teams 對話。有 Routes 時只看 Routes（DefaultChannel 用不到）；
-    /// 沒有 Routes 而這是 DefaultChannel 時所有對話都進來，回 null（= 不知道送哪個）。
+    /// Which Teams chats this channel gets. With Routes, only Routes count (DefaultChannel is not used);
+    /// without Routes, when this is the DefaultChannel, every chat comes here, and it returns null (= no telling which
+    /// one to send to).
     /// </summary>
     private IReadOnlyList<string>? ChatsFor(string channel)
     {
@@ -438,7 +473,10 @@ public sealed partial class SlackSender(
 
     private bool IsSender(string user) => options.Value.Slack.Senders.Contains(user);
 
-    /// <summary>確認訊息裡的對話名稱：從 gateway 的對話清單查（快取一陣子），1:1 沒有名稱。</summary>
+    /// <summary>
+    /// The chat's name in the confirmation: from the gateway's list of chats (cached for a while); a 1:1 chat has no
+    /// name.
+    /// </summary>
     private async Task<string> ChatLabelAsync(string chat, CancellationToken ct)
     {
         if (_topics is not { } cached || DateTimeOffset.UtcNow - cached.At > TopicsTtl)
@@ -446,7 +484,7 @@ public sealed partial class SlackSender(
             if (await chats.GetChatTopicsAsync(ct) is { } topics)
                 _topics = cached = (topics, DateTimeOffset.UtcNow);
             else
-                cached = _topics ?? (new Dictionary<string, string?>(), DateTimeOffset.MinValue); // 查不到就用舊的，沒有舊的只顯示 id
+                cached = _topics ?? (new Dictionary<string, string?>(), DateTimeOffset.MinValue); // when it cannot be found use the old one, and without an old one show just the id
         }
         return cached.Topics.GetValueOrDefault(chat) ?? (cached.Topics.ContainsKey(chat) ? "a 1:1 chat" : chat);
     }
@@ -467,7 +505,7 @@ public sealed partial class SlackSender(
 
     private const string NotASender = "You're not on the list of people who can send to Teams from Slack (Relay:Slack:Senders).";
 
-    // 按鈕的 value：頻道|ts|thread_ts（頂層的 thread_ts 是空的）
+    // A button's value: channel|ts|thread_ts (thread_ts is empty at the top level).
     internal static string Ref(string channel, string ts, string? threadTs) => $"{channel}|{ts}|{threadTs}";
 
     internal static MessageRef? ParseRef(string? value) =>
@@ -480,7 +518,10 @@ public sealed partial class SlackSender(
 
     internal readonly record struct MessageRef(string Channel, string Ts, string? ThreadTs);
 
-    /// <summary>送去的對話；<c>ReplyToId</c> 有值 = 送成那則的引用回覆。<c>Error</c> 有值 = 送不了，原因給人看。</summary>
+    /// <summary>
+    /// The chat to send to; with a <c>ReplyToId</c>, it is sent as a quoted reply to that message. With an
+    /// <c>Error</c>, it cannot be sent, and this is the reason for people to read.
+    /// </summary>
     internal readonly record struct SendTarget(string? Chat, string? ReplyToId, string? Error)
     {
         public static SendTarget Fail(string error) => new(null, null, error);

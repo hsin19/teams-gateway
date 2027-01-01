@@ -1,10 +1,10 @@
 name: Release
 
-# 打 v* tag，或由 auto-release.yml 呼叫（那時 tag 還沒打，版本號從 inputs.tag 來）：
-# check.yml 過了之後，兩個 image 各在 x64 與 arm64 的原生 runner 上 build、smoke check，
-# 過了就把那一份推成 <版本>-<rid>；全部過了才合成 linux/amd64 + linux/arm64 的正式 tag。
-# image 由 .NET SDK 出（沒有 Dockerfile，ADR 0010）。
-# image tag：v1.2.3 → 1.2.3、1.2、sha-<短 sha>。部署端固定用其中一個（見根目錄 README〈部署〉）。
+# Runs on a v* tag, or when auto-release.yml calls it (the tag doesn't exist yet then, and the version comes from inputs.tag):
+# once check.yml passes, both images are built and smoke checked on native x64 and arm64 runners, and what passed is
+# pushed as <version>-<rid>. The release tags for linux/amd64 + linux/arm64 are assembled only when all of them passed.
+# The .NET SDK builds the images (no Dockerfile, ADR 0010).
+# Image tags: v1.2.3 → 1.2.3, 1.2, sha-<short sha>. The deployment pins one of them (see README, "Deployment").
 on:
   push:
     tags: ['v*']
@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 
-# 同一個 tag 一次只跑一個 release，跑到一半不取消：tag 推了一半比晚一點推完更糟
+# One release at a time per tag, and never cancelled halfway: a half-pushed tag is worse than a later one
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
@@ -27,7 +27,7 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
 
-  # tag 不合格式就在 build 之前擋下來
+  # A badly formed tag is stopped before the build
   meta:
     name: Resolve version and image tags
     runs-on: ubuntu-24.04
@@ -36,7 +36,7 @@ jobs:
       version: ${{ steps.tags.outputs.version }}
       tags: ${{ steps.tags.outputs.tags }}
     steps:
-      # pre-release（v1.2.3-rc.1）不給 major.minor tag，1.2 才會一直指向正式版
+      # A pre-release (v1.2.3-rc.1) gets no major.minor tag, so 1.2 always points to a stable version
       - name: Resolve image tags
         id: tags
         env:
@@ -55,8 +55,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
-  # 每個架構都要真的跑過才推：arm64 的部署端拿到的是 arm64 那份。smoke 過的那一份直接推成 <版本>-<rid>，
-  # 推出去的就是跑過的。部署端只用正式 tag，這裡推上去的在 publish 合成之前用不到
+  # Each architecture has to really run before it is pushed: an arm64 deployment gets the arm64 one. What passed the smoke
+  # check is pushed as <version>-<rid>, so what is out there is what ran. Deployments only use the release tags, so nothing
+  # uses these until publish assembles them
   build:
     name: Build and smoke check (${{ matrix.app.image }}, ${{ matrix.platform.rid }})
     needs: [check, meta]
@@ -71,7 +72,7 @@ jobs:
           - image: teams-gateway
             project: services/TeamsGateway.Gateway
             health: /health
-          # /health 要有 Slack 頻道、連著 gateway，在這裡一定是 Unhealthy，所以只看 /alive
+          # /health needs a Slack channel and a connection to the gateway, so here it is always Unhealthy: check /alive only
           - image: teams-slack-relay
             project: services/TeamsGateway.SlackRelay
             health: /alive
@@ -100,7 +101,7 @@ jobs:
           -p:ContainerImageTag=smoke
           -p:Version=${{ needs.meta.outputs.version }}
 
-      # Native AOT 在 AOT 版的 SDK image 裡編（clang 等工具鏈都在裡面），跟本機出 image 的做法一樣（見 services/TeamsGateway.SlackRelay/README.md〈Native AOT〉）
+      # Native AOT compiles inside the AOT SDK image (it has clang and the rest of the toolchain), the same way as building the image locally (see services/TeamsGateway.SlackRelay/README.md, "Native AOT")
       - name: Build AOT image into local Docker
         if: ${{ matrix.app.aot }}
         run: |
@@ -112,8 +113,9 @@ jobs:
             -p:ContainerArchiveOutputPath=/src/image.tar.gz
           docker load -i image.tar.gz
 
-      # 沒有 secret、沒有 Teams 登入、也沒有 gateway 給 relay 連，要抓的是 image 本身壞掉（少了檔案、一啟動就掛）。
-      # gateway 照樣會 migrate SQLite、回 /health（含 DB）；/data 要讓 uid 1654 寫得進去，跟部署端一樣
+      # No secrets, no Teams sign-in, and no gateway for the relay to connect to: this catches a broken image (a missing file, a
+      # crash at startup). The gateway still migrates SQLite and answers /health (DB included); uid 1654 has to be able to write
+      # to /data, as in the deployment
       - name: Smoke check
         run: |
           image="${{ matrix.app.image }}:smoke"
@@ -145,7 +147,7 @@ jobs:
         run: |
           target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE:$VERSION-$RID"
           docker tag "$IMAGE:smoke" "$target"
-          # GHCR 偶爾會回 unknown blob，重推就過
+          # GHCR sometimes answers unknown blob; pushing again works
           for attempt in 1 2 3; do
             docker push "$target" && exit 0
             echo "::warning::Push to GHCR failed (attempt $attempt of 3)"
@@ -157,10 +159,10 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           RID: ${{ matrix.platform.rid }}
 
-  # auto-release.yml 呼叫時才需要：自己打 tag 觸發的，tag 已經在了。
-  # 一定要在 publish 之前：版本號先由 tag 佔住，才不會隔天重試時拿不同的 commit 覆寫已經公開的版本；
-  # 版本號被別人先用掉的話 push 會失敗，也不會走到 publish。
-  # GITHUB_TOKEN 推的 tag 不會再觸發這個 workflow，所以不會發兩次
+  # Only when auto-release.yml calls this: for a run triggered by pushing a tag, the tag is already there.
+  # It has to come before publish: the tag reserves the version, so a retry the next day can't overwrite a public version
+  # with another commit. If someone else took the version first, the push fails and publish is never reached.
+  # A tag pushed with GITHUB_TOKEN doesn't trigger this workflow again, so nothing is released twice
   tag:
     name: Tag the commit being released
     if: ${{ inputs.tag != '' }}
@@ -177,13 +179,13 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          # annotated：要記下發版的時間，next-version.sh 靠它算離上次發版幾天
+          # Annotated: it has to record when it was released, which next-version.sh uses to count the days since the last release
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"
 
-  # 每個 build job 都過了才走到這裡：把兩個架構合成一個 image index，每個正式 tag 都指向它。
-  # tag 被跳過（自己打 tag 觸發的）也要跑，所以條件要自己寫
+  # Reached only when every build job passed: assembles both architectures into one image index that every release tag points to.
+  # It also has to run when the tag job is skipped (a run triggered by pushing a tag), so the condition is written out
   publish:
     name: Merge multi-arch tags (${{ matrix.image }})
     needs: [meta, build, tag]

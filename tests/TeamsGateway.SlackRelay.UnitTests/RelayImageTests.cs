@@ -12,9 +12,9 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 圖片轉進 Slack：訊息裡的 <c>views/imgo</c> 是 Teams 的預覽縮圖（寬最多 800px、重壓成 JPEG），
-/// relay 要先抓同一個物件的原圖，抓不到或格式 Slack 顯示不了才退回預覽圖；只在 OneDrive 的附件圖用分享連結抓原檔。
-/// 內容是合成的假資料。
+/// Relaying images to Slack: <c>views/imgo</c> in a message is Teams' preview (at most 800px wide, recompressed as JPEG).
+/// The relay first fetches the original of the same object, and falls back to the preview only when it can't be fetched or Slack can't display its format. An attached image that is only in OneDrive is fetched through its share link.
+/// The contents are made up.
 /// </summary>
 public class RelayImageTests
 {
@@ -23,7 +23,7 @@ public class RelayImageTests
     private const string Original = "https://us-api.asm.skype.com/v1/objects/0-a/views/imgpsh_fullsize_anim";
     private const string Share = "https://1drv.ms/i/c/x/abc";
 
-    // 內嵌圖片：抓到原圖就直接用，不再抓預覽圖
+    // Inline image: once the original is fetched it is used, and the preview isn't fetched
     [Fact]
     public async Task Inline_image_relays_the_full_size_original()
     {
@@ -35,7 +35,7 @@ public class RelayImageTests
         Assert.Equal(["F1"], images);
     }
 
-    // 附件圖片給的預覽網址也是 views/imgo，一樣換成原圖
+    // An image attachment's preview URL is views/imgo too, and is replaced by the original in the same way
     [Fact]
     public async Task Attached_image_relays_the_full_size_original()
     {
@@ -47,7 +47,7 @@ public class RelayImageTests
         Assert.Equal(["F1"], images);
     }
 
-    // 原圖抓不到（gateway 回 502）就退回預覽圖，圖照樣轉過去
+    // The original can't be fetched (the gateway returns 502): fall back to the preview, and the image is still relayed
     [Fact]
     public async Task Falls_back_to_the_preview_when_the_original_fails()
     {
@@ -63,7 +63,7 @@ public class RelayImageTests
         Assert.Equal(["F1"], images);
     }
 
-    // 原圖是 Slack image block 顯示不了的格式（webp），退回一律是 JPEG 的預覽圖
+    // The original has a format Slack's image block can't display (webp): fall back to the preview, which is always JPEG
     [Fact]
     public async Task Falls_back_to_the_preview_when_slack_cannot_show_the_original()
     {
@@ -79,7 +79,7 @@ public class RelayImageTests
         Assert.Equal(["F1"], images);
     }
 
-    // 不是 views/imgo 的網址（已經是原圖等）照原樣抓
+    // A URL that isn't views/imgo (already the original, and so on) is fetched as it is
     [Fact]
     public async Task Other_media_urls_are_fetched_as_is()
     {
@@ -91,7 +91,7 @@ public class RelayImageTests
         Assert.Equal(["F1"], images);
     }
 
-    // 只在 OneDrive 的附件圖（沒有預覽圖）：經 gateway 用分享連結抓原檔，貼成圖、不再列成附件連結
+    // An attached image that is only in OneDrive (no preview): fetch the original by its share link through the gateway and post it as an image, no longer as an attachment link
     [Fact]
     public async Task OneDrive_only_image_is_relayed_through_its_share_link()
     {
@@ -104,11 +104,11 @@ public class RelayImageTests
         Assert.DoesNotContain("Attachment", post.GetProperty("text").GetString());
     }
 
-    // OneDrive 的圖抓不到（分享不公開、格式 Slack 顯示不了…）：退回貼分享連結，不說「轉不過來」
+    // The OneDrive image can't be fetched (the share isn't public, Slack can't display the format…): fall back to posting the share link, without saying it couldn't be relayed
     [Fact]
     public async Task OneDrive_only_image_falls_back_to_the_link_when_it_cannot_be_fetched()
     {
-        var gateway = new MediaGateway(); // 一律 502
+        var gateway = new MediaGateway(); // always 502
 
         var post = await PostAsync(gateway, "", [new AttachmentDto("pasted-image.png", "png", null, Share)]);
 
@@ -118,7 +118,7 @@ public class RelayImageTests
         Assert.DoesNotContain("could not be forwarded", text);
     }
 
-    // 有預覽圖的圖抓不到，照舊註記轉不過來（不改列連結）
+    // An image with a preview can't be fetched: note that it couldn't be relayed, as before (no link instead)
     [Fact]
     public async Task Previewed_image_that_fails_is_still_noted_as_not_forwarded()
     {
@@ -129,7 +129,7 @@ public class RelayImageTests
         Assert.DoesNotContain("Attachment", text);
     }
 
-    // 一則最多帶 10 張：超過的要講，不能默默不見
+    // At most 10 images per message: say so when there are more, don't drop them silently
     [Fact]
     public async Task Images_over_the_limit_are_reported()
     {
@@ -143,7 +143,7 @@ public class RelayImageTests
         Assert.Contains("_(2 images could not be forwarded)_", post.GetProperty("text").GetString());
     }
 
-    // 剛上傳的圖 Slack 可能還沒處理完（invalid_blocks）：等一下再試，一直不行就改送純文字，不能整則不見
+    // Slack may not have finished processing an image just uploaded (invalid_blocks): wait and try again, and if it keeps failing send plain text only, rather than lose the whole message
     [Theory]
     [InlineData(1, true)]
     [InlineData(int.MaxValue, false)]
@@ -163,7 +163,7 @@ public class RelayImageTests
         Assert.Equal(!withImage, sent.GetProperty("text").GetString()!.Contains("could not be displayed", StringComparison.Ordinal));
     }
 
-    /// <summary>轉一則 Bob 的訊息，回傳貼到 Slack 那則訊息裡 image block 引用的 Slack file id。</summary>
+    /// <summary>Relays one of Bob's messages and returns the Slack file ids that the image blocks of the Slack message refer to.</summary>
     private static async Task<IReadOnlyList<string>> RelayAsync(MediaGateway gateway, string content, IReadOnlyList<AttachmentDto>? attachments = null) =>
         Images(await PostAsync(gateway, content, attachments));
 
@@ -175,7 +175,7 @@ public class RelayImageTests
                 .ToList()
             : [];
 
-    /// <summary>轉一則 Bob 的訊息，回傳貼到 Slack 的 <c>chat.postMessage</c> body。</summary>
+    /// <summary>Relays one of Bob's messages and returns the <c>chat.postMessage</c> body posted to Slack.</summary>
     private static async Task<JsonElement> PostAsync(MediaGateway gateway, string content, IReadOnlyList<AttachmentDto>? attachments = null)
     {
         var slack = new RecordingSlack();
@@ -199,7 +199,7 @@ public class RelayImageTests
         return slack.Requests.Single(r => r.Method == "chat.postMessage").Body;
     }
 
-    /// <summary>假的 gateway <c>/v1/media</c>：記下依序抓了哪些網址，照表回狀態碼與 Content-Type；表上沒有的回 502。</summary>
+    /// <summary>Fake gateway <c>/v1/media</c>: records which URLs are fetched in which order, and returns the status code and Content-Type from a table; 502 for those not in it.</summary>
     private sealed class MediaGateway : HttpMessageHandler
     {
         private readonly Dictionary<string, (HttpStatusCode Status, string ContentType)> _media = [];

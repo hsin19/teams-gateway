@@ -8,7 +8,7 @@ namespace TeamsGateway.SlackRelay.UnitTests;
 
 public class GatewayEventStreamTests
 {
-    // 兩則 message 事件，中間夾一個非 message 事件、結尾一則壞 JSON
+    // Two message events with an event of another kind in between, and broken JSON at the end
     private const string SseBody =
         "id: 7\n" +
         "event: message\n" +
@@ -36,14 +36,14 @@ public class GatewayEventStreamTests
             events.Add(evt);
         var messages = events.Select(e => e.Message!).ToList();
 
-        Assert.Equal(["7", "8"], events.Select(e => e.Id)); // SSE id 是事件序號，續接用它
+        Assert.Equal(["7", "8"], events.Select(e => e.Id)); // the SSE id is the event's sequence number, which resuming uses
         Assert.Equal(["100", "101"], messages.Select(m => m.Id));
         Assert.Equal("hi", messages[0].Content);
         Assert.Equal("Me", messages[0].FromName);
         Assert.Equal("second", messages[1].Content);
     }
 
-    // 剛重啟沒有序號才帶 afterMessage；有序號就只用序號
+    // afterMessage is only sent right after a restart, without a sequence number; with one, only the number is used
     [Theory]
     [InlineData(null, "1792640000000", "/v1/events?chats=19%3Ax%40thread.v2&afterMessage=1792640000000")]
     [InlineData("42", "1792640000000", "/v1/events?chats=19%3Ax%40thread.v2")]
@@ -84,7 +84,7 @@ public class GatewayEventStreamTests
     [Fact]
     public async Task Silent_connection_times_out_instead_of_hanging()
     {
-        // half-open 的 TCP：沒資料也沒斷線。沒有逾時的話 ReadLineAsync 會永遠卡住、relay 不會重連
+        // Half-open TCP: no data, but no disconnect either. Without a timeout ReadLineAsync hangs forever and the relay never reconnects
         var http = new HttpClient(new SilentHandler()) { BaseAddress = new Uri("http://localhost") };
         var stream = new GatewayEventStream(http, NullLogger<GatewayEventStream>.Instance, idleTimeout: TimeSpan.FromMilliseconds(200));
 
@@ -99,7 +99,7 @@ public class GatewayEventStreamTests
     [Fact]
     public async Task Slow_consumer_does_not_trip_the_idle_timeout()
     {
-        // 處理一則訊息（例如傳圖到 Slack）比逾時還久，不能被當成 gateway 沒動靜
+        // Handling a message (uploading an image to Slack, say) takes longer than the timeout: that must not count as silence from the gateway
         var http = new HttpClient(new ChunkedHandler(SseBody.Split("\n\n").Select(e => e + "\n\n").ToArray()))
         {
             BaseAddress = new Uri("http://localhost"),
@@ -116,7 +116,7 @@ public class GatewayEventStreamTests
         Assert.Equal(["7", "8"], ids);
     }
 
-    // /health 看這個：連上之後到串流結束（對方關掉、逾時、呼叫端不讀了）之間才是 true
+    // /health reads this: it is true only from connecting until the stream ends (closed by the other side, timed out, or no longer read)
     [Fact]
     public async Task Connected_only_while_the_stream_is_open()
     {
@@ -132,7 +132,7 @@ public class GatewayEventStreamTests
         Assert.False(stream.Connected);
     }
 
-    // 半死的連線逾時丟例外後也要變回 false，不然 /health 會一直說連著
+    // It also has to go back to false after a half-dead connection times out with an exception, or /health would keep saying connected
     [Fact]
     public async Task Not_connected_after_the_idle_timeout()
     {
@@ -149,7 +149,7 @@ public class GatewayEventStreamTests
         Assert.False(stream.Connected);
     }
 
-    /// <summary>每次 ReadAsync 吐一段（每個 SSE 事件一段），吐完就結束；會檢查取消。</summary>
+    /// <summary>Gives one chunk per ReadAsync (one per SSE event) and then ends; honors cancellation.</summary>
     private sealed class ChunkedHandler(string[] chunks) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -179,7 +179,7 @@ public class GatewayEventStreamTests
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new NeverStream()) });
     }
 
-    /// <summary>讀了就一直等，直到被取消。</summary>
+    /// <summary>A read waits until it is cancelled.</summary>
     private class NeverStream : Stream
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)

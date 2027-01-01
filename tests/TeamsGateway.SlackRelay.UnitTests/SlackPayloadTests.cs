@@ -7,8 +7,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// Slack 請求從匿名物件換成具名 record + source-gen：送出去的 JSON 要跟原本一樣（欄位順序不論）。
-/// <see cref="Previous"/> 是原本 SlackClient 的序列化設定，匿名物件照抄原本的寫法。
+/// Slack requests went from anonymous objects to named records + source-gen: the JSON sent has to be the same as before (whatever the order of the fields).
+/// <see cref="Previous"/> is SlackClient's original serialization setup, and the anonymous objects copy the original code.
 /// </summary>
 public class SlackPayloadTests
 {
@@ -44,7 +44,7 @@ public class SlackPayloadTests
             Current(new SlackMessageRequest("C1", "hi", null, Metadata: new SlackMetadata("teams_relay", new SlackRelayPayload("1", null)))));
     }
 
-    // chat.update 沒圖要明確送空 blocks，Slack 才會清掉舊圖
+    // Without images chat.update has to send explicitly empty blocks, or Slack doesn't remove the old image
     [Fact]
     public void Update_clears_blocks_with_empty_array() =>
         AssertSameJson(
@@ -64,7 +64,7 @@ public class SlackPayloadTests
     public void Join_and_uploaded_files()
     {
         AssertSameJson(new { channel = "C1" }, JsonSerializer.Serialize(new JoinRequest("C1"), SlackJsonContext.Default.JoinRequest));
-        // 原本這個用的是預設設定（非 Web），欄位名剛好都是小寫
+        // This one used the default settings (not Web); its field names happened to be all lower case
         Assert.Equal(
             JsonSerializer.Serialize(new[] { new { id = "F1", title = "teams-image.png" } }),
             JsonSerializer.Serialize([new UploadedFile("F1", "teams-image.png")], SlackJsonContext.Default.UploadedFileArray));

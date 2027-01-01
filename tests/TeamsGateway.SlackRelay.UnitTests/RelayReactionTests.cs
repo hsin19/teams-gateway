@@ -9,8 +9,8 @@ using TeamsGateway.SlackRelay.Slack;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// Teams 有人按 / 收回表情：thread 裡留言誰做了什麼，bot 在原訊息按 / 收回同一個 Slack 表情。
-/// 留言夾著 gateway 的事件序號，relay 重啟後重送同一個事件時不再貼。
+/// Someone adds / removes a reaction in Teams: a comment in the thread says who did what, and the bot adds / removes the same Slack emoji on the original message.
+/// The comment carries the gateway's event sequence number, so the same event sent again after a relay restart isn't posted twice.
 /// </summary>
 public class RelayReactionTests
 {
@@ -33,7 +33,7 @@ public class RelayReactionTests
             (react.Body.GetProperty("channel").GetString(), react.Body.GetProperty("timestamp").GetString(), react.Body.GetProperty("name").GetString()));
     }
 
-    // 還有別人按著：只留言，bot 的表情不拿掉
+    // Others still have it: only comment, and leave the bot's emoji on
     [Fact]
     public async Task Removed_reaction_keeps_mirror_while_others_still_react()
     {
@@ -51,7 +51,7 @@ public class RelayReactionTests
         Assert.Equal("heart", slack.Requests.Single(r => r.Method == "reactions.remove").Body.GetProperty("name").GetString());
     }
 
-    // 頂層發到 Teams 的那則上有 bot 的狀態表情：Teams 的同名表情收回時不能把它拿掉
+    // A message sent to Teams from the top level has the bot's status emoji on it: removing a Teams reaction of the same name must not take it off
     [Fact]
     public async Task Human_send_status_reaction_is_not_removed_by_mirroring()
     {
@@ -63,7 +63,7 @@ public class RelayReactionTests
         Assert.DoesNotContain(slack.Requests, r => r.Method.StartsWith("reactions.", StringComparison.Ordinal));
     }
 
-    // thread 裡同一個序號的表情留言是別的 bot 貼的（共用頻道時）：不是我們貼的，照樣要貼
+    // The comment with the same sequence number in the thread is from another bot (in a shared channel): it isn't ours, so still post
     [Fact]
     public async Task Reaction_notes_from_another_bot_do_not_count()
     {
@@ -79,7 +79,7 @@ public class RelayReactionTests
         Assert.Single(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 一般 bot 轉的訊息：已送出表情設成 +1 時，Teams 的 like 照樣鏡像成 👍
+    // An ordinary message relayed by the bot: when the sent emoji is set to +1, a like in Teams is still mirrored as 👍
     [Fact]
     public async Task Status_emoji_is_still_mirrored_on_a_relayed_message()
     {
@@ -90,7 +90,7 @@ public class RelayReactionTests
         Assert.Equal("+1", slack.Requests.Single(r => r.Method == "reactions.add").Body.GetProperty("name").GetString());
     }
 
-    // 人從 Slack 發的那則：Teams 按了跟狀態同名的表情也不鏡像（只留言），收回時才不會連 bot 的一起拿掉
+    // A message a person sent from Slack: a Teams reaction with the same name as the status isn't mirrored either (only commented), so removing it doesn't take the bot's off too
     [Fact]
     public async Task Status_emoji_added_in_teams_is_not_mirrored_on_a_human_send()
     {
@@ -102,7 +102,7 @@ public class RelayReactionTests
         Assert.DoesNotContain(slack.Requests, r => r.Method.StartsWith("reactions.", StringComparison.Ordinal));
     }
 
-    // 人從 Slack 發的那則：跟狀態無關的表情照樣鏡像
+    // A message a person sent from Slack: reactions that have nothing to do with the status are still mirrored
     [Fact]
     public async Task Other_emoji_is_mirrored_on_a_human_send()
     {
@@ -113,7 +113,7 @@ public class RelayReactionTests
         Assert.Equal("heart", slack.Requests.Single(r => r.Method == "reactions.add").Body.GetProperty("name").GetString());
     }
 
-    // 在原訊息按表情失敗只記 warning：thread 留言照貼，不重試整筆
+    // A failed reaction on the original message only logs a warning: the thread comment is still posted, and the whole event isn't retried
     [Fact]
     public async Task Failed_reaction_mirror_is_best_effort()
     {
@@ -126,7 +126,7 @@ public class RelayReactionTests
         Assert.Single(slack.Requests, r => r.Method == "chat.postMessage");
     }
 
-    // 對不到 Slack 表情：留言照留（顯示原始代碼），不按原生表情
+    // No matching Slack emoji: the comment stays (showing the raw code) and no native reaction is added
     [Fact]
     public async Task Unknown_emoji_is_noted_without_mirror()
     {
@@ -136,7 +136,7 @@ public class RelayReactionTests
         Assert.DoesNotContain(slack.Requests, r => r.Method.StartsWith("reactions.", StringComparison.Ordinal));
     }
 
-    // 那則沒轉過：沒地方掛，什麼都不做
+    // That message was never relayed: there is nowhere to put it, so do nothing
     [Fact]
     public async Task Reaction_on_unrelayed_message_is_ignored()
     {
@@ -145,7 +145,7 @@ public class RelayReactionTests
         Assert.Empty(slack.Requests);
     }
 
-    // 留言夾著事件序號，之後重送才認得出來
+    // The comment carries the event's sequence number, so a later repeat can be recognized
     [Fact]
     public async Task Note_carries_the_event_seq()
     {
@@ -156,12 +156,12 @@ public class RelayReactionTests
         Assert.Equal(Seq, metadata.GetProperty("event_payload").GetProperty("seq").GetInt64());
     }
 
-    // relay 重啟後從 afterMessage 續接會重送表情事件：thread 裡已經有這個序號的留言就不再貼，原生表情照按（冪等）
+    // After a relay restart, resuming from afterMessage sends the reaction events again: a sequence number that already has a comment in the thread isn't posted again, while the native reaction still is (idempotent)
     [Fact]
     public async Task Replayed_reaction_already_noted_in_thread_is_not_noted_again()
     {
         var (worker, slack) = Worker();
-        // conversations.replies 第一則是原訊息本身，後面才是回覆；seq 42 = Seq
+        // The first item of conversations.replies is the original message itself, and the replies come after it; seq 42 = Seq
         slack.Responses["conversations.replies"] = """
             {"ok":true,"messages":[
               {"ts":"111.222","text":"*Bob*:\nhello","metadata":{"event_type":"teams_relay","event_payload":{"teams_id":"1792640000000"}}},
@@ -175,7 +175,7 @@ public class RelayReactionTests
         Assert.Single(slack.Requests, r => r.Method == "reactions.add");
     }
 
-    // 同一個 relay 行程裡重送（SSE 斷線重連）：記憶體裡記得貼過，也不再回 Slack 讀 thread
+    // Sent again within the same relay process (SSE reconnects): memory knows it was posted, so Slack's thread isn't read again either
     [Fact]
     public async Task Same_event_twice_is_noted_once_and_thread_is_read_once()
     {
@@ -189,7 +189,7 @@ public class RelayReactionTests
         Assert.Single(slack.Requests, r => r.Method == "conversations.replies");
     }
 
-    // 沒有事件序號（SSE 沒帶 id）：沒得去重，照貼，也不用讀 thread
+    // No event sequence number (SSE gave no id): nothing to deduplicate by, so post it, without reading the thread
     [Fact]
     public async Task Reaction_without_seq_is_noted_without_reading_thread()
     {

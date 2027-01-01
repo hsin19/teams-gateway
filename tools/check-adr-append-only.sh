@@ -1,10 +1,12 @@
 #!/bin/bash
-# 已經存在的 ADR 正文不改寫：後來的修正、例外、變化用括號補在相關句子後面（括號裡的內容可以改）；
-# 整個推翻就另開一份新的 ADR，在舊的那份加一句指向它。所以拿掉括號之後，原本的字只能多、不能少或改。
-# 排版不算改寫：兩邊都拿掉括號、再用 oxfmt 排過才比，表格對齊、強調符號、空白與空行的差異比不出來。
-# PR 由 pr.yml 經 task history 跑。
+# The text of an existing ADR is not rewritten: later corrections, exceptions and changes go in parentheses after the
+# sentence they amend (what is in parentheses may change). A decision that is overturned gets a new ADR, and the old one
+# gains a sentence pointing to it. So without the parentheses, the original text can only grow, never shrink or change.
+# Layout is not rewriting: both sides lose their parentheses and go through oxfmt before they are compared, so table
+# alignment, emphasis marks, spaces and blank lines make no difference.
+# pr.yml runs it on PRs through task history.
 #
-# 用法：tools/check-adr-append-only.sh <base>..<head>
+# Usage: tools/check-adr-append-only.sh <base>..<head>
 set -euo pipefail
 
 [[ ${1:-} == *..* ]] || {
@@ -17,7 +19,7 @@ command -v npx >/dev/null || {
 }
 cd "$(git rev-parse --show-toplevel)"
 head=${1##*..}
-# 從分岔點比：main 後來的變動不算這個 PR 的；這個 PR 新增的 ADR 不受限制（還在寫）
+# Compare from the merge base: what main changed later is not this PR's. ADRs this PR adds are free to change (still being written)
 base=$(git merge-base "${1%%..*}" "$head")
 status=0
 while read -r file; do
@@ -28,13 +30,13 @@ name, *versions = sys.argv[1:]
 
 def body(path):
     text = open(path, encoding="utf-8").read()
-    while True:  # 由內而外拿掉括號（全形、半形），巢狀的也一起
+    while True:  # remove parentheses from the inside out (full width and half width), nested ones included
         stripped = re.sub(r"\uff08[^\uff08\uff09]*\uff09|\([^()]*\)", "", text)
         if stripped == text:
             return text
         text = stripped
 
-# 拿掉括號之後才排版：括號裡改短、表格欄寬跟著縮回去，也不會變成「刪掉了空白」
+# Format only after removing the parentheses: when shorter text in them narrows a table's columns, it doesn't look like "deleted spaces"
 with tempfile.TemporaryDirectory() as folder:
     files = [pathlib.Path(folder, f"{side}.md") for side in ("old", "new")]
     for file, version in zip(files, versions):
@@ -54,6 +56,6 @@ PY
     then
         status=1
     fi
-    # --no-renames：改名當成刪掉再新增，舊的那份照樣算刪除
+    # --no-renames: a rename counts as a deletion and an addition, so the old file still counts as deleted
 done < <(git diff --name-only --no-renames --diff-filter=MD "$base" "$head" -- 'docs/adr/*.md')
 exit $status

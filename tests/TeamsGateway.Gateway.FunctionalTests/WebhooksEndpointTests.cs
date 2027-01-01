@@ -8,7 +8,7 @@ using TeamsGateway.Gateway.Events;
 
 namespace TeamsGateway.Gateway.FunctionalTests;
 
-/// <summary>webhook 登記：目標網址不能拿 gateway 當跳板打內網 / metadata；只收登記之後的事件。</summary>
+/// <summary>Webhook registration: the target URL can't use the gateway to reach the internal network or metadata, and only events after the registration are delivered.</summary>
 public sealed class WebhooksEndpointTests(GatewayAppFixture fx) : IClassFixture<GatewayAppFixture>
 {
     [Theory]
@@ -43,11 +43,11 @@ public sealed class WebhooksEndpointTests(GatewayAppFixture fx) : IClassFixture<
         await using var scope = fx.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<GatewayDbContext>>().CreateDbContextAsync(ct);
         var stored = (await db.WebhookSubscriptions.SingleAsync(w => w.Id == id, ct)).Secret;
-        Assert.DoesNotContain(secret, stored); // DB 裡不是明文
+        Assert.DoesNotContain(secret, stored); // not in plain text in the DB
         Assert.Equal(secret, scope.ServiceProvider.GetRequiredService<WebhookSecretProtector>().Unprotect(stored));
     }
 
-    // 登記之前就有的事件不補送：游標從登記當下最新的序號開始
+    // Events from before the registration aren't sent: the cursor starts at the newest sequence number at that moment
     [Fact]
     public async Task New_webhook_starts_after_the_latest_event()
     {

@@ -1,8 +1,8 @@
 name: Canary
 
-# 每天對部署端跑一次 live E2E，抓 Teams 改了非官方 API 把我們弄壞的情況。
-# 會真的發訊息，所以只有排程和手動觸發，不掛在 PR 或 push 上。
-# runner 上只有 gateway 的 API key，Teams cookie 一直待在 gateway 那台。
+# Runs the live E2E tests against the deployment every day, to catch Teams changing its unofficial API and breaking us.
+# It sends real messages, so it only runs on a schedule or by hand, never on a PR or a push.
+# The runner only has the gateway's API key; the Teams cookies never leave the gateway's machine.
 on:
   schedule:
     - cron: '23 1 * * *'
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   canary:
-    # fork 沒有部署端，也沒有這些 secret
+    # A fork has no deployment and none of these secrets
     if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-24.04
     environment: canary
@@ -28,7 +28,7 @@ jobs:
       TEAMS_E2E_CHAT: ${{ secrets.TEAMS_E2E_CHAT }}
 
     steps:
-      # 沒有 API key 時打 gateway 的測試都會 skip：少設 secret 會變成假綠燈，所以先擋
+      # Without an API key every test that calls the gateway is skipped: a missing secret would look green, so stop here first
       - name: Require canary secrets
         run: |
           for name in GATEWAY_BASE_URL GATEWAY_API_KEY TEAMS_E2E_CHAT; do
@@ -38,7 +38,7 @@ jobs:
             fi
           done
 
-      # 先記下打的是哪一版：失敗時對得上是哪次換版弄壞的。連不上就記 unknown，讓後面的測試說明是哪裡壞了
+      # Record the version under test first, so a failure can be traced to the upgrade that caused it. If it can't be reached, record unknown and let the tests below say what is broken
       - name: Target version
         run: |
           version="$(curl -fsS --max-time 10 "$GATEWAY_BASE_URL/version" || echo unknown)"

@@ -14,7 +14,7 @@ public class MessageLinksTests
         var links = new MessageLinks();
         links.Remember("old", "C1", Ts(now.AddDays(-8)), "old text", 1);
         links.Remember("new", "C1", Ts(now.AddHours(-1)), "new text", 2);
-        links.Remember("weird", "C1", "not-a-ts", "?", 3); // 看不懂的 ts 不刪
+        links.Remember("weird", "C1", "not-a-ts", "?", 3); // an unreadable ts is not removed
 
         links.PruneOlderThan(now - MessageLinks.MaxAge);
 
@@ -38,7 +38,7 @@ public class MessageLinksTests
         Assert.Equal("b", links.NewestTeamsId());
     }
 
-    // 人從 Slack 發的那則（ADR 0012）不當續接點：剛啟動就按 Send 時它最新，從它之後續接會跳過停機期間 Teams 上的訊息
+    // A message a person sent from Slack (ADR 0012) is not a resume point: when Send is pressed right after startup it is the newest, and resuming after it would skip what was written in Teams during the downtime
     [Fact]
     public void NewestTeamsId_ignores_sends_from_slack()
     {
@@ -50,7 +50,7 @@ public class MessageLinksTests
         Assert.Equal("relayed", links.NewestTeamsId());
     }
 
-    // 常駐很久也不會一直長：記到一定量會自動清舊的
+    // It doesn't grow forever in a long-running service: after a certain number, old ones are cleaned up automatically
     [Fact]
     public void Remember_prunes_periodically()
     {

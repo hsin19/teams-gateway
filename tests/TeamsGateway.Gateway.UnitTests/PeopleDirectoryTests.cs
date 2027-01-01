@@ -32,13 +32,13 @@ public class PeopleDirectoryTests
         Assert.Equal("skype-token", request.Headers.GetValues("x-skypetoken").Single());
     }
 
-    // 401：回 null 讓呼叫端換 token 重試
+    // 401: returns null so the caller gets a new token and retries
     [Fact]
     public async Task Fetch_returns_null_on_unauthorized() =>
         Assert.Null(await PeopleDirectory.FetchAsync(
             new HttpClient(new StubHandler(HttpStatusCode.Unauthorized, "")), Token, ["8:live:alice"], TestContext.Current.CancellationToken));
 
-    // 沒有 MT token 就不打（打了也是 401）
+    // Without an MT token it doesn't call at all (it would only be a 401)
     [Fact]
     public async Task Fetch_without_mt_token_skips_the_call()
     {
@@ -50,7 +50,7 @@ public class PeopleDirectoryTests
         Assert.Null(handler.Request);
     }
 
-    // 名字只是附加資訊：Teams 回錯誤或一直不回，都當成查不到，不能讓等著它的訊息進不來
+    // A name is only extra information: whether Teams returns an error or never answers, it counts as not found and must not hold up the message waiting for it
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

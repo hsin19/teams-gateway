@@ -8,12 +8,12 @@ using OpenTelemetry.Metrics;
 
 namespace TeamsGateway.Gateway.UnitTests;
 
-/// <summary>ServiceDefaults 的 metrics：HttpClient 的連線時長不帶對方 IP。</summary>
+/// <summary>ServiceDefaults' metrics: HttpClient's connection duration doesn't carry the peer's IP.</summary>
 public class TelemetryDefaultsTests
 {
-    // 對方 IP 會一直換（Microsoft、Slack），帶著它的 series 隨服務跑的時間無限長。
-    // 打真的 socket：System.Net.Http 只在真的關掉連線時記連線時長，TestServer 不走 socket。
-    // 也順便擋住 instrument 名稱打錯：View 對不到 instrument 時 SDK 不會報錯，只會默默沒作用
+    // Peers' IPs keep changing (Microsoft, Slack), so series that carry them grow without limit the longer the service runs.
+    // Uses a real socket: System.Net.Http only records the connection duration when a connection really closes, and TestServer has no sockets.
+    // This also catches a misspelled instrument name: when a View matches no instrument, the SDK reports nothing and it silently has no effect
     [Fact]
     public async Task Http_client_connection_duration_keeps_server_address_but_not_peer_address()
     {
@@ -28,7 +28,7 @@ public class TelemetryDefaultsTests
         using var host = builder.Build();
         await host.StartAsync(ct);
 
-        // 自己的 handler：dispose 時關掉連線，http.client.connection.duration 在連線關掉時才記
+        // A handler of its own: disposing it closes the connection, and http.client.connection.duration is only recorded then
         using (var client = new HttpClient())
         {
             using var response = await client.GetAsync(server.Urls.First(), ct);

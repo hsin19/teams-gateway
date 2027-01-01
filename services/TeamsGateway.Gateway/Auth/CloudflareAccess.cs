@@ -6,17 +6,17 @@ using Microsoft.IdentityModel.Tokens;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// Cloudflare Access 放行後附在請求上的身分 JWT（<c>Cf-Access-Jwt-Assertion</c>），用 JwtBearer 驗（ADR 0011）。
-/// 只負責認證：產生帶 <c>email</c> 的身分、不給角色；角色由 <see cref="CurrentUser"/> 需要時才查。
+/// The identity JWT Cloudflare Access adds to the requests it lets through (<c>Cf-Access-Jwt-Assertion</c>), verified
+/// with JwtBearer (ADR 0011).
+/// It only authenticates: it makes an identity with an <c>email</c> and gives no roles; <see cref="CurrentUser"/> looks
+/// the roles up when they are needed.
 /// </summary>
 internal static class CloudflareAccess
 {
     public const string HeaderName = "Cf-Access-Jwt-Assertion";
     public const string HttpClientName = "cloudflare-access";
 
-    /// <summary>
-    /// 設了 Issuer 就一定要有 Audience，缺了就直接起不來。
-    /// </summary>
+    /// <summary>With an Issuer there has to be an Audience; without it the gateway does not start.</summary>
     public static void EnsureValid(CloudflareAccessSettings? settings)
     {
         if (!string.IsNullOrWhiteSpace(settings?.Issuer) && string.IsNullOrWhiteSpace(settings.Audience))
@@ -27,7 +27,7 @@ internal static class CloudflareAccess
     {
         var issuer = settings.Issuer!.TrimEnd('/');
 
-        // 保留 JWT 原本的 claim 名稱（email），不要被換成 XML namespace 那種長名字
+        // Keep the JWT's own claim names (email), instead of the long ones in XML namespace style.
         options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -39,8 +39,9 @@ internal static class CloudflareAccess
             NameClaimType = "email",
         };
 
-        // 公鑰在 {Issuer}/cdn-cgi/access/certs。交給 JwtBearer 的 ConfigurationManager 快取：
-        // 每小時更新，遇到不認得的 kid（Cloudflare 輪替金鑰）提早重抓，但最多每分鐘一次
+        // The public keys are at {Issuer}/cdn-cgi/access/certs. JwtBearer's ConfigurationManager caches them:
+        // refreshed every hour, and earlier for an unknown kid (Cloudflare rotates its keys), but once a minute at
+        // most.
         options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
             $"{issuer}/cdn-cgi/access/certs", new CertsRetriever(), new HttpDocumentRetriever(http.CreateClient(HttpClientName)))
         {
@@ -50,7 +51,8 @@ internal static class CloudflareAccess
 
         options.Events = new JwtBearerEvents
         {
-            // 只讀 Cloudflare 的 header：Authorization 是 API key 的，沒帶這個 header 就不歸這個 scheme 管
+            // Only reads Cloudflare's header: Authorization belongs to API keys, and without this header the request is
+            // not this scheme's business.
             OnMessageReceived = context =>
             {
                 var token = context.Request.Headers[HeaderName].ToString();
@@ -63,7 +65,10 @@ internal static class CloudflareAccess
         };
     }
 
-    /// <summary>certs 端點只有 JWKS（不是 OIDC discovery 文件）：包成 configuration，讓 JwtBearer 的金鑰快取照常運作。</summary>
+    /// <summary>
+    /// The certs endpoint only has the JWKS (not an OIDC discovery document): wrapped in a configuration, so that
+    /// JwtBearer's key cache works as usual.
+    /// </summary>
     private sealed class CertsRetriever : IConfigurationRetriever<OpenIdConnectConfiguration>
     {
         public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)

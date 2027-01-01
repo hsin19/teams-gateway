@@ -5,7 +5,7 @@ namespace TeamsGateway.Gateway.UnitTests;
 
 public class AuthTests
 {
-    // 設了 Issuer 卻沒 Audience：同一個 team 其他 Access app 的 JWT 也會被接受，寧可起不來
+    // With an Issuer but no Audience, JWTs of other Access apps in the same team would be accepted too: better not to start
     [Theory]
     [InlineData(null)]
     [InlineData(" ")]
@@ -16,7 +16,7 @@ public class AuthTests
         Assert.Throws<InvalidOperationException>(() => CloudflareAccess.EnsureValid(settings));
     }
 
-    // 沒設 Issuer = 不認這種身分，其他欄位不用管；有 Issuer 也有 Audience 才算設好
+    // No Issuer = this kind of identity isn't accepted, whatever the other fields say; it is only configured with both Issuer and Audience
     [Fact]
     public void Cloudflare_settings_disabled_or_complete_are_accepted()
     {
@@ -25,7 +25,7 @@ public class AuthTests
         CloudflareAccess.EnsureValid(new CloudflareAccessSettings { Issuer = "https://team.cloudflareaccess.com", Audience = "aud" });
     }
 
-    // scheme 直接給的角色（API key 的 api）不用查名單：之後名單放 DB，只要 api 的請求也不會多一次查詢
+    // A role that comes from the scheme itself (an API key's api) needs no list: once the list is in the DB, requests that only need api won't cost a query either
     [Fact]
     public async Task Role_from_the_scheme_does_not_touch_the_directory()
     {
@@ -36,7 +36,7 @@ public class AuthTests
         Assert.Equal(0, directory.Calls);
     }
 
-    // 只知道 email 的身分才查名單，同一個請求查一次
+    // The list is only consulted for an identity known by its email, once per request
     [Fact]
     public async Task Email_identity_asks_the_directory_once_per_request()
     {
@@ -48,7 +48,7 @@ public class AuthTests
         Assert.Equal(1, directory.Calls);
     }
 
-    // 沒有 email 也沒有角色（例如 service token 的 JWT）：什麼角色都沒有，也不查
+    // Neither an email nor a role (such as a service token's JWT): no role at all, and no lookup
     [Fact]
     public async Task Identity_without_email_or_role_has_no_roles()
     {
@@ -59,7 +59,7 @@ public class AuthTests
         Assert.Equal(0, directory.Calls);
     }
 
-    // 之後加新的認證方式忘了講能碰哪些對話：要用不了，不能變成全部看得到
+    // A new authentication method that forgets to say which chats it may reach must not work, rather than see everything
     [Fact]
     public void Identity_that_does_not_say_which_chats_can_access_none()
     {

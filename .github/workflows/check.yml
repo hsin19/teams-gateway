@@ -1,10 +1,10 @@
 name: Check
 
-# 「這棵樹過了沒」的唯一定義：build、unit test、repo 規則（RepoTests）、SQLite 與 Postgres 兩套 functional test、C# 的排版，以及每個 repo 都一樣的檢查（repolint）。
-# 每個 step 呼叫 Taskfile.yml 的一個 task（repolint 用它自己的 action），本機的 task check 跑的就是這些（加上 pr.yml 的 history）。
-# pr.yml 和 release.yml 都呼叫它，PR 和 release 用同一套標準，清單不會兩邊各長各的。
-# main 沒有自己的部署 workflow，所以 push 觸發放在這裡；workflow_dispatch 可以對任何 ref 跑全部檢查。
-# E2E 會真的在 Teams 發訊息，不在這裡跑，改由 canary.yml 排程。
+# The only definition of "does this tree pass": build, unit tests, repo rules (RepoTests), functional tests on both SQLite and Postgres, C# layout, and the checks every repo shares (repolint).
+# Each step calls one task in Taskfile.yml (repolint has its own action), so `task check` locally runs exactly these, plus history from pr.yml.
+# Both pr.yml and release.yml call it, so PRs and releases meet the same standard and the lists can't drift apart.
+# main has no deploy workflow of its own, so the push trigger is here; workflow_dispatch can run every check on any ref.
+# E2E sends real messages in Teams, so it doesn't run here; canary.yml schedules it.
 on:
   push:
     branches: [main]
@@ -38,10 +38,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup-dotnet.outcome == 'success' && steps.setup-task.outcome == 'success' }}
         run: task build
 
-      # 每組測試各一個 step，不串成一條指令：紅的那個 step 就說明了是哪組壞掉。
-      # `!cancelled()` 讓一次跑完就看得到所有失敗，不會停在第一個；
-      # 也要 build 成功才跑，不然編譯錯誤會讓下面整排 step 一起紅、把真正的原因埋掉。
-      # NO_BUILD=1：上面的 Build step 已經 build 過（task 的 run: once 不跨 step），測試 step 不再 build 一次。
+      # One step per test group instead of one combined command: the red step says which group broke.
+      # `!cancelled()` shows every failure in one run instead of stopping at the first.
+      # They also need the build to succeed; otherwise a compile error turns every step below red and buries the real cause.
+      # NO_BUILD=1: the Build step above has already built (a task's run: once doesn't span steps), so test steps don't build again.
       - name: Unit tests (gateway)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: task test:gateway NO_BUILD=1
@@ -50,7 +50,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: task test:relay NO_BUILD=1
 
-      # 寫法規則（字串用英文、sealed、DTO 註冊…），失敗訊息說明為什麼、怎麼改
+      # Style rules (English strings, sealed, DTO registration…); each failure message says why and what to change
       - name: Repo convention tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: task test:repo NO_BUILD=1
@@ -59,17 +59,17 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: task test:functional NO_BUILD=1
 
-      # runner 有 Docker；DCP 用 build 時經 dnx 解出的 Aspire CLI bundle，所以不用裝 Aspire CLI。
+      # The runner has Docker. DCP uses the Aspire CLI bundle that the build resolves through dnx, so the Aspire CLI needn't be installed.
       - name: Functional tests (Postgres)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: task test:postgres NO_BUILD=1
 
-      # 排在最後、不等 build：build 壞了也看得到排版問題。修法都是 task fix
+      # Last, and without waiting for the build, so layout problems show even when the build is broken. task fix repairs all of them
       - name: Format (C#)
         if: ${{ !cancelled() && steps.setup-dotnet.outcome == 'success' && steps.setup-task.outcome == 'success' }}
         run: task format:check
 
-      # shell script、workflow、文件、設定檔與 Python 腳本。版本只寫在這裡，Dependabot 會更新，本機的 task repo 也跑這個版本
+      # Shell scripts, workflows, documents, config files and Python scripts. The version is only written here: Dependabot updates it, and `task repo` runs the same one locally
       - name: repolint
         if: ${{ !cancelled() }}
         uses: hsin19/repolint@977282ef8a00c10b576629759ecede7eb22a5297 # v0.4.0

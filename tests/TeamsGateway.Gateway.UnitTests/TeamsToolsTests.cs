@@ -24,7 +24,7 @@ public class TeamsToolsTests
 
     private static AttachmentDto TextFile(int n) => new($"{n}.txt", "txt", "", $"https://1drv.ms/t/c/x/{n}");
 
-    // 圖片（內嵌 + 圖片附件）照順序抓，接著是文字檔；其他檔案不下載，在說明裡列名字
+    // Images (inline + image attachments) are fetched in order, then text files; other files aren't downloaded, only named in the description
     [Fact]
     public async Task Returns_images_and_text_files_and_names_the_rest()
     {
@@ -42,7 +42,7 @@ public class TeamsToolsTests
             result.Content.OfType<TextContentBlock>().Select(c => c.Text));
     }
 
-    // 沒有圖片也沒有文字檔：整個回錯誤，agent 才知道拿不到
+    // Neither images nor text files: the whole call is an error, so the agent knows there is nothing to get
     [Fact]
     public async Task Only_other_files_is_an_error()
     {
@@ -63,7 +63,7 @@ public class TeamsToolsTests
         Assert.Equal("a.csv:\n中文", TeamsTools.FileText("a.csv", [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("中文")]));
         Assert.StartsWith("a.log (first 20000 of 30000 characters):", TeamsTools.FileText("a.log", new byte[30_000].Select(_ => (byte)'x').ToArray()));
         Assert.Contains("not UTF-8", TeamsTools.FileText("a.txt", [0xA4, 0xA4, 0xA4, 0xE5])); // Big5
-        Assert.Contains("not UTF-8", TeamsTools.FileText("a.log", [0x41, 0, 1, 2])); // 合法的 UTF-8，但其實是二進位檔
+        Assert.Contains("not UTF-8", TeamsTools.FileText("a.log", [0x41, 0, 1, 2])); // valid UTF-8, but really a binary file
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public class TeamsToolsTests
         Assert.Equal("a.txt (first 3 of 8 characters):\nabc", text);
     }
 
-    // 上限是一次呼叫的總量，不是每個檔案各一份；前面的檔案短，後面的就能多看一點
+    // The limit is for the whole call, not for each file; when the first ones are short, more of the later ones is shown
     [Fact]
     public async Task Text_files_share_one_limit()
     {
@@ -101,7 +101,7 @@ public class TeamsToolsTests
         Assert.Equal(6, result.Content.Count);
     }
 
-    // 一個檔案抓不到只影響它自己：已經抓好的圖和其他檔案照樣回
+    // A file that can't be fetched only affects itself: images and files already fetched are still returned
     [Fact]
     public async Task A_file_that_cannot_be_fetched_becomes_a_note()
     {
@@ -122,7 +122,7 @@ public class TeamsToolsTests
             TeamsTools.FetchTextAsync(Media(new TaskCanceledException()), TextFile(1), 100, cancelled.Token));
     }
 
-    // OneDrive 分享連結走匿名流程，用不到 token
+    // OneDrive share links are fetched anonymously, without a token
     private static MediaClient Media(Exception failure) => new(new HttpClient(new Failing(failure)), null!);
 
     private sealed class Failing(Exception failure) : HttpMessageHandler

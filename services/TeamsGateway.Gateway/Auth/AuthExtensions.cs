@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.Authorization;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// 認證與授權（ADR 0011）：每個 scheme 只認自己的 header、產生「是誰」；端點只要求角色（<see cref="GatewayRoles"/>）。
+/// Authentication and authorization (ADR 0011): each scheme only knows its own header and says who it is; endpoints
+/// only ask for a role (<see cref="GatewayRoles"/>).
 /// </summary>
 public static class AuthExtensions
 {
@@ -16,7 +17,8 @@ public static class AuthExtensions
 
         var cloudflareAccess = !string.IsNullOrWhiteSpace(access?.Issuer);
 
-        // 一個請求一種身分：看帶了哪種 header 交給對應的 scheme（同時帶兩種的，照這個順序只看前面那個）
+        // One identity per request: the header it has decides the scheme (with two of them, only the first in this
+        // order counts).
         var authentication = builder.Services.AddAuthentication(AuthSchemes.Default)
             .AddPolicyScheme(AuthSchemes.Default, null, options => options.ForwardDefaultSelector = context =>
                 cloudflareAccess && context.Request.Headers.ContainsKey(CloudflareAccess.HeaderName) ? AuthSchemes.CloudflareAccess
@@ -38,13 +40,13 @@ public static class AuthExtensions
         builder.Services.AddScoped<CurrentUser>();
         builder.Services.AddScoped<IAuthorizationHandler, RoleRequirementHandler>();
 
-        // policy 只要求角色。沒有身分 401、有身分但沒有那個角色 403
+        // A policy only asks for a role. No identity is a 401, an identity without the role a 403.
         var authorization = builder.Services.AddAuthorizationBuilder();
         foreach (var role in new[] { GatewayRoles.Admin, GatewayRoles.Api, GatewayRoles.Send })
             authorization.AddPolicy(role, policy => policy.AddRequirements(new RoleRequirement(role)));
     }
 
-    /// <summary>認證 → 把這個請求的使用者填進 <see cref="CurrentUser"/> → 授權。</summary>
+    /// <summary>Authentication → puts this request's user in <see cref="CurrentUser"/> → authorization.</summary>
     public static void UseGatewayAuth(this WebApplication app)
     {
         app.UseAuthentication();

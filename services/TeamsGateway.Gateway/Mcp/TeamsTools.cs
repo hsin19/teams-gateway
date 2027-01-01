@@ -16,10 +16,13 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Mcp;
 
 /// <summary>
-/// 把 gateway 的能力開成 MCP tool。讀 / 發就是 function，沒有需要 LLM 介入的流程，所以用 MCP 而不是 skill。
-/// 輸出是給 LLM 讀的 log 式純文字（<see cref="McpText"/>）。`chat` 參數接 thread id（19:...）或群名，gateway 端自己解析。
-/// SDK 只把 <see cref="McpException"/> 的訊息傳給 client，其他例外只剩一句通用錯誤，所以找不到群、群名對到多個的候選、
-/// chatsvc 的錯誤都要轉成它，agent 才看得到、才能自己修正。
+/// Offers what the gateway can do as MCP tools. Reading / sending are just functions, with no step that needs an LLM,
+/// hence MCP and not a skill.
+/// The output is log-like plain text for an LLM (<see cref="McpText"/>). The `chat` parameter takes a thread id
+/// (19:...) or a group name, which the gateway resolves.
+/// The SDK only passes the message of an <see cref="McpException"/> on to the client, and turns any other exception
+/// into one generic error. So a group that is not found, the candidates when a name matches several, and chatsvc's
+/// errors all have to become one, for the agent to see them and correct itself.
 /// </summary>
 [McpServerToolType]
 public sealed class TeamsTools
@@ -27,13 +30,15 @@ public sealed class TeamsTools
     private const int DefaultLimit = 50;
     private const int DefaultChatLimit = 30;
     private const int DefaultSearchLimit = 30;
-    // 一則（一個對話）一行大約幾十 token；壓在 client 對單次 tool 輸出的限制（Claude Code 預設 25k token）以下
+    // One message (or chat) per line is a few dozen tokens; stays below the client's limit on one tool's output (25k
+    // tokens by default in Claude Code).
     private const int MaxLimit = 200;
     private const int MaxImages = 10;
-    // Claude 單張圖片的上限
+    // Claude's limit for one image.
     private const long MaxImageBytes = 5 * 1024 * 1024;
     private const int MaxTextFiles = 5;
-    // 一次呼叫所有文字檔加起來：跟 MaxLimit 一樣壓在 client 對單次 tool 輸出的限制以下（中文大約一字一 token）
+    // All text files of one call together: below the client's limit on one tool's output, like MaxLimit (Chinese is
+    // about one token per character).
     internal const int MaxTextChars = 20_000;
 
     private static readonly HashSet<string> TextFileTypes = new(
@@ -117,7 +122,8 @@ public sealed class TeamsTools
         if (MessageSearch.Reject(terms) is { } reason)
             throw new McpException(reason);
         before = before?.Trim().TrimStart('#');
-        // 比的是字串：不是訊息 id（例如給了時間）也比得出結果，會默默回到第一頁
+        // It is compared as a string: something that is not a message id (a time, for example) compares too, and would
+        // silently go back to the first page.
         if (!string.IsNullOrEmpty(before) && !ChatsvcClient.IsMessageId(before))
             throw new McpException($"before takes the message id from the `# more:` line, not '{before}'; to limit by time use until");
         var access = ChatAccess.Of(user);
@@ -145,8 +151,10 @@ public sealed class TeamsTools
     }
 
     /// <summary>
-    /// 圖片照順序抓（最多 <see cref="MaxImages"/> 張），接著是文字檔的內容（最多 <see cref="MaxTextFiles"/> 個，合計 <see cref="MaxTextChars"/> 字：
-    /// 剩下的額度由還沒讀的平分，前面的短，後面的就能多看一點）；其他檔案只列名字。什麼都拿不到時整個回錯誤，agent 才知道。
+    /// Fetches the images in order (at most <see cref="MaxImages"/>), then the content of the text files (at most
+    /// <see cref="MaxTextFiles"/>, <see cref="MaxTextChars"/> characters in total: what is left is split evenly among
+    /// those not read yet, so after short ones the later ones get more); of other files only the names are listed. When
+    /// nothing could be fetched the whole result is an error, so the agent knows.
     /// </summary>
     internal static async Task<CallToolResult> AttachmentsAsync(
         MessageDto message, Func<string, int, Task<ContentBlock>> fetchImage, Func<AttachmentDto, int, Task<string>> fetchText)
@@ -247,7 +255,10 @@ public sealed class TeamsTools
         return await CallTeams(() => chatsvc.FindMessageAsync(chatId, message, ct)) ?? throw new McpException($"No message {message} in {chatId}");
     }
 
-    /// <summary>要改、刪的那則：先確認是綁定帳號自己發的。Teams 擋不擋別人的沒驗過（spike/FINDINGS.md），不靠它。</summary>
+    /// <summary>
+    /// The message to edit or delete: first makes sure that the linked account sent it. Whether Teams stops you from
+    /// changing someone else's is untested (spike/FINDINGS.md), so this does not rely on it.
+    /// </summary>
     private static async Task<(string ChatId, MessageDto Message)> FindOwnAsync(
         ClaimsPrincipal user, ChatsvcClient chatsvc, SkypeTokenProvider tokens, string chat, string message, CancellationToken ct)
     {
@@ -280,7 +291,10 @@ public sealed class TeamsTools
         }
     }
 
-    /// <summary>一張抓不到、太大、不是圖片時，換成一行說明，其他張照樣回。</summary>
+    /// <summary>
+    /// An image that could not be fetched, is too large or is not an image becomes a line that says so; the others are
+    /// still returned.
+    /// </summary>
     private static async Task<ContentBlock> FetchImageAsync(MediaClient media, string url, int n, CancellationToken ct)
     {
         if (!MediaClient.IsAllowed(url, out var uri))
@@ -300,14 +314,20 @@ public sealed class TeamsTools
         }
     }
 
-    /// <summary>這一個抓不到（Teams / OneDrive 拒絕、連不上、逾時），其他的照樣回；使用者自己取消的不算。</summary>
+    /// <summary>
+    /// This one could not be fetched (Teams / OneDrive refused, no connection, a timeout), and the others are still
+    /// returned; the user canceling does not count.
+    /// </summary>
     private static bool IsDownloadFailure(Exception ex, CancellationToken ct) =>
         !ct.IsCancellationRequested
         && ex is InvalidOperationException or HttpRequestException or IOException or OperationCanceledException or ExecutionRejectedException;
 
     private static bool IsTextFile(AttachmentDto file) => TextFileTypes.Contains(Path.GetExtension(file.Name).TrimStart('.'));
 
-    /// <summary>文字檔的內容，最多 <paramref name="limit"/> 字；抓不到、其實不是文字時換成一行說明。</summary>
+    /// <summary>
+    /// The content of a text file, at most <paramref name="limit"/> characters; one that could not be fetched, or is
+    /// not text after all, becomes a line that says so.
+    /// </summary>
     internal static async Task<string> FetchTextAsync(MediaClient media, AttachmentDto file, int limit, CancellationToken ct)
     {
         if (!MediaClient.IsAllowed(file.ShareUrl, out var uri))
@@ -333,12 +353,15 @@ public sealed class TeamsTools
             : $"{name} (first {shown.Length} of {text.Length} characters):\n{shown}";
     }
 
-    /// <summary>不是文字回 null。二進位檔常常剛好是合法的 UTF-8，靠 NUL 認：文字檔裡不會有。</summary>
+    /// <summary>
+    /// Null when it is not text. A binary file often happens to be valid UTF-8, so it is recognized by NUL, which a
+    /// text file never has.
+    /// </summary>
     private static string? DecodeText(byte[] bytes)
     {
         try
         {
-            using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)); // 認得 BOM（UTF-16 的 csv）
+            using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)); // knows the BOM (csv files in UTF-16)
             var text = reader.ReadToEnd();
             return text.Contains('\0') ? null : text;
         }

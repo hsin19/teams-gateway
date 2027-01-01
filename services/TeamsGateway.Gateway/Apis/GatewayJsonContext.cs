@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace TeamsGateway.Gateway.Apis;
 
 /// <summary>
-/// gateway 自己（非 wire contract）的 API 型別的 source-gen context，排在 <c>ContractsJsonContext</c> 後面。
+/// The source-gen context of the gateway's own API types (not the wire contract), placed after
+/// <c>ContractsJsonContext</c>.
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(CreateApiKeyRequest))]
@@ -16,6 +17,6 @@ namespace TeamsGateway.Gateway.Apis;
 [JsonSerializable(typeof(IReadOnlyList<ApiKeyInfo>))]
 [JsonSerializable(typeof(IReadOnlyList<SubscriptionInfo>))]
 [JsonSerializable(typeof(SubscribedConversation))]
-// 不是 body，但 OpenAPI 文件要替 query 參數（/v1/chats/{id}/messages 的 limit）產 schema
+// Not a body, but the OpenAPI document needs a schema for the query parameter (limit of /v1/chats/{id}/messages).
 [JsonSerializable(typeof(int?))]
 internal sealed partial class GatewayJsonContext : JsonSerializerContext;

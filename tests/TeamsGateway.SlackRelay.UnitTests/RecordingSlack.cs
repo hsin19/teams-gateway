@@ -5,9 +5,9 @@ using System.Text.Json;
 namespace TeamsGateway.SlackRelay.UnitTests;
 
 /// <summary>
-/// 假的 Slack Web API：記下每個呼叫（method + JSON body；不是 JSON 的 body 記成 default），一律回成功；auth.test 回 bot user <c>UBOT</c>（沒有 bot id = 不過濾 metadata），
-/// chat.getPermalink 回由 ts 組成的 permalink。
-/// 要特定回應（例如 conversations.replies 讀到的 thread）就放進 <see cref="Responses"/>。
+/// Fake Slack Web API: records each call (method + JSON body; a body that isn't JSON is recorded as default) and always succeeds. auth.test returns the bot user <c>UBOT</c> (without a bot id = metadata isn't filtered),
+/// and chat.getPermalink returns a permalink made from the ts.
+/// For a particular response (such as the thread conversations.replies reads), put it in <see cref="Responses"/>.
 /// </summary>
 internal sealed class RecordingSlack : HttpMessageHandler
 {
@@ -15,22 +15,22 @@ internal sealed class RecordingSlack : HttpMessageHandler
 
     public List<(string Method, JsonElement Body)> Requests { get; } = [];
 
-    /// <summary>method → 回應的 JSON。</summary>
+    /// <summary>method → the response's JSON.</summary>
     public Dictionary<string, string> Responses { get; } = [];
 
-    /// <summary>依完整網址決定回應（同一個 method、參數不同時用）；回 null 就照 <see cref="Responses"/> / 預設。</summary>
+    /// <summary>Decides the response by the full URL (for the same method with different parameters); null falls back to <see cref="Responses"/> / the default.</summary>
     public Func<Uri, string?>? Respond { get; set; }
 
-    /// <summary>依 method 與 JSON body 決定回應（例如某個表情名稱回 invalid_name）；回 null 就照 <see cref="Respond"/> 以下的規則。</summary>
+    /// <summary>Decides the response by method and JSON body (invalid_name for a certain emoji, say); null falls back to <see cref="Respond"/> and the rules after it.</summary>
     public Func<string, JsonElement, string?>? RespondToBody { get; set; }
 
-    /// <summary>回應前先等它（記下請求之後）：讓兩條同時跑的路停在指定的那一步。</summary>
+    /// <summary>Waited for before responding (after the request is recorded): stops one of two parallel paths at a given step.</summary>
     public Func<string, JsonElement, CancellationToken, Task>? BeforeRespondAsync { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var method = request.RequestUri!.Segments[^1];
-        // 上傳圖片那幾步是 form / 原始位元組，不是 JSON：記成 default
+        // The steps of an image upload are a form / raw bytes, not JSON: recorded as default
         var body = request.Content?.Headers.ContentType?.MediaType == "application/json"
             ? JsonDocument.Parse(await request.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone()
             : default;

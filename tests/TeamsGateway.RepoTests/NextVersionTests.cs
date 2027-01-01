@@ -2,12 +2,12 @@ using System.Diagnostics;
 
 namespace TeamsGateway.RepoTests;
 
-/// <summary><c>tools/next-version.sh</c>：fix 馬上發、其他等離上次發版滿 7 天。在暫存的 git repo 裡實際跑一遍，起點是今天發的 v1.3.0。</summary>
+/// <summary><c>tools/next-version.sh</c>: a fix is released at once, anything else 7 days after the last release. Really runs it in a temporary git repo that starts from v1.3.0, released today.</summary>
 public sealed class NextVersionTests : IDisposable
 {
     private const string Dependabot = "49699333+dependabot[bot]@users.noreply.github.com";
 
-    // 固定的現在時間：不會剛好跨過 UTC 午夜，差一天
+    // A fixed current time, so a run can't happen to cross UTC midnight and be a day off
     private static readonly DateTimeOffset Now = new(2026, 1, 31, 16, 17, 0, TimeSpan.Zero);
 
     private readonly string _repo = Directory.CreateTempSubdirectory("next-version-").FullName;
@@ -37,7 +37,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, all), Next("--all"));
     }
 
-    // commit 都是剛剛的，所以也驗到算的是 tag 的時間、不是 commit 的
+    // The commits are all from just now, so this also checks that the tag's time counts, not the commits'
     [Theory]
     [InlineData("chore: b", 6, "")]
     [InlineData("chore: b", 7, "1.3.2")]
@@ -53,7 +53,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, expected), Next());
     }
 
-    // 比的是日期：排程早跑幾分鐘不會多等一天
+    // Dates are compared: a schedule that runs a few minutes early doesn't wait another day
     [Fact]
     public void Waiting_counts_calendar_days_in_utc()
     {
@@ -64,7 +64,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, "1.3.2"), Next());
     }
 
-    // 輕量 tag 沒有自己的時間，用 commit 的
+    // A lightweight tag has no time of its own, so its commit's is used
     [Fact]
     public void Lightweight_tags_count_from_their_commit()
     {
@@ -78,7 +78,7 @@ public sealed class NextVersionTests : IDisposable
     [Fact]
     public void Nothing_is_released_without_new_commits() => Assert.Equal((0, ""), Next("--all"));
 
-    // fix 那晚發的是整個 main，裡面的 feat 也一起出去，版本要反映它
+    // The night a fix is released, all of main goes out, with any feat in it, and the version has to show that
     [Fact]
     public void A_fix_takes_waiting_features_along_as_a_minor()
     {
@@ -89,7 +89,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, "1.4.0"), Next());
     }
 
-    // 沒對到 dependabot.yml 設定的安全性更新沒有前綴
+    // Security updates that matched nothing configured in dependabot.yml have no prefix
     [Fact]
     public void Unprefixed_dependabot_updates_count_as_fixes()
     {
@@ -107,7 +107,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, "1.3.1"), Next("--all"));
     }
 
-    // merge commit 本身不算，裡面的 commit 才算
+    // The merge commit itself doesn't count, only the commits in it
     [Theory]
     [InlineData("docs: a", "")]
     [InlineData("fix: a", "1.3.1")]
@@ -122,7 +122,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((0, expected), Next());
     }
 
-    // squash 的標題是 PR 的標題，原本的 commit 在內文
+    // A squash commit's subject is the PR's title, and the original commits are in the body
     [Theory]
     [InlineData("feat: a (#1)", "* fix(gateway): b\n\nwhy\n\n* feat: c", "1.4.0", "1.4.0")]
     [InlineData("test: a (#1)", "* test: b\n\n* chore: c", "", "1.3.1")]
@@ -150,7 +150,7 @@ public sealed class NextVersionTests : IDisposable
         Assert.Equal((1, ""), Next("--all"));
     }
 
-    // 作者 email 空著，欄位也不能擠掉
+    // An empty author email must not shift the fields
     [Fact]
     public void Commits_without_an_author_email_are_still_read()
     {

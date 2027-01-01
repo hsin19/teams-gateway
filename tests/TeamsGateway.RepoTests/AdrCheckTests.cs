@@ -3,8 +3,8 @@ using System.Diagnostics;
 namespace TeamsGateway.RepoTests;
 
 /// <summary>
-/// <c>tools/check-adr-append-only.sh</c>：已經存在的 ADR 拿掉括號後只能加字，排版的差異不算。
-/// 在暫存的 git repo 裡實際跑一遍。
+/// <c>tools/check-adr-append-only.sh</c>: without its parentheses, an existing ADR may only gain text, and layout doesn't count.
+/// Really runs it in a temporary git repo.
 /// </summary>
 public sealed class AdrCheckTests : IDisposable
 {
@@ -16,7 +16,7 @@ public sealed class AdrCheckTests : IDisposable
         | DB | SQLite（開發用，正式環境後來改成 Postgres） |
         """;
 
-    // 還沒排過版的舊 ADR：表格沒對齊、強調用底線
+    // An old ADR that was never formatted: the table isn't aligned, and emphasis uses underscores
     private const string Original = $"""
         # ADR 0001：Example
 
@@ -57,7 +57,7 @@ public sealed class AdrCheckTests : IDisposable
         Assert.Equal(0, Check(_base).Exit);
     }
 
-    // task fix 整批重排：表格對齊、強調換一種符號
+    // task fix reformats everything: tables are aligned and emphasis uses another mark
     [Fact]
     public void Reformatting_passes()
     {
@@ -71,7 +71,7 @@ public sealed class AdrCheckTests : IDisposable
         Assert.Equal(0, Check(_base).Exit);
     }
 
-    // 括號裡改短、表格欄寬跟著縮回去：空白變少不算刪字
+    // Shorter text in parentheses makes the table's columns narrower: fewer spaces don't count as deleted text
     [Fact]
     public void Shortening_a_note_that_set_a_column_width_passes()
     {
@@ -119,7 +119,7 @@ public sealed class AdrCheckTests : IDisposable
         Assert.Equal(1, Check(_base).Exit);
     }
 
-    // 分岔點之後才新增的 ADR 還在寫，可以改
+    // An ADR added after the merge base is still being written and may change
     [Fact]
     public void Adrs_added_in_the_same_change_can_be_rewritten()
     {

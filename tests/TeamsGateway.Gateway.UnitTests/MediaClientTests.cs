@@ -15,7 +15,7 @@ public class MediaClientTests
         Assert.Equal(bytes, read);
     }
 
-    // 沒有（或謊報）Content-Length 時，只靠讀的時候數
+    // With a missing (or false) Content-Length, only counting while reading helps
     [Fact]
     public async Task Stops_reading_past_the_limit() =>
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

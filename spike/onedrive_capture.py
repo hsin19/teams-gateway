@@ -2,14 +2,16 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13"]
 # ///
-"""Spike：網頁版 Teams 怎麼顯示只放在發送者 OneDrive 的圖（附件 pasted-image-*.png、previewUrl 是空字串）？
+"""Spike: how does the Teams web client show an image that is only in the sender's OneDrive
+(attachment pasted-image-*.png with an empty previewUrl)?
 
-用 profile 複本開到那則訊息，錄下所有 OneDrive / Graph / token 請求：
-打哪個 host 與路徑、怎麼認證、換 token 時要的 scope。
-完整紀錄（含 token）只寫進 spike/.local/onedrive_capture.jsonl，終端機只印去敏後的摘要。
-結論在 FINDINGS.md〈OneDrive 分享檔〉。
+Opens that message with a copy of the profile and records every OneDrive / Graph / token request:
+which host and path, how it authenticates, and the scope asked for when getting a token.
+The full record (with tokens) is only written to spike/.local/onedrive_capture.jsonl; the terminal shows a
+redacted summary.
+The conclusion is in FINDINGS.md, "OneDrive shared files".
 
-    uv run spike/onedrive_capture.py <thread id> <訊息 id> [秒數]
+    uv run spike/onedrive_capture.py <thread id> <message id> [seconds]
 """
 
 import asyncio
@@ -68,7 +70,7 @@ async def main(thread: str, message: str, seconds: int) -> None:
     async with Chrome(profile=copy_profile()) as chrome:
         session = await chrome.new_page()
         await chrome.send("Network.enable", {"maxPostDataSize": 65536}, session)
-        # 網頁版多半在 Web Worker / Service Worker 裡抓資料，要連它們一起錄
+        # The web client mostly fetches data in a Web Worker / Service Worker, so record those too
         await chrome.send(
             "Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True}, session
         )
@@ -91,7 +93,7 @@ async def main(thread: str, message: str, seconds: int) -> None:
                 await chrome.send("Page.navigate", {"url": link}, session)
                 navigated = True
             if navigated and not continued and loop.time() - start > 32:
-                # 深連結會先停在「Join the community」中間頁
+                # The deep link stops at a "Join the community" page first
                 clicked = await chrome.send(
                     "Runtime.evaluate",
                     {
@@ -116,7 +118,7 @@ async def main(thread: str, message: str, seconds: int) -> None:
                 child = params["sessionId"]
 
                 async def attach(child: str = child) -> None:
-                    # 有些 target 一下就不見或不回應，別讓它卡住整個錄製
+                    # Some targets disappear right away or don't respond; don't let them hold up the whole recording
                     for cmd, args in (
                         ("Network.enable", {"maxPostDataSize": 65536}),
                         (

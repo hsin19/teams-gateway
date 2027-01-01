@@ -9,19 +9,19 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.Gateway.E2E;
 
 /// <summary>
-/// 發話 API 的選填欄位對真的 Teams 跑一次（ADR 0012）：<c>html</c>、自訂 <c>clientMessageId</c>、<c>replyToId</c> 引用回覆，
-/// 以及回應裡 Teams 給的 <c>messageId</c>。這些都是逆向來的格式，Teams 改了就會在這裡爆。
-/// 每次發兩則到自測群：第一則 HTML，第二則引用它。
+/// Runs the send API's optional fields once against real Teams (ADR 0012): <c>html</c>, a custom <c>clientMessageId</c>, a <c>replyToId</c> quoted reply,
+/// and the <c>messageId</c> Teams gives in the response. These formats are all reverse engineered, so a change in Teams blows up here.
+/// Each run sends two messages to the self-test group: the first is HTML, the second quotes it.
 /// </summary>
 public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixture>
 {
-    // 推回來不一定是 Trouter 推的（輪詢也會補），這裡不驗推播，等久一點
+    // What comes back isn't necessarily pushed by Trouter (polling picks it up too). Push isn't checked here, so wait longer
     private static readonly TimeSpan PushTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// 第一則 HTML、帶跟 Slack ts 同格式的 16 碼 clientMessageId：回應的 messageId 就是推回來那則的 id，
-    /// 推回來時 clientMessageId 原樣、型別是 RichText/Html、格式標籤還在。
-    /// 第二則用 replyToId 引用第一則：內容前面有 Reply blockquote，而且 Teams 把 qtdMsgs 驗成 Valid（真的當成回覆，不是只畫得出引用）。
+    /// The first is HTML with a 16-digit clientMessageId in the format of a Slack ts: the response's messageId is the id of the message that is pushed back,
+    /// which has the same clientMessageId, type RichText/Html, and its formatting tags.
+    /// The second quotes the first through replyToId: its content starts with a Reply blockquote, and Teams marks qtdMsgs as Valid (it counts as a real reply, not just a quote that displays).
     /// </summary>
     [LiveFact]
     public async Task Html_send_and_quote_reply_round_trip()
@@ -31,7 +31,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         var clientMessageId = string.Create(CultureInfo.InvariantCulture,
             $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}{Random.Shared.Next(1_000_000):D6}");
 
-        // 收到 header 時 gateway 已經定好游標，之後才進來的事件一定會送到
+        // The gateway has fixed the cursor by the time the header arrives, so any later event is sure to be delivered
         using var events = await fx.Client.GetAsync(
             $"/v1/events?chats={Uri.EscapeDataString(fx.Chat)}", HttpCompletionOption.ResponseHeadersRead, ct);
         events.EnsureSuccessStatusCode();
@@ -47,7 +47,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         Assert.Equal("RichText/Html", firstPushed.Message.Type);
         Assert.Contains($"<b>{marker}</b>", firstPushed.Message.Content);
 
-        // 要等第一則進了 gateway（推回來了）才引用得到：replyToId 只收 gateway 收過的訊息
+        // The first can only be quoted once it has reached the gateway (was pushed back): replyToId only takes messages the gateway has received
         var second = await SendAsync(new SendMessageRequest(Text: $"e2e reply {marker}", ReplyToId: first.MessageId), ct);
         var secondPushed = await WaitForAsync(pushed.Reader, second.MessageId!, ct);
         Assert.Equal("RichText/Html", secondPushed.Message.Type);
@@ -58,15 +58,15 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         Assert.Equal(first.MessageId, quoted.GetProperty("messageId").ToString());
         Assert.Equal("Valid", quoted.GetProperty("validationResult").GetString());
 
-        // 讀回來（chatsvc 讀路徑）也帶著 clientMessageId
+        // Reading it back (chatsvc's read path) gives the clientMessageId too
         var page = await fx.Client.GetFromJsonAsync<MessagePage>($"/v1/chats/{fx.Chat}/messages?limit=20", ct);
         Assert.Contains(page!.Messages, m => m.Id == first.MessageId && m.ClientMessageId == clientMessageId);
     }
 
     /// <summary>
-    /// 改、刪自己發的（ADR 0013）：PUT 整則換掉，推回來的是同一個 id 的編輯、clientMessageId 還在（發話端靠它認自己發的）；
-    /// 引用回覆改的時候再帶 replyToId，引用還在、仍是 Valid；DELETE 推回來是刪除；刪掉的再改 409、沒有的 404。
-    /// 每次多發兩則到自測群，最後都刪掉。
+    /// Edit and delete our own messages (ADR 0013): PUT replaces the whole message; what is pushed back is an edit with the same id and the same clientMessageId (the sender recognizes its own by it).
+    /// An edit of a quoted reply passes replyToId again, and the quote stays and is still Valid. DELETE is pushed back as a deletion; editing a deleted message gives 409, one that doesn't exist 404.
+    /// Each run sends two more messages to the self-test group and deletes them at the end.
     /// </summary>
     [LiveFact, MinGatewayVersion("0.7.0")]
     public async Task Edit_and_delete_round_trip()
@@ -89,7 +89,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         Assert.Contains($"<b>{marker}</b>", edited.Message.Content);
         Assert.Equal(clientMessageId, edited.Message.ClientMessageId);
 
-        // 要等引用的那則進了 gateway 才引用得到
+        // The quoted message has to reach the gateway before it can be quoted
         var reply = await SendAsync(new SendMessageRequest(Text: $"e2e reply {marker}", ReplyToId: first.MessageId), ct);
         await WaitForAsync(pushed.Reader, reply.MessageId!, ct);
         await ChangeAsync(HttpMethod.Put, reply.MessageId!, new EditMessageRequest(Text: $"e2e reply edited {marker}", ReplyToId: first.MessageId), ct);
@@ -128,7 +128,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         return (await resp.Content.ReadFromJsonAsync<SendMessageResult>(ct))!;
     }
 
-    /// <summary>等那則推回來；<paramref name="match"/> 沒給就是新訊息那次（不是編輯）。</summary>
+    /// <summary>Waits until that message is pushed back; without <paramref name="match"/>, the time it was new (not an edit).</summary>
     private static async Task<Pushed> WaitForAsync(ChannelReader<Pushed> reader, string messageId, CancellationToken ct, Func<MessageDto, bool>? match = null)
     {
         match ??= m => !m.Edited;
@@ -142,7 +142,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // 落到下面的 Fail
+            // Falls through to Fail below
         }
         Assert.Fail($"Message {messageId} did not come back over SSE within {PushTimeout.TotalSeconds}s");
         throw new UnreachableException();
@@ -164,7 +164,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException)
         {
-            // 測試結束、連線關掉
+            // The test is over and the connection is closed
         }
         finally
         {
@@ -172,7 +172,7 @@ public sealed class SendApiTests(GatewayFixture fx) : IClassFixture<GatewayFixtu
         }
     }
 
-    /// <summary><c>properties.qtdMsgs</c>：推播裡是字串化的 JSON 陣列，讀回來是陣列，兩種都接。</summary>
+    /// <summary><c>properties.qtdMsgs</c>: a stringified JSON array in a push, an array when read back; takes both.</summary>
     private static IReadOnlyList<JsonElement> QuotedMessages(JsonElement raw)
     {
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("properties", out var props) || !props.TryGetProperty("qtdMsgs", out var qtd))

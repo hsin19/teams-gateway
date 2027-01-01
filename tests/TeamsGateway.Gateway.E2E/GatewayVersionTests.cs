@@ -1,9 +1,9 @@
 namespace TeamsGateway.Gateway.E2E;
 
-/// <summary>版本門檻怎麼讀目標的 <c>/version</c>：不打 gateway，一般 <c>dotnet test</c> 也會跑。</summary>
+/// <summary>How the version minimum reads the target's <c>/version</c>: doesn't call a gateway, so an ordinary <c>dotnet test</c> runs it too.</summary>
 public class GatewayVersionTests
 {
-    // 出版的版本照數字比；本機 build（0.0.0-dev）和看不懂的回 null，門檻不擋
+    // A released version is compared by its numbers; a local build (0.0.0-dev) and anything unreadable give null, and the minimum doesn't apply
     [Theory]
     [InlineData("0.7.0+cce51a8", "0.7.0")]
     [InlineData("1.2.3-rc.1+abc1234", "1.2.3")]

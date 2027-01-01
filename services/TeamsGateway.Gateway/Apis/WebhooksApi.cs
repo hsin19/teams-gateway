@@ -9,12 +9,16 @@ using TeamsGateway.Gateway.Events;
 
 namespace TeamsGateway.Gateway.Apis;
 
-/// <summary><c>/v1/webhooks</c>：訂閱者登記 webhook，有符合的新事件時 gateway 會 POST 過去（帶 HMAC 簽章，送失敗會重送，見 <see cref="WebhookSink"/>）。帶 API key。</summary>
+/// <summary>
+/// <c>/v1/webhooks</c>: subscribers register webhooks, and the gateway POSTs new events that match to them (with an
+/// HMAC signature, and again when it fails, see <see cref="WebhookSink"/>). Needs an API key.
+/// </summary>
 public static class WebhooksApi
 {
     public static void MapWebhooksApi(this IEndpointRouteBuilder app)
     {
-        // webhook 掛在建立它的 API key 底下（撤銷 key 就一起失效），所以要用 API key 打
+        // A webhook belongs to the API key that created it (and stops working when the key is revoked), so these calls
+        // need an API key.
         var group = app.MapGroup("/v1/webhooks").RequireAuthorization(GatewayRoles.Api).WithTags("Webhooks");
 
         group.MapPost("", async Task<Results<Ok<WebhookDto>, BadRequest<ApiError>>> (
@@ -23,13 +27,15 @@ public static class WebhooksApi
         {
             if (!Uri.TryCreate(body.TargetUrl, UriKind.Absolute, out var target) || !WebhookTargetGuard.IsAllowedScheme(target))
                 return TypedResults.BadRequest(new ApiError("targetUrl must be an absolute http(s) URL"));
-            // IP 直接寫在網址裡的先擋，早點回饋；主機名在投遞連線時才檢查（見 WebhookTargetGuard）
+            // Stop an IP written directly in the URL here, for early feedback; a host name is only checked when
+            // connecting to deliver (see WebhookTargetGuard).
             if (IPAddress.TryParse(target.IdnHost, out var ip) && !WebhookTargetGuard.IsAllowedAddress(ip, options.Value.WebhookAllowPrivateNetworks))
                 return TypedResults.BadRequest(new ApiError("targetUrl must not point at a private, loopback or link-local address"));
 
             if (user.ApiKeyId is not { } apiKeyId)
                 return TypedResults.BadRequest(new ApiError("Webhooks belong to an API key: call this with an API key"));
-            // 限定對話的 key（ADR 0015）：投遞時只看 webhook 自己的對話，所以登記時就要講明是哪個、而且碰得到
+            // A key limited to some chats (ADR 0015): delivery only looks at the webhook's own chat, so registering has
+            // to name one, and one the key can touch.
             var access = ChatAccess.Of(user.Principal);
             if (access.Restricted && (string.IsNullOrWhiteSpace(body.ConversationId) || !access.Allows(body.ConversationId)))
                 return TypedResults.BadRequest(new ApiError("This API key is limited to certain chats: set conversationId to one of them"));
@@ -40,10 +46,10 @@ public static class WebhooksApi
                 ApiKeyId = apiKeyId,
                 ConversationId = string.IsNullOrWhiteSpace(body.ConversationId) ? null : body.ConversationId,
                 TargetUrl = body.TargetUrl,
-                Secret = secrets.Protect(body.Secret), // 加密後才存
+                Secret = secrets.Protect(body.Secret), // encrypted before it is stored
                 Active = true,
                 CreatedAt = DateTimeOffset.UtcNow,
-                DeliveredSeq = await EventLog.MaxSeqAsync(factory, ct), // 只收登記之後的事件
+                DeliveredSeq = await EventLog.MaxSeqAsync(factory, ct), // only events after the registration
             };
             db.WebhookSubscriptions.Add(hook);
             await db.SaveChangesAsync(ct);

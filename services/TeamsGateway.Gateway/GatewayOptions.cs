@@ -1,67 +1,94 @@
 namespace TeamsGateway.Gateway;
 
-/// <summary>設定區段 <c>Gateway</c>。</summary>
+/// <summary>The <c>Gateway</c> settings section.</summary>
 public sealed class GatewayOptions
 {
-    /// <summary>發話時掛的顯示名稱。</summary>
+    /// <summary>The display name messages are sent under.</summary>
     public string DisplayName { get; set; } = "teams-gateway";
 
     /// <summary>
-    /// MCP tool 輸出的時間用哪個時區：UTC offset（<c>+08:00</c>）或 IANA 名稱（<c>Asia/Taipei</c>）；tool 的 <c>timezone</c> 參數可以蓋過。
-    /// IANA 名稱要主機有時區資料，部署的 chiseled image 沒有的話會查不到，用 offset 最保險。
+    /// The time zone of the times MCP tools print: a UTC offset (<c>+08:00</c>) or an IANA name (<c>Asia/Taipei</c>); a
+    /// tool's <c>timezone</c> parameter overrides it.
+    /// An IANA name needs time zone data on the host. The deployed chiseled image may not have it, and then the name is
+    /// not found, so an offset is the safest.
     /// </summary>
     public string McpTimeZone { get; set; } = "UTC";
 
-    /// <summary><c>/admin</c> 端點的 token（<c>X-Admin-Token</c>）；沒設定則這條路關閉（ADR 0011）。</summary>
+    /// <summary>
+    /// The token for the <c>/admin</c> endpoints (<c>X-Admin-Token</c>); not set = this way in is closed (ADR 0011).
+    /// </summary>
     public string? AdminToken { get; set; }
 
-    /// <summary>用 Cloudflare Access 登入的身分（ADR 0011）；沒設 <c>Issuer</c> 則不認這種身分。</summary>
+    /// <summary>
+    /// Identities signed in through Cloudflare Access (ADR 0011); without an <c>Issuer</c> they are not accepted.
+    /// </summary>
     public CloudflareAccessSettings CloudflareAccess { get; set; } = new();
 
     /// <summary>
-    /// 是 admin 的 email（不分大小寫）。跟登入方式無關：Cloudflare Access（之後其他 OIDC 也一樣）只負責確認是誰，
-    /// 名單外的身分拿不到 admin（ADR 0011）。
+    /// The e-mail addresses that are admins (case-insensitive). It does not matter how they signed in: Cloudflare
+    /// Access (or another OIDC provider later) only confirms who it is, and an identity that is not listed gets no
+    /// admin role (ADR 0011).
     /// </summary>
     public List<string> SuperAdmins { get; set; } = [];
 
-    /// <summary>SQLite 與 DataProtection key 的存放目錄；預設 content root 下的 <c>.data</c>。</summary>
+    /// <summary>
+    /// Where SQLite and the DataProtection keys are stored; by default <c>.data</c> under the content root.
+    /// </summary>
     public string? DataDir { get; set; }
 
-    /// <summary>資料庫（ADR 0008）：<c>Gateway:Database:Provider</c>。啟動註冊服務時就讀，改了要重啟。</summary>
+    /// <summary>
+    /// The database (ADR 0008): <c>Gateway:Database:Provider</c>. Read when services are registered at startup; a
+    /// change needs a restart.
+    /// </summary>
     public DatabaseSettings Database { get; set; } = new();
 
-    /// <summary>訂閱 / 啟動時回補幾天的歷史訊息（搜尋只找得到存下來的，ADR 0016）。</summary>
+    /// <summary>
+    /// How many days of past messages to backfill when subscribing or starting (search only finds what is stored, ADR
+    /// 0016).
+    /// </summary>
     public int BackfillDays { get; set; } = 7;
 
-    /// <summary>慢更新：每隔幾分鐘重掃訂閱對話，補上漏接的編輯 / 刪除。0 = 關閉。</summary>
+    /// <summary>
+    /// Reconcile: every this many minutes, rescan the subscribed chats for missed edits and deletions. 0 = off.
+    /// </summary>
     public int ReconcileMinutes { get; set; } = 15;
 
-    /// <summary>慢更新每次回看幾小時內的訊息。</summary>
+    /// <summary>How many hours of messages reconcile looks back over.</summary>
     public int ReconcileWindowHours { get; set; } = 24;
 
-    /// <summary>輪詢保險：每隔幾秒抓一次訂閱對話最近的訊息，補上 Trouter 漏推的新訊息。0 = 關閉。</summary>
+    /// <summary>
+    /// Polling as a safety net: every this many seconds, fetch the subscribed chats' latest messages, for new ones
+    /// Trouter did not push. 0 = off.
+    /// </summary>
     public int PollSeconds { get; set; } = 20;
 
     /// <summary>
-    /// 內部事件 log 至少留幾天：超過的事件等所有 sink 都送過才清；SSE 斷線比這還久的訂閱者重連時就從現在開始收。
-    /// webhook 落後超過這麼久還送不出去就停用。
+    /// How many days the internal event log keeps at least: older events are removed once every sink has sent them. An
+    /// SSE subscriber disconnected for longer than this starts from now when it reconnects.
+    /// A webhook that is further behind than this and still cannot deliver is disabled.
     /// </summary>
     public int EventRetentionDays { get; set; } = 7;
 
     /// <summary>
-    /// 事件出口（ADR 0006）：<c>Gateway:Sinks:&lt;名稱&gt;:Enabled</c>，目前只有 <c>Webhook</c>，沒設 = 開。
-    /// 關掉的 sink 不跑、也不擋 pruner 清舊事件。啟動註冊服務時就讀，改了要重啟。
+    /// The event outlets (ADR 0006): <c>Gateway:Sinks:&lt;name&gt;:Enabled</c>. Only <c>Webhook</c> for now; not set =
+    /// on.
+    /// A sink that is off does not run, and does not keep the pruner from removing old events. Read when services are
+    /// registered at startup; a change needs a restart.
     /// </summary>
     public Dictionary<string, SinkSettings> Sinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsSinkEnabled(string name) => !Sinks.TryGetValue(name, out var sink) || sink.Enabled;
 
-    /// <summary>SSE 閒置時每隔幾秒送一次心跳（順便確認 API key 沒被撤銷）；比中間 proxy / NAT 的閒置逾時短才保得住連線。</summary>
+    /// <summary>
+    /// Every this many seconds an idle SSE connection gets a heartbeat (which also checks that the API key has not been
+    /// revoked). It has to be shorter than the idle timeout of any proxy / NAT in between to keep the connection.
+    /// </summary>
     public int SseHeartbeatSeconds { get; set; } = 20;
 
     /// <summary>
-    /// webhook 可不可以打 loopback / 私有網段（訂閱者跟 gateway 在同一台機器、同網段或同一個 docker 網路時要開）。
-    /// link-local（雲端 metadata）不管怎樣都不行。
+    /// Whether a webhook may call loopback / private networks (turn it on when the subscriber is on the gateway's
+    /// machine, network, or Docker network).
+    /// Link-local (cloud metadata) is never allowed.
     /// </summary>
     public bool WebhookAllowPrivateNetworks { get; set; }
 }
@@ -69,12 +96,15 @@ public sealed class GatewayOptions
 public sealed class CloudflareAccessSettings
 {
     /// <summary>
-    /// Zero Trust 的 team domain，例如 <c>https://&lt;team&gt;.cloudflareaccess.com</c>：JWT 的 <c>iss</c> 要等於它，
-    /// 公鑰從 <c>{Issuer}/cdn-cgi/access/certs</c> 抓。
+    /// The Zero Trust team domain, such as <c>https://&lt;team&gt;.cloudflareaccess.com</c>: the JWT's <c>iss</c> has
+    /// to equal it, and the public keys come from <c>{Issuer}/cdn-cgi/access/certs</c>.
     /// </summary>
     public string? Issuer { get; set; }
 
-    /// <summary>Access application 的 AUD tag。設了 <see cref="Issuer"/> 就必填：不驗 audience 的話，同一個 team 其他 app 的 JWT 也進得來。</summary>
+    /// <summary>
+    /// The Access application's AUD tag. Required once <see cref="Issuer"/> is set: without checking the audience, a
+    /// JWT of any other app in the same team would get in.
+    /// </summary>
     public string? Audience { get; set; }
 }
 
@@ -85,7 +115,9 @@ public sealed class SinkSettings
 
 public sealed class DatabaseSettings
 {
-    /// <summary><c>Sqlite</c>（預設，本機開發）或 <c>Postgres</c>（要給 <c>ConnectionStrings:gateway</c>）。</summary>
+    /// <summary>
+    /// <c>Sqlite</c> (the default, for local development) or <c>Postgres</c> (needs <c>ConnectionStrings:gateway</c>).
+    /// </summary>
     public DatabaseProvider Provider { get; set; } = DatabaseProvider.Sqlite;
 }
 

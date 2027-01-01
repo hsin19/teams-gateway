@@ -3,16 +3,16 @@ using System.Net.Http.Headers;
 namespace TeamsGateway.Gateway.E2E;
 
 /// <summary>
-/// 指向一台實際在跑的 gateway（預設本機，CI 指到部署目標）。
-/// 設定全走環境變數，所以同一份測試能打 localhost 或線上。
-/// 沒有 <c>GATEWAY_API_KEY</c> 就代表沒配置 live 目標，測試由 <see cref="LiveFactAttribute"/> 一律 skip。
+/// Points at a running gateway (the local one by default; CI points it at the deployment).
+/// All settings come from environment variables, so the same tests can run against localhost or production.
+/// Without <c>GATEWAY_API_KEY</c> there is no live target, and <see cref="LiveFactAttribute"/> skips every test.
 /// </summary>
 public sealed class GatewayFixture : IDisposable
 {
     public string BaseUrl => GatewayTarget.BaseUrl;
     public string? ApiKey => GatewayTarget.ApiKey;
 
-    /// <summary>發話 round-trip 用的對話；預設是只有自己的自測群，不會吵到真群。</summary>
+    /// <summary>The chat for the send round trip; defaults to the self-test group, which has only this account in it, so no real group is disturbed.</summary>
     public string Chat { get; } =
         Environment.GetEnvironmentVariable("TEAMS_E2E_CHAT") ?? "19:00000000000000000000000000000000@thread.v2";
 
@@ -20,8 +20,8 @@ public sealed class GatewayFixture : IDisposable
 
     public GatewayFixture()
     {
-        // 要比 gateway 打 Teams 的 resilience 總時限（預設 30 秒）長：Teams 慢或出錯時才拿得到 gateway 回的錯誤，
-        // 不然兩邊同時放棄，只看得到 client 端 timeout、看不出是哪段出問題
+        // Longer than the gateway's total resilience limit for calls to Teams (30 seconds by default): only then does the gateway's
+        // error get through when Teams is slow or failing. Otherwise both give up at once, and the client's timeout doesn't say which part broke
         Client = new HttpClient { BaseAddress = new Uri(BaseUrl), Timeout = TimeSpan.FromSeconds(60) };
         if (!string.IsNullOrWhiteSpace(ApiKey))
             Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ApiKey);
@@ -30,19 +30,19 @@ public sealed class GatewayFixture : IDisposable
     public void Dispose() => Client.Dispose();
 }
 
-/// <summary>打哪台 gateway（環境變數），fixture 與 <see cref="LiveFactAttribute"/>、<see cref="MinGatewayVersionAttribute"/> 共用（xunit 要用反射讀 <c>Configured</c>，所以是 public）。</summary>
+/// <summary>Which gateway to call (environment variables), shared by the fixture, <see cref="LiveFactAttribute"/> and <see cref="MinGatewayVersionAttribute"/> (public because xunit reads <c>Configured</c> by reflection).</summary>
 public static class GatewayTarget
 {
     public static string BaseUrl { get; } = Environment.GetEnvironmentVariable("GATEWAY_BASE_URL") ?? "http://localhost:5199";
     public static string? ApiKey { get; } = Environment.GetEnvironmentVariable("GATEWAY_API_KEY");
     public static bool Configured => !string.IsNullOrWhiteSpace(ApiKey);
 
-    /// <summary>目標的版本（<c>/version</c>，不用 API key），整個測試行程只查一次；讀不到是 null。</summary>
+    /// <summary>The target's version (<c>/version</c>, no API key needed), read once per test run; null if it can't be read.</summary>
     public static Lazy<Task<Version?>> Version { get; } = new(FetchVersionAsync);
 
     /// <summary>
-    /// <c>/version</c> 的 <c>0.6.1+9028dee</c> → 0.6.1（pre-release 只看前面的數字）。
-    /// 本機 build（<c>0.0.0-dev</c>）不是任何一個出版的版本，跟看不懂的一樣回 null，版本門檻就不擋。
+    /// <c>0.6.1+9028dee</c> from <c>/version</c> → 0.6.1 (for a pre-release, only the leading numbers).
+    /// A local build (<c>0.0.0-dev</c>) is no released version, so like an unreadable one it gives null, and the version minimum doesn't apply.
     /// </summary>
     internal static Version? ParseVersion(string text)
     {

@@ -3,8 +3,9 @@ using System.Security.Claims;
 namespace TeamsGateway.Gateway.Auth;
 
 /// <summary>
-/// 誰用綁定的帳號做了什麼：在 Teams 上看起來都是同一個帳號，只有這裡分得出是哪把 API key 發的。
-/// 只記對話與訊息 id，不記內容。
+/// Who did what as the linked account: in Teams it all looks like the same account, and only here can you tell which
+/// API key sent it.
+/// Only the chat and the message id are logged, not the content.
 /// </summary>
 public sealed class SendAudit(ILogger<SendAudit> logger)
 {

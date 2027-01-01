@@ -8,7 +8,7 @@ using TeamsGateway.SlackRelay.Slack;
 
 namespace TeamsGateway.SlackRelay.UnitTests;
 
-/// <summary>測試用：接到假 Slack（<see cref="RecordingSlack"/> 等 handler）的 client 與相依物件。</summary>
+/// <summary>For tests: the client and dependencies connected to a fake Slack (<see cref="RecordingSlack"/> and other handlers).</summary>
 internal static class RelayFakes
 {
     public static SlackClient Slack(HttpMessageHandler handler) =>
@@ -21,22 +21,22 @@ internal static class RelayFakes
 
     public static HttpClient Gateway(FakeGateway gateway) => new(gateway) { BaseAddress = new Uri("http://gateway.test") };
 
-    /// <summary>gateway 綁的帳號；沒給 gateway 就永遠查不到（訊息都不算自己發的）。</summary>
+    /// <summary>The account the gateway is linked to; without a gateway it is never found (no message counts as our own).</summary>
     public static TeamsAccount Account(FakeGateway? gateway = null) =>
         new(new GatewayStatusClient(gateway is null ? new HttpClient() : Gateway(gateway), NullLogger<GatewayStatusClient>.Instance));
 }
 
 /// <summary>
-/// 假的 gateway：記下每個請求（method、路徑、body），依「method 路徑」決定回應（狀態碼 + JSON）；沒設的回 200 + <c>{}</c>。
+/// Fake gateway: records each request (method, path, body) and decides the response (status code + JSON) by "method path"; 200 + <c>{}</c> for anything not set up.
 /// </summary>
 internal sealed class FakeGateway : HttpMessageHandler
 {
     public List<(string Method, string Path, string Body)> Requests { get; } = [];
 
-    /// <summary>「POST /v1/chats/19:a@thread.v2/messages」→（狀態碼, JSON）。路徑是解碼過的。</summary>
+    /// <summary>"POST /v1/chats/19:a@thread.v2/messages" → (status code, JSON). The path is decoded.</summary>
     public Dictionary<string, (HttpStatusCode Status, string Body)> Responses { get; } = [];
 
-    /// <summary>依整個請求決定回應（要等待、或依 method / query 分流時用）；回 null 就照 <see cref="Responses"/>。</summary>
+    /// <summary>Decides the response by the whole request (to wait, or to tell apart by method / query); null falls back to <see cref="Responses"/>.</summary>
     public Func<HttpRequestMessage, CancellationToken, Task<(HttpStatusCode Status, string Body)?>>? RespondAsync { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

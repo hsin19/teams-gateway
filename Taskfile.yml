@@ -1,8 +1,9 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# 每次改完 code 跑 task check:slim，開 PR 前跑 task check：CI 跑的全部。check.yml、pr.yml 呼叫的也是這裡的 task，
-# 本機和 CI 不會各跑各的。
-# 只有本機會多跑一條：RepoTests 檢查過期定版的那條（DependencyTests）在 CI 跳過，不擋升級 PR。
-# desc 會被 task --list 印出來，跟其他輸出一樣用英文（RepoTests 會擋）；註解用中文。
+# Run task check:slim after every change and task check before a PR: it is everything CI runs. check.yml and pr.yml call
+# these same tasks, so local runs and CI can't drift apart.
+# Only one thing runs locally and not in CI: the RepoTests check for outdated pins (DependencyTests), which CI skips so
+# that it doesn't block upgrade PRs.
+# task --list prints each desc, so they are in English like all other output (RepoTests enforces it).
 version: '3'
 
 tasks:
@@ -21,7 +22,7 @@ tasks:
     desc: After every change; all of check but E2E, at the same time (E2E sends real messages, so check leaves it out too; the Postgres tests need Docker)
     silent: true
     cmds:
-      # then 前面已經 build 過，測試帶 NO_BUILD=1 才不會各自再 build 一次
+      # What comes before then has already built; NO_BUILD=1 keeps each test from building again
       - >-
         .github/repolint run task build format:check repo history then
         'test:gateway NO_BUILD=1' 'test:relay NO_BUILD=1' 'test:repo NO_BUILD=1'
@@ -36,11 +37,11 @@ tasks:
   format:check:
     desc: Fail on C# whitespace that task fix would repair (code style itself fails the build)
     cmds:
-      # style 和 analyzer 由 build 擋（EnforceCodeStyleInBuild），這裡只補 build 不看的空白與換行。
-      # --folder 不用 restore、不等 build，build 壞了也看得到排版問題；Migrations/ 照樣依 generated_code 跳過
+      # The build enforces style and analyzers (EnforceCodeStyleInBuild); this adds the whitespace and blank lines it ignores.
+      # --folder needs no restore and doesn't wait for the build, so layout problems show even when the build is broken; Migrations/ is still skipped because of generated_code
       - dotnet format whitespace --folder --verify-no-changes
 
-  # 規則與工具的版本都在 hsin19/repolint，不寫在這裡；用哪一版寫在 check.yml
+  # The rules and the tools' versions are in hsin19/repolint, not here; check.yml says which version is used
   repo:
     desc: The repository itself, its shell scripts, workflows, documents, config files, and Python scripts
     cmds:
@@ -49,13 +50,13 @@ tasks:
   build:
     desc: Build the solution; analyzer and code-style warnings are errors
     run: once
-    # run: once 只在同一次 task 裡有效。CI 的 Build step 已經 build 過，測試 step 帶 NO_BUILD=1 跳過這裡
+    # run: once only holds within one task run. In CI the Build step has already built, so the test steps skip this with NO_BUILD=1
     status:
       - test -n "{{.NO_BUILD}}"
     cmds:
       - dotnet build
 
-  # 篩選照 Microsoft.Testing.Platform 的寫法接在 -- 後面，例：task test:gateway -- --filter-method '*Reaction*'
+  # Filters go after --, in Microsoft.Testing.Platform's syntax, for example: task test:gateway -- --filter-method '*Reaction*'
   test:gateway:
     desc: "Gateway unit tests (filter: task test:gateway -- --filter-method '*Reaction*')"
     deps: [build]
@@ -91,11 +92,11 @@ tasks:
   history:
     desc: Fail on commit messages that are not Conventional Commits and on rewritten ADRs in HISTORY_RANGE (default origin/main..HEAD)
     vars:
-      # task 自己的 vars 會蓋掉命令列給的 HISTORY_RANGE=…（pr.yml 這樣給），所以用 default 接。
-      # 同名的環境變數也會被讀到，名字取得專一一點
+      # A task's own vars override HISTORY_RANGE=… from the command line (which is how pr.yml passes it), hence the default.
+      # An environment variable of the same name is read too, so the name is a specific one
       HISTORY_RANGE: '{{.HISTORY_RANGE | default "origin/main..HEAD"}}'
     cmds:
-      # 兩個都跑，一次看到全部的失敗
+      # Run both, to see every failure at once
       - |
         status=0
         tools/check-commit-msg.sh --range {{.HISTORY_RANGE | shellQuote}} || status=1

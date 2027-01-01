@@ -6,14 +6,17 @@ using TeamsGateway.Contracts;
 namespace TeamsGateway.SlackRelay.Gateway;
 
 /// <summary>
-/// 經 gateway 發到 Teams（<c>POST /v1/chats/{id}/messages</c>），以及結果不明時到對話裡找那則有沒有送到（ADR 0012）；
-/// 送出後在 Slack 上改 / 刪，同步過去（ADR 0013）。
+/// Sends to Teams through the gateway (<c>POST /v1/chats/{id}/messages</c>), and when the result is unclear, looks in
+/// the chat whether it was delivered (ADR 0012);
+/// also syncs edits / deletions made on Slack after sending (ADR 0013).
 /// </summary>
 public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient> logger)
 {
     /// <summary>
-    /// 發一則。gateway 回 4xx = 請求本身有問題，確定沒送（<see cref="SendStatus.Rejected"/>）；
-    /// 逾時、5xx、連不上都可能其實送到了（<see cref="SendStatus.Unknown"/>），呼叫端要先 <see cref="FindSentAsync"/> 才能重送。
+    /// Sends a message. A 4xx from the gateway = the request itself is wrong, and it was certainly not sent
+    /// (<see cref="SendStatus.Rejected"/>);
+    /// after a timeout, a 5xx or no connection it may have been delivered (<see cref="SendStatus.Unknown"/>), and the
+    /// caller has to call <see cref="FindSentAsync"/> before sending again.
     /// </summary>
     public async Task<SendOutcome> SendAsync(string chat, SendMessageRequest request, CancellationToken ct)
     {
@@ -37,16 +40,25 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
         }
     }
 
-    /// <summary>最多翻幾頁（每頁 200 則）；翻完還沒到 <c>notBefore</c> 就算查不完。</summary>
+    /// <summary>
+    /// The most pages to go through (200 messages each); when <c>notBefore</c> is not reached by then, the search
+    /// counts as unfinished.
+    /// </summary>
     internal const int MaxSearchPages = 40;
 
     /// <summary>
-    /// 對話裡帶這個 <paramref name="clientMessageId"/> 的那則；確定沒有回 null。在 Teams 上刪掉的也找得到（內容清空、<c>Deleted</c>，clientMessageId 還在）。
-    /// 只翻到 <paramref name="notBefore"/>（那則最早可能送出的時間；null = 不知道）之前，或翻到對話開頭（沒有下一頁、空頁）。gateway 不通、游標重複、翻了 <see cref="MaxSearchPages"/> 頁還沒到都丟例外（結果不明，不是沒送）。
+    /// The message in the chat with this <paramref name="clientMessageId"/>; null when there certainly is none. One
+    /// deleted in Teams is found too (its content is empty, <c>Deleted</c> is set, and the clientMessageId is still
+    /// there).
+    /// It only pages back to before <paramref name="notBefore"/> (the earliest time it can have been sent; null =
+    /// unknown), or to the start of the chat (no next page, or an empty one). The gateway being down, a cursor that
+    /// repeats, or not getting there in <see cref="MaxSearchPages"/> pages all throw (the result is unclear, not "not
+    /// sent").
     /// </summary>
     public async Task<MessageDto?> FindSentAsync(string chat, string clientMessageId, DateTimeOffset? notBefore, CancellationToken ct)
     {
-        // 停止點看 version 不看 composetime：chatsvc 的排序沒驗證過，最近被改的舊訊息可能排在前面；version 一定不小於 id
+        // When to stop goes by version, not by composetime: chatsvc's order is untested, and old messages that were
+        // changed recently may come first; a version is never lower than the id.
         var cutoff = notBefore?.ToUnixTimeMilliseconds();
         string? cursor = null;
         var seenCursors = new HashSet<string>(StringComparer.Ordinal);
@@ -69,14 +81,18 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
     }
 
     /// <summary>
-    /// 改自己發的那則（<c>PUT /v1/chats/{id}/messages/{messageId}</c>，ADR 0013）。跟發話不同，重送是安全的（整則換掉），
-    /// 所以不用先查：失敗就讓人重試。
+    /// Edits a message we sent ourselves (<c>PUT /v1/chats/{id}/messages/{messageId}</c>, ADR 0013). Unlike sending,
+    /// doing it again is safe (it replaces the whole message), so there is no need to check first: on a failure, let
+    /// the person retry.
     /// </summary>
     public Task<ChangeOutcome> EditAsync(string chat, string messageId, EditMessageRequest request, CancellationToken ct) =>
         ChangeAsync("Editing", chat, messageId,
             () => http.PutAsJsonAsync(MessageUrl(chat, messageId), request, ContractsJsonContext.Default.EditMessageRequest, ct), ct);
 
-    /// <summary>刪自己發的那則（<c>DELETE</c>，ADR 0013）。刪過的再刪也成功，一樣可以直接重試。</summary>
+    /// <summary>
+    /// Deletes a message we sent ourselves (<c>DELETE</c>, ADR 0013). Deleting twice succeeds too, so this can be
+    /// retried right away as well.
+    /// </summary>
     public Task<ChangeOutcome> DeleteAsync(string chat, string messageId, CancellationToken ct) =>
         ChangeAsync("Deleting", chat, messageId, () => http.DeleteAsync(MessageUrl(chat, messageId), ct), ct);
 
@@ -115,8 +131,10 @@ public sealed class GatewaySendClient(HttpClient http, ILogger<GatewaySendClient
 }
 
 /// <summary>
-/// 改 / 刪的結果：<c>Error</c> 是 null = 成功。<c>Status</c> 是 gateway 回的狀態碼（連不上是 null）。
-/// <c>Gone</c> = Teams 上沒有那則（404）或已經刪了（409），重試也沒用；其他 4xx 是請求本身不對，也不用重試。
+/// The result of an edit / a deletion: a null <c>Error</c> = success. <c>Status</c> is the gateway's status code (null
+/// without a connection).
+/// <c>Gone</c> = Teams does not have the message (404) or it is deleted already (409), and a retry is no use; any other
+/// 4xx means that the request itself is wrong, which needs no retry either.
 /// </summary>
 public readonly record struct ChangeOutcome(HttpStatusCode? Status, string? Error, bool Gone = false)
 {
@@ -132,5 +150,8 @@ public enum SendStatus
     Unknown,
 }
 
-/// <summary>發話結果。<c>MessageId</c> 是 Teams 給新訊息的 id（gateway 沒回時是 null）；<c>Error</c> 是給人看的失敗原因。</summary>
+/// <summary>
+/// The result of sending. <c>MessageId</c> is the id Teams gave the new message (null when the gateway returned none);
+/// <c>Error</c> is the reason of a failure, for people to read.
+/// </summary>
 public readonly record struct SendOutcome(SendStatus Status, string? MessageId, string? Error);

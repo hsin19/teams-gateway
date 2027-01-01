@@ -2,10 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["websockets>=13", "requests"]
 # ///
-"""Spike：看 Trouter WebSocket 上的推播長什麼樣子。
+"""Spike: shows what the pushes on the Trouter WebSocket look like.
 
-開網頁版 → 等 Trouter 連上 → 往測試群組發一則訊息 → 印出 Trouter 上收到的 frame（去敏、截斷）。
-完整 frame 存 spike/.local/trouter.jsonl。
+Opens the web client → waits until Trouter is connected → sends a message to the test group → prints the frames
+received on Trouter (redacted and cut short).
+The full frames go to spike/.local/trouter.jsonl.
 
     uv run trouter_watch.py
 """
@@ -74,7 +75,7 @@ async def main() -> None:
                     )
             if connected_at and not sent and loop.time() - connected_at > 30:
                 sent = True
-                print(f"[{loop.time() - start:5.1f}s] === 往測試群組發訊息 ===")
+                print(f"[{loop.time() - start:5.1f}s] === sending a message to the test group ===")
                 subprocess.run([sys.executable, "send.py", "trouter 推播測試"], cwd=LOCAL.parent, capture_output=True)
     out.close()
 

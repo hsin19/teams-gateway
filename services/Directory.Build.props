@@ -2,16 +2,19 @@
 
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
-  <!-- 部署用的 image 由 SDK 出（`dotnet publish -t:PublishContainer`，ADR 0010），不寫 Dockerfile；repository 名稱在各自的 csproj -->
+  <!-- The SDK builds the images to deploy (`dotnet publish -t:PublishContainer`, ADR 0010), without a Dockerfile; each
+       repository name is in its own csproj -->
   <PropertyGroup>
-    <!-- 不指定架構 publish 時兩個架構一起出、合成同一個 tag（只有 JIT 的 gateway 能這樣：IL 不分架構，
-         分架構的只有 NuGet 帶來的 native 函式庫）。release 不走這條：每個架構在自己的 runner 上出（見 release.yml） -->
+    <!-- Publishing without an architecture builds both and joins them under one tag (only the gateway, which uses the
+         JIT, can do this: IL does not depend on the architecture, only the native libraries from NuGet do). A release
+         does not take this path: each architecture is built on its own runner (see release.yml) -->
     <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
     <ContainerRuntimeIdentifiers>linux-x64;linux-arm64</ContainerRuntimeIdentifiers>
-    <!-- chiseled：沒有 shell 與套件管理、以非 root（uid 1654）執行；InvariantGlobalization 開著，不需要 ICU。
-         .NET 11 的 Ubuntu image 只有 26.04（resolute），沒有 noble -->
+    <!-- chiseled: no shell or package manager, and runs as non-root (uid 1654); InvariantGlobalization is on, so it
+         needs no ICU. .NET 11's Ubuntu images only come as 26.04 (resolute), not noble -->
     <ContainerFamily>resolute-chiseled</ContainerFamily>
-    <!-- 讓 SDK 產生 org.opencontainers.image.source / revision label：GHCR 靠 source 把 package 連到 repo -->
+    <!-- Has the SDK add the org.opencontainers.image.source / revision labels: GHCR links the package to the repo by
+         source -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
   </PropertyGroup>
 
