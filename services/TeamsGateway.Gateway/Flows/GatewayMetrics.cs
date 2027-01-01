@@ -13,7 +13,7 @@ public enum IngestSource { Trouter, Poll, Reconcile, Backfill }
 /// without a backend, <c>dotnet-counters monitor -n TeamsGateway.Gateway --counters TeamsGateway.Gateway</c> shows the
 /// values in the process.
 /// They are mostly about how reliable pushes are: how many of other people's new messages Trouter pushed live, and how
-/// many needed polling / a slow update / the startup backfill.
+/// many needed polling / reconcile / the startup backfill.
 /// </summary>
 public sealed class GatewayMetrics
 {

@@ -9,7 +9,7 @@ namespace TeamsGateway.Gateway.Flows;
 public enum IngestResult { Inserted, Updated, Unchanged }
 
 /// <summary>
-/// Upserts a message into the database (shared by Trouter's live pushes, backfill and slow updates).
+/// Upserts a message into the database (shared by Trouter's live pushes, backfill and reconcile).
 /// The primary key is the Teams message id; the same id with a higher version = edited / deleted → updates the content
 /// and the marks. Only live ones are published.
 /// A published event is recorded in the internal log (<see cref="PublishedEvent"/>) in the same transaction as the
@@ -20,7 +20,7 @@ public enum IngestResult { Inserted, Updated, Unchanged }
 /// </summary>
 public sealed class MessageIngestor(IDbContextFactory<GatewayDbContext> factory, GatewayEventBus bus, IPeopleDirectory? people = null)
 {
-    // Trouter, polling, slow updates and backfill can all write the same message at once (query, then insert → a
+    // Trouter, polling, reconcile and backfill can all write the same message at once (query, then insert → a
     // primary key conflict, or an edit's revision twice), so writes go one at a time.
     // The volume is small, so serializing costs nothing. It also guarantees that event numbers follow the commit order,
     // which reading by cursor (ADR 0006) relies on: Postgres assigns the number at INSERT, so with two transactions at

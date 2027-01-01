@@ -49,11 +49,11 @@ public sealed class GatewayOptions
     public int BackfillDays { get; set; } = 7;
 
     /// <summary>
-    /// Slow update: every this many minutes, rescan the subscribed chats for missed edits and deletions. 0 = off.
+    /// Reconcile: every this many minutes, rescan the subscribed chats for missed edits and deletions. 0 = off.
     /// </summary>
     public int ReconcileMinutes { get; set; } = 15;
 
-    /// <summary>How many hours of messages a slow update looks back over.</summary>
+    /// <summary>How many hours of messages reconcile looks back over.</summary>
     public int ReconcileWindowHours { get; set; } = 24;
 
     /// <summary>

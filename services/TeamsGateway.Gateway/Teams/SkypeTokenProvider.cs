@@ -27,7 +27,7 @@ public sealed record SkypeToken(string Token, string SkypeId, DateTimeOffset Exp
 /// <summary>
 /// Exchanges the login cookies for a skypetoken over pure HTTP, and caches it until it is about to expire. No browser
 /// is needed at any point.
-/// See spike/FINDINGS.md, "Token (pure HTTP)".
+/// See spike/FINDINGS.md, "Token (pure HTTP, `http_refresh.py`)".
 /// </summary>
 public sealed class SkypeTokenProvider(SecureStore secureStore, ILogger<SkypeTokenProvider> logger)
 {

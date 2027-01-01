@@ -6,7 +6,7 @@ using TeamsGateway.Gateway.Teams;
 namespace TeamsGateway.Gateway.Flows;
 
 /// <summary>
-/// Slow update: regularly rescans the subscribed chats' recent messages and stores the edits / deletions that were
+/// Reconcile: regularly rescans the subscribed chats' recent messages and stores the edits / deletions that were
 /// missed (not every edit is pushed).
 /// It relies on the upsert by version, which only updates the same id with a higher version, so a rescan is cheap.
 /// </summary>
@@ -77,7 +77,7 @@ public sealed class ReconcileService(
             metrics.Delivered(IngestSource.Reconcile, result, item.Dto);
             if (result is IngestResult.Updated)
                 changed++;
-            else if (result is IngestResult.Inserted) // a new message that only a slow update found = both Trouter and polling missed it
+            else if (result is IngestResult.Inserted) // a new message that only reconcile found = both Trouter and polling missed it
                 logger.LogWarning("Trouter missed a message, caught by reconcile: {Conversation} message {MessageId} ({Time:u}, {From})",
                     id, item.Dto.Id, item.Dto.Time, item.Dto.FromName);
         }
