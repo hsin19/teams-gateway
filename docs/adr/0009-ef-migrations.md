@@ -1,35 +1,35 @@
-# ADR 0009：導入 EF migration，SQLite / Postgres 各一套
+# ADR 0009: Introduce EF migrations, one set each for SQLite / Postgres
 
-## 決定
+## Decision
 
-- schema 改用 EF Core migration 管理，gateway 啟動時 `MigrateAsync()` 自動套用還沒跑過的。新的 DB 照全部 migration 建，舊的原地升級，登入 cookie 與 API key 都留著，不用再刪 DB、重新 bootstrap。
-- 兩個 provider 各一套（EF 的 migration 綁 provider）：`SqliteGatewayDbContext`、`PostgresGatewayDbContext` 繼承同一個 `GatewayDbContext`，migration 分別在 `Data/Migrations/Sqlite`、`Data/Migrations/Postgres`。程式其他地方照樣用 `IDbContextFactory<GatewayDbContext>`。
-- 改了 model 就跑 `tools/db-migration.sh add <名稱>`，一次產生兩套，產生的檔案一起 commit。`dotnet-ef` 是 repo 的本地工具（`.config/dotnet-tools.json`，版本跟 EF Core 一致）。
-- `MigrationTests` 用 `HasPendingModelChanges()` 檢查兩套都跟上 model，忘了產生就失敗；functional test 的 SQLite 版與 Postgres 版也都實際跑過 migration。
-- 取代 ADR 0008「這次不導入 migration」那一條：`EnsureCreated` 與啟動時比對 schema 雜湊（`PRAGMA user_version` / `__GatewaySchema`）都拿掉了。
+- EF Core migrations manage the schema, and at startup the gateway applies those not yet run with `MigrateAsync()`. A new DB is built from all migrations, an old one is upgraded in place, and the login cookies and API keys stay. No more deleting the DB and bootstrapping again.
+- One set for each of the two providers (EF migrations are tied to a provider): `SqliteGatewayDbContext` and `PostgresGatewayDbContext` inherit from the same `GatewayDbContext`, and their migrations are in `Data/Migrations/Sqlite` and `Data/Migrations/Postgres`. The rest of the code still uses `IDbContextFactory<GatewayDbContext>`.
+- After changing the model, run `tools/db-migration.sh add <name>`, which generates both sets at once, and commit the generated files together. `dotnet-ef` is a local tool of the repository (`.config/dotnet-tools.json`, in the same version as EF Core).
+- `MigrationTests` uses `HasPendingModelChanges()` to check that both sets have kept up with the model, and fails if generating was forgotten. The SQLite and Postgres versions of the functional tests also really run the migrations.
+- Supersedes "No migrations this time" in ADR 0008: `EnsureCreated` and comparing a schema hash at startup (`PRAGMA user_version` / `__GatewaySchema`) are both removed.
 
-## 背景
+## Background
 
-- 之前刻意不做 migration（commit `aec63a4`），因為還沒有要長期跑的部署，改 model 就重建 DB。實際用下來，重建的代價是登入 cookie 跟著消失，要從瀏覽器重新匯出、重新建 API key、重新訂閱；換 schema 的那兩次都是手動把 cookie 和 key 搬到新 DB。
-- 正式環境（Postgres）快要上線，上線後就不能再靠重建。正式環境上線前導入最便宜：那時的 DB 一定是全新的，基線最單純。
-- 只替 Postgres 做也可以，但本機的 SQLite 改 schema 就還是要重建，等於留著最痛的那一段。migration 是工具產生的，多一套的成本只是多跑一次指令（包在腳本裡）。
+- There were no migrations on purpose before (commit `aec63a4`), because there was no deployment meant to run long term, and changing the model rebuilt the DB. In practice, the price of a rebuild is that the login cookies disappear with it, and you have to export them from the browser again, create the API keys again, and subscribe again. Both times the schema changed, the cookies and keys were moved to the new DB by hand.
+- Production (Postgres) is about to go live, and after that, rebuilding is no longer an option. Introducing migrations is cheapest before production goes live: the DB is sure to be brand new then, and the baseline is at its simplest.
+- It could be done for Postgres only, but then changing the schema of the local SQLite would still mean a rebuild, which keeps the most painful part. A tool generates the migrations, so another set only costs running the command once more (wrapped in a script).
 
-## 接上舊的 DB
+## Connecting an old DB
 
-導入之前用 `EnsureCreated` 建的 DB 有表卻沒有 `__EFMigrationsHistory`，直接 `Migrate` 會撞「表已經存在」，所以 gateway 啟動時遇到「有表、沒有 migration 紀錄」會停下來說明，不會亂套。Postgres 跟別的服務共用同一個資料庫時也是這個狀況，要給 gateway 專用的。
+A DB created with `EnsureCreated` before this has tables but no `__EFMigrationsHistory`, and running `Migrate` directly would hit "table already exists". So when the gateway finds "tables, but no migration history" at startup, it stops and explains instead of applying anything blindly. Sharing one Postgres database with another service ends up in the same state; give the gateway one of its own.
 
-schema 跟基線 `InitialCreate` 一樣的話（例如導入當下的本機 SQLite），補一筆紀錄就接上，不用重建：
+If the schema is the same as the baseline `InitialCreate` (for example the local SQLite at the time of the introduction), adding one history record connects it without a rebuild:
 
 ```
-dotnet tool run dotnet-ef migrations script --project services/TeamsGateway.Gateway --context SqliteGatewayDbContext   # 看基線的 SQL
+dotnet tool run dotnet-ef migrations script --project services/TeamsGateway.Gateway --context SqliteGatewayDbContext   # see the baseline's SQL
 sqlite3 .data/gateway.db 'CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" ("MigrationId" TEXT NOT NULL CONSTRAINT "PK___EFMigrationsHistory" PRIMARY KEY, "ProductVersion" TEXT NOT NULL);
-  INSERT INTO "__EFMigrationsHistory" VALUES ('"'"'<InitialCreate 的 MigrationId>'"'"', '"'"'10.0.13'"'"');'
+  INSERT INTO "__EFMigrationsHistory" VALUES ('"'"'<MigrationId of InitialCreate>'"'"', '"'"'10.0.13'"'"');'
 ```
 
-補之前先比對 schema：用基線 SQL 建一個空的 SQLite，跟舊 DB 逐張比 `sqlite_master`（排除 `__EF*`）。2026-10-23 本機的 DB 就是這樣接上的（13 個表與索引完全一致）。
+Compare the schemas before adding it: build an empty SQLite with the baseline SQL and compare `sqlite_master` with the old DB one by one (excluding `__EF*`). The local DB was connected this way on 2026-10-23 (13 tables and indexes, exactly the same).
 
-## 換版的習慣
+## Habits for upgrades
 
-- 換版前先備份（Postgres：`pg_dump`，放進部署流程，在 `compose up` 之前跑）。
-- migration 盡量只加東西：新表、可為 null 或有預設值的新欄位。新版有問題要退回舊版程式時，舊程式還能用同一個 DB。要刪欄位或改型別時分兩次上線：先讓程式不再用它，下一版再刪。
-- 產生出來的 migration 要看一下：SQLite 不支援的 ALTER（改型別、刪欄位）EF 會改用「建新表、搬資料、換掉」的方式做，資料量大時要留意。
+- Back up before an upgrade (Postgres: `pg_dump`, as part of the deployment, run before `compose up`).
+- Migrations should only add things where possible: new tables, and new columns that are nullable or have a default. If the new version has a problem and you have to go back to the old code, the old code can still use the same DB. To remove a column or change a type, go live in two steps: first stop the code from using it, and remove it in the next version.
+- Look at the generated migration: for an ALTER that SQLite does not support (changing a type, removing a column), EF does "create a new table, move the data, swap" instead, which needs care with a lot of data.

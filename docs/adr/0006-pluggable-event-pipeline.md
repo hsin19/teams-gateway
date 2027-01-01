@@ -1,92 +1,92 @@
-# ADR 0006：事件出入口抽象化，傳輸 infra 可替換
+# ADR 0006: Abstract how events go in and out, with replaceable transport infra
 
-## 決定
+## Decision
 
-- **事件的產生跟傳輸分開。** gateway 只負責把事件可靠地寫進內部 log；送去哪裡（SSE / webhook / message broker…）是可抽換、可同時多個的 sink。
-- **訂閱端只依賴抽象的事件來源。** relay 透過 `IEventSource` 收事件，背後是 SSE 還是 broker 由設定決定。
-- 換 / 加一種傳輸 = 多一個 sink 或 source 實作 + 設定；變更偵測、Slack 轉送這些核心邏輯不動。
-- 現在只做抽象跟既有的實作（SSE、webhook），不預先接任何 broker。下面用 Kafka 當例子，檢驗抽象夠不夠用。
-- 修正 ADR 0002 的事件匯流排：行程內 bus 降為「有新事件」的通知，可靠性改靠內部 log + 各 sink 自己的游標。
+- **Producing events is separate from transporting them.** The gateway is only responsible for writing events reliably to an internal log. Where they go (SSE / webhook / message broker…) is a sink, which can be swapped, and there can be several at once.
+- **Subscribers only depend on an abstract event source.** The relay receives events through `IEventSource`, and a setting decides whether SSE or a broker is behind it.
+- Changing / adding a transport = one more sink or source implementation + a setting. Core logic such as change detection and relaying to Slack does not move.
+- For now only build the abstraction and the existing implementations (SSE, webhook), without connecting any broker in advance. Kafka is used as the example below, to test whether the abstraction is good enough.
+- Corrects the event bus of ADR 0002: the in-process bus is reduced to a "there are new events" notification, and reliability comes from the internal log + each sink's own cursor.
 
-## 背景
+## Background
 
-- 事件是這個服務最有價值的產出，下游需求會變：多個 consumer 各自的進度、從頭回放（例如用新格式把 Slack 重轉一次）、餵 ES 做歷史搜尋。適合的傳輸不一樣——SSE 適合輕量即時，broker 適合多 consumer 跟回放——不該綁死在其中一種。
-- 現在綁死的地方：
-  - gateway：sink 直接訂閱行程內的 `GatewayEventBus`，它滿了丟最舊的。SSE 看得出序號斷洞會回 DB 補；webhook 沒有游標，被丟或對方剛好掛了，那筆就沒了。再加一種傳輸會有一樣的問題。
-  - relay：`RelayWorker` 自己處理 SSE 的細節（`lastId`、從 Slack 歷史推的 `resumeAfter`、重連、退避），換傳輸就得改 worker。
-- 可以換的是傳輸，不是 gateway 的 DB：gateway 做的是變更偵測。Trouter / 輪詢 / 慢更新會重複看到同一則，要跟上一版比才知道是新訊息、編輯還是有人按表情；輪詢每 20 秒重抓 15 分鐘內的訊息，不去重直接往外送會很吵。DB 留著當比對狀態 + 內部 log。
+- Events are this service's most valuable output, and what is needed downstream will change: several consumers each with their own progress, replaying from the beginning (for example to relay to Slack again in a new format), feeding ES for history search. They suit different transports: SSE is good for light real-time use, a broker for several consumers and replay. It should not be tied to one of them.
+- Where it is tied now:
+  - gateway: sinks subscribe directly to the in-process `GatewayEventBus`, which drops the oldest when it is full. SSE notices the hole in the sequence numbers and goes back to the DB to fill it; a webhook has no cursor, so if an event is dropped or the other side happens to be down, it is gone. Adding another transport would have the same problem.
+  - relay: `RelayWorker` handles the details of SSE itself (`lastId`, `resumeAfter` derived from the Slack history, reconnecting, backing off), so changing the transport means changing the worker.
+- What can be replaced is the transport, not the gateway's DB: the gateway does change detection. Trouter / polling / reconcile see the same message again and again, and only comparing with the previous version tells whether it is a new message, an edit, or someone reacting. Polling fetches the last 15 minutes again every 20 seconds, and passing that on without deduplication would be very noisy. The DB stays as the state to compare with + the internal log.
 
-## gateway：內部 log + 各 sink 自己的游標
+## gateway: internal log + each sink's own cursor
 
 ```
-Trouter / 輪詢 / 回補
-        │  跟訊息同一個交易
+Trouter / polling / backfill
+        │  in the same transaction as the message
         ▼
-  PublishedEvents（內部 log，Seq = offset）
-        │  bus 只發「有新的」通知
-        ├─ SSE 端點      游標在 client（Last-Event-ID）
-        ├─ webhook sink  游標存 DB
-        └─ broker sink   游標存 DB（例：Kafka，需要時才加）
+  PublishedEvents (internal log, Seq = offset)
+        │  the bus only says "there are new ones"
+        ├─ SSE endpoint  cursor on the client (Last-Event-ID)
+        ├─ webhook sink  cursor in the DB
+        └─ broker sink   cursor in the DB (e.g. Kafka, added only when needed)
 ```
 
-- 每個 sink 同一個介面：從自己的游標往後批次讀 → 送出 → 成功才推進游標。開哪些由設定決定（例如 `Gateway:Sinks:<名稱>:Enabled`）。
-- pruner 只清「所有啟用中的 sink 都送過」而且超過保留天數的事件：下游掛幾天也不掉。
-- webhook 換到這套上，順便變可靠（失敗重試、不再被丟）。
+- Every sink has the same interface: read a batch on from its own cursor → send → move the cursor only on success. A setting decides which are on (for example `Gateway:Sinks:<name>:Enabled`).
+- The pruner only removes events that "every enabled sink has sent" and that are past the retention days: nothing is lost even if something downstream is down for days.
+- Webhooks move onto this and become reliable along the way (retries on failure, no longer dropped).
 
-## relay：`IEventSource`
+## relay: `IEventSource`
 
 ```
-RelayWorker ── IEventSource ──┬─ SseEventSource     （Last-Event-ID / afterMessage）
-                              └─ broker source      （例：Kafka consumer group，需要時才加）
+RelayWorker ── IEventSource ──┬─ SseEventSource     (Last-Event-ID / afterMessage)
+                              └─ broker source      (e.g. Kafka consumer group, added only when needed)
 ```
 
-- `lastId`、`resumeAfter`、重連、退避從 `RelayWorker` 搬進 source。（後來 `resumeAfter` 改由 worker 算好、呼叫 `ReadAsync` 時傳進來：它看的是 worker 的狀態，source 不該依賴。）
-- 介面就是 `IAsyncEnumerable`，約定「拿下一筆 = 上一筆處理完」：SSE source 這時更新 `lastId`，broker source 這時 commit。worker 本來就逐筆處理，不用改。（後來多了一個 `Connected` 屬性給 relay 的 `/health`，broker source 也要回報自己連著沒，見 relay README〈健康檢查〉。）
-- 設定切換：`Relay:Source = Sse | …`。
+- `lastId`, `resumeAfter`, reconnecting, and backing off move from `RelayWorker` into the source. (Later the worker computes `resumeAfter` and passes it in when it calls `ReadAsync`: it looks at the worker's state, which the source should not depend on.)
+- The interface is just `IAsyncEnumerable`, with the agreement "taking the next one = the previous one is done": that is when the SSE source updates `lastId` and a broker source commits. The worker handles them one by one already and does not change. (Later it got one more property, `Connected`, for the relay's `/health`; a broker source also has to report whether it is connected, see the relay README, "Health check".)
+- Switched by a setting: `Relay:Source = Sse | …`.
 
-## 事件契約：跟傳輸無關
+## Event contract: independent of the transport
 
-抽象要能換 infra，契約就只能承諾每種傳輸都做得到的事：
+For the abstraction to allow other infra, the contract can only promise what every transport can do:
 
-- **所有事件種類同一個有序串流**（訊息、編輯、刪除、表情），用 `kind` 區分，不認得的 `kind` 跳過。表情一定要跟它的訊息在同一個串流，順序才保證得了。
-- **順序只保證在同一個對話內，分區鍵 = `conversationId`。** consumer 不能依賴跨對話的先後——現在 SSE 剛好是全域有序，但分區式的 broker 做不到，這是讓它們接得上的最低承諾。（同一個對話內的順序是寫進 log 的順序，不一定是發話時間的順序：睡眠醒來回補缺口的同時 Trouter 推來新訊息，新訊息會比缺口裡較舊的訊息先拿到序號。要照發話時間排的 consumer 看 `time`。）
-- **去重 / 游標分對話記。** 例如表情事件沒有版本號，重送會在 Slack 多一則「reacted」，要靠 seq 去重；記的是「每個對話處理到的 seq」，不能只記全域最大值——分區後，全域最大值會把別的對話還沒處理的事件當成處理過。（relay 的 SSE source 目前沒照這條：重啟時用 Slack 上最新一則轉過的 Teams 訊息當全域的 `afterMessage` 續接點，靠的是 SSE 剛好全域有序。換成分區式的 broker source 時要改成分對話記。）
-- **內容一份，各傳輸自己決定放哪**：`seq`、`kind`、`conversationId`、`schemaVersion` + payload。SSE 放在 `id` / `event` / `data`。
-- **payload 要帶 Teams 原始 JSON**：DTO 是挑過的欄位，之後用新格式回放時，新邏輯要的欄位不一定在裡面。
+- **All kinds of event are in one ordered stream** (messages, edits, deletions, reactions), told apart by `kind`; an unknown `kind` is skipped. A reaction has to be in the same stream as its message, or the order cannot be guaranteed.
+- **Order is only guaranteed within one chat, and the partition key = `conversationId`.** A consumer cannot rely on the order across chats. SSE happens to be ordered globally now, but a partitioned broker cannot do that, and this is the least that lets one be connected. (The order within a chat is the order of writing to the log, not necessarily of sending: if Trouter pushes a new message while the gap after a sleep is being backfilled, the new one gets its sequence number before the older ones in the gap. A consumer that wants the order of sending looks at `time`.)
+- **Deduplication / cursors are kept per chat.** For example a reaction event has no version, and sending it again would add another "reacted" in Slack, so it has to be deduplicated by seq. What to remember is "the seq handled so far in each chat", not just the global maximum: once partitioned, the global maximum would treat events of other chats that were not handled yet as handled. (The relay's SSE source does not follow this for now: after a restart it uses the newest relayed Teams message in Slack as a global `afterMessage` to resume from, which works because SSE happens to be ordered globally. With a partitioned broker source it has to change to per chat.)
+- **One content, and each transport decides where to put it**: `seq`, `kind`, `conversationId`, `schemaVersion` + payload. SSE puts them in `id` / `event` / `data`.
+- **The payload carries Teams' original JSON**: the DTO is a selection of fields, and when replaying in a new format later, the fields the new logic needs may not be in it.
 
-## 例：接 Kafka
+## Example: connecting Kafka
 
-檢驗上面的抽象：接 Kafka 只需要一個 sink 跟一個 source，契約不用改。
+Testing the abstraction above: connecting Kafka takes only one sink and one source, and the contract does not change.
 
-- **對應**：sink 照 seq 送進一個 topic（例如 `teams.events`），key = `conversationId`，`kind` / `seq` / `schemaVersion` 放 header；source 用 consumer group，「拿下一筆」時 commit 上一筆的 offset。
-- **為什麼是一個 topic、key 用對話**：
-  - Kafka 只保證同一個 partition 內有序。表情分到別的 topic，就可能先收到表情、找不到訊息可掛。
-  - 不一個對話開一個 topic：順序保證一樣，卻要每訂閱一個對話就去建 topic、開權限。
-  - 不用 `messageId` 當 key：會丟掉同一對話裡訊息之間的順序（Slack 顯示順序、回覆跑到被回覆的前面）。
-- **實作時要先定的**：
-  - partition 數一開始定好：之後加 partition，key 會對到別的 partition，切換期間順序會亂。
-  - producer 照 seq 順序送，開 idempotent producer，重試才不會打亂順序。
-  - retention 要夠長才能從頭回放；不開 compaction（每個 key 只會留最後一筆，舊版本就沒了）。
-  - schema 格式（JSON + `schemaVersion`，或 Avro / Protobuf + Schema Registry）、ACL（內容是群組對話，誰能讀要管）。
-  - gateway 連不到 broker 時（例如睡眠、斷網），事件先留在內部 log，連上再補送。
-- **換了傳輸也不會解耦的**：
-  - 圖片還是要靠 gateway 的 `/v1/media` 帶登入去抓。回放時圖還抓不抓得到要另外評估，必要時另存一份。
-  - 回放到 Slack：新 group 從頭讀會把每一則重發一次——發到新頻道，或用 Teams id ↔ Slack ts 對照做 `chat.update`。Slack 每頻道約每秒一則，量大要跑一陣子。
+- **Mapping**: the sink sends to one topic (for example `teams.events`) in the order of seq, with key = `conversationId` and `kind` / `seq` / `schemaVersion` in headers. The source uses a consumer group and commits the offset of the previous one when "taking the next one".
+- **Why one topic, keyed by chat**:
+  - Kafka only guarantees order within one partition. With reactions in another topic, a reaction could arrive first and find no message to attach to.
+  - Not one topic per chat: the order is guaranteed just the same, but every newly subscribed chat would need a topic created and permissions granted.
+  - Not `messageId` as the key: it would lose the order between messages in the same chat (the order shown in Slack, a reply ending up before what it replies to).
+- **To settle first when implementing**:
+  - Choose the number of partitions at the start: adding partitions later maps keys to other partitions, and the order is mixed up during the switch.
+  - The producer sends in the order of seq with the idempotent producer on, so that retries do not mix up the order.
+  - Retention has to be long enough to replay from the beginning; no compaction (it only keeps the last one per key, and the old versions would be gone).
+  - The schema format (JSON + `schemaVersion`, or Avro / Protobuf + Schema Registry), and ACLs (the content is group chats, so who can read it has to be controlled).
+  - When the gateway cannot reach the broker (for example asleep or offline), events stay in the internal log first and are sent once it is back.
+- **What another transport does not decouple either**:
+  - Images still have to be fetched with the login through the gateway's `/v1/media`. Whether they can still be fetched when replaying has to be judged separately; keep a copy if necessary.
+  - Replaying to Slack: a new group reading from the beginning would send every message again, so send to a new channel, or use the Teams id ↔ Slack ts mapping for `chat.update`. Slack allows about one message per second per channel, so a large amount takes a while.
 
-## 不選：在 gateway 外面接轉送服務（SSE → broker）
+## Not chosen: a forwarding service outside the gateway (SSE → broker)
 
-好處是 gateway 完全不用改。但多一個要部署、監控的程式，游標要自己找地方存；而且 gateway 不知道有它，它停超過保留天數（預設 7 天）的那段會被 pruner 清掉、補不回來。可靠性的機制本來就在 gateway 裡，放外面等於再做一次。
+The advantage is that the gateway does not change at all. But it is one more program to deploy and monitor, which has to find a place for its own cursor. And the gateway does not know about it: if it is down longer than the retention days (default 7 days), that stretch is removed by the pruner and cannot be recovered. The mechanism for reliability is in the gateway already, and putting it outside means building it again.
 
-## 順序
+## Order
 
-1. gateway：內部 log + 各 sink 游標，webhook 換上去。
-2. relay：抽出 `IEventSource`，先把 SSE 搬進去。
-3. 需要時才加 broker 的 sink / source（例如 Kafka）。
+1. gateway: internal log + a cursor for each sink, and move webhooks onto it.
+2. relay: extract `IEventSource`, and move SSE into it first.
+3. Add a sink / source for a broker (such as Kafka) only when needed.
 
-## 實作（2026-10-23，1、2 完成）
+## Implementation (2026-10-23, 1 and 2 done)
 
-- bus 只帶「最新序號」的通知、會合併；SSE 與 sink 被叫醒後一律從 `PublishedEvents` 讀，不再有「佇列滿了丟事件、看序號斷洞回 DB 補」那段。
-- sink 介面是 `IEventSink`（`OldestPendingAsync` 給 pruner 算還不能清的序號）。webhook 的游標記在每個 `WebhookSubscription`（`DeliveredSeq`）：一個目標掛了只卡它自己，不擋其他 webhook。登記時從當下最新的序號開始。
-- 補充決定：webhook 落後超過 `EventRetentionDays` 還送不出去就停用。「下游掛幾天也不掉」以保留天數為限，不讓一個死掉的目標撐著 log 無限長大。
-- 契約：`schemaVersion` 與 `raw`（Teams 原始訊息 JSON）加在事件 payload（SSE 的 `data`、webhook 的 body）裡，DTO 型別不變；webhook 另外放 `X-TeamsGateway-Seq`、`X-TeamsGateway-Schema-Version` header，log 也記 `SchemaVersion` 欄位。
-- relay：`SseEventSource` 收進 `Last-Event-ID`、`afterMessage` 續接、重連與退避；`Relay:Source` 目前只有 `Sse`。worker 不依賴跨對話的順序（訊息照版本、表情照序號去重）。
+- The bus only carries a notification with "the newest sequence number", and notifications are merged. SSE and the sinks always read from `PublishedEvents` when woken, and the part that "drops events when the queue is full and goes back to the DB when it sees a hole in the sequence numbers" is gone.
+- The sink interface is `IEventSink` (`OldestPendingAsync` lets the pruner work out the sequence number that cannot be removed yet). A webhook's cursor is kept in each `WebhookSubscription` (`DeliveredSeq`): a target that is down only holds up itself, not the other webhooks. A registration starts from the newest sequence number at that moment.
+- An added decision: a webhook that is further behind than `EventRetentionDays` and still cannot be delivered is disabled. "Nothing is lost even if something downstream is down for days" is limited to the retention days, so that one dead target does not make the log grow forever.
+- Contract: `schemaVersion` and `raw` (Teams' original message JSON) are added to the event payload (SSE's `data`, the webhook's body), and the DTO types do not change. Webhooks also have the headers `X-TeamsGateway-Seq` and `X-TeamsGateway-Schema-Version`, and the log records a `SchemaVersion` column too.
+- relay: `SseEventSource` takes in resuming with `Last-Event-ID` and `afterMessage`, reconnecting, and backing off; `Relay:Source` only has `Sse` for now. The worker does not rely on the order across chats (messages are deduplicated by version, reactions by sequence number).

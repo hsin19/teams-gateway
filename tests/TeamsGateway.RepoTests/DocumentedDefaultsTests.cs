@@ -6,12 +6,12 @@ using TeamsGateway.SlackRelay;
 namespace TeamsGateway.RepoTests;
 
 /// <summary>
-/// README 寫的設定預設值（「`Gateway:PollSeconds`（預設 20）」這類）要跟程式一致。文件是給部署的人看的，不能刪，
-/// 所以改成在這裡對：改了預設值卻沒改文件會失敗。
+/// The defaults of settings in the READMEs, such as "`Gateway:PollSeconds` (default 20)", have to match the code.
+/// People who deploy this read them, so they cannot go; instead, changing a default without the document fails here.
 /// </summary>
 public partial class DocumentedDefaultsTests
 {
-    // 文件寫的每個預設值都要跟 options 類別的初始值一樣
+    // Every documented default has to equal the initial value in the options classes
     [Fact]
     public void Documented_defaults_match_the_options_classes()
     {
@@ -24,7 +24,7 @@ public partial class DocumentedDefaultsTests
         Assert.True(!wrong.Any(), "Update the README (or the default) so they agree:\n" + string.Join('\n', wrong));
     }
 
-    // 解析規則壞掉時上面那條會因為什麼都沒抓到而永遠通過：至少要認得這幾個
+    // If the patterns break, the test above finds nothing and always passes: these at least have to be found
     [Fact]
     public void Documented_defaults_are_found()
     {
@@ -40,7 +40,8 @@ public partial class DocumentedDefaultsTests
             var lines = Repo.Read(doc).Split('\n');
             for (var i = 0; i < lines.Length; i++)
             {
-                // 表格的一列只寫一個設定鍵時，說明欄的「預設 X」就是它的；其餘看「`鍵`（預設 X」「`鍵`，預設 X」「預設 X …，`鍵`」
+                // In a table row with only one setting key, "default X" in the description is its own; elsewhere look for
+                // "`key` (default X", "`key`, default X" and "default X …, `key`"
                 var row = TableRow().Match(lines[i]);
                 if (row.Success && Key().Matches(lines[i]).Select(m => m.Groups[1].Value).Distinct().Count() == 1 && DefaultValue().Match(lines[i]) is { Success: true } inRow)
                 {
@@ -80,12 +81,12 @@ public partial class DocumentedDefaultsTests
     [GeneratedRegex(@"^\|\s*`((?:Gateway|Relay)(?::[A-Za-z]+)+)`\s*\|")]
     private static partial Regex TableRow();
 
-    [GeneratedRegex(@"預設\s*`?(?<v>[^`）)，,；;\s]+)")]
+    [GeneratedRegex(@"\bdefault\s+`?(?<v>[^`),;\s]+)")]
     private static partial Regex DefaultValue();
 
-    [GeneratedRegex(@"`((?:Gateway|Relay)(?::[A-Za-z]+)+)`\s*[（(，,]\s*預設\s*`?(?<v>[^`）)，,；;\s]+)")]
+    [GeneratedRegex(@"`((?:Gateway|Relay)(?::[A-Za-z]+)+)`\s*[(,]\s*default\s+`?(?<v>[^`),;\s]+)")]
     private static partial Regex KeyThenDefault();
 
-    [GeneratedRegex(@"預設\s*`?(?<v>[^`）)，,；;\s]+)`?[^，,；;`]*[，,]\s*`((?:Gateway|Relay)(?::[A-Za-z]+)+)`")]
+    [GeneratedRegex(@"\bdefault\s+`?(?<v>[^`),;\s]+)`?[^,;`]*,\s*`((?:Gateway|Relay)(?::[A-Za-z]+)+)`")]
     private static partial Regex DefaultThenKey();
 }

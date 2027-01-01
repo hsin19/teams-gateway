@@ -1,25 +1,25 @@
-# ADR 0010：image 由 .NET SDK 出，不寫 Dockerfile
+# ADR 0010: The .NET SDK builds the images, no Dockerfile
 
-## 決定
+## Decision
 
-- 兩個服務的 image 用 `dotnet publish -t:PublishContainer` 出。repository 名稱、環境變數寫在各自的 csproj，架構與 base image 寫在 `services/Directory.Build.props`。Dockerfile 與 `.dockerignore` 拿掉。
-- 同一個 tag 含 `linux/amd64` 與 `linux/arm64`：`ContainerRuntimeIdentifiers` 讓 SDK 各 publish 一份，再合成一個 OCI image index。CI 在 x64 runner 上一次出兩份，不用 QEMU，也不用 arm64 runner。（後來 release 改成兩個 image 都在各自架構的 runner 上出、smoke 過的那份直接推，再合成同一個 tag：推出去的就是跑過的，relay 改成 Native AOT 後原生碼也本來就要這樣編。）
-- base image 是 `aspnet:10.0-noble-chiseled`（relay 原本也是，因為 ServiceDefaults 參照了 ASP.NET Core；改成 Native AOT 後是 `runtime-deps:10.0-noble-chiseled`，不帶 .NET runtime）：沒有 shell、沒有套件管理，以非 root（uid 1654）執行。（升到 .NET 11 後改成 `resolute-chiseled`：.NET 11 的 Ubuntu image 只有 26.04，沒有 noble；relay 編 AOT 的 SDK image 也跟著換成 `sdk:11.0-resolute-aot`。）
-- release 照舊先在 runner 上 smoke check 再推，但只能跑 x64 那份。（後來兩個架構各在原生 runner（`ubuntu-24.04` / `ubuntu-24.04-arm`）上 build、smoke check，arm64 也實際跑過才推。）
+- The images of the two services are built with `dotnet publish -t:PublishContainer`. The repository name and environment variables are in each csproj, the architectures and the base image in `services/Directory.Build.props`. The Dockerfile and `.dockerignore` are removed.
+- One tag holds both `linux/amd64` and `linux/arm64`: with `ContainerRuntimeIdentifiers` the SDK publishes one of each and joins them into an OCI image index. CI builds both at once on an x64 runner, without QEMU and without an arm64 runner. (Later the release changed to building both images on runners of their own architecture, pushing the very one that passed the smoke check, and then joining them under the same tag: what is pushed is what has run, and with the relay on Native AOT, native code has to be compiled this way anyway.)
+- The base image is `aspnet:10.0-noble-chiseled` (at first for the relay too, because ServiceDefaults references ASP.NET Core; since it changed to Native AOT it is `runtime-deps:10.0-noble-chiseled`, without the .NET runtime): no shell, no package manager, and run as non-root (uid 1654). (After upgrading to .NET 11 it became `resolute-chiseled`: .NET 11's Ubuntu images only come in 26.04, without noble. The SDK image that compiles the relay's AOT changed along with it to `sdk:11.0-resolute-aot`.)
+- The release still smoke checks on the runner before pushing, but can only run the x64 one. (Later both architectures are built and smoke checked on native runners (`ubuntu-24.04` / `ubuntu-24.04-arm`), and arm64 has really run too before it is pushed.)
 
-## 背景
+## Background
 
-- 兩個服務都是純 .NET、走 JIT（relay 後來改成 Native AOT），image 裡只需要 publish 的輸出。Dockerfile 主要在處理 monorepo 的 restore（先 copy 各個 csproj 吃 layer cache）跟用 `.dockerignore` 擋 secret；SDK 直接拿 build 的結果組 image，這兩件都不用管。
-- 多架構：Dockerfile 要靠 buildx，不是 QEMU 模擬（慢），就是各架構的 runner 各 build 一份再合併。JIT 編出來是 IL，分架構的只有 NuGet 帶來的 native 函式庫（SQLite），SDK 在任何一台都組得出兩份。順帶不用綁 arm64 runner。（後來為了每個架構都實際跑過才推，release 還是用了 arm64 runner。）
-- gateway 的 image 原本裝了 `curl`，給 compose 的 healthcheck 用。compose 已經移到部署端，CI 的 smoke check 從 host 打 `/health`，image 裡用不到。SDK 出的 image 不能 `RUN`，剛好也不需要。
+- Both services are pure .NET on JIT (the relay later changed to Native AOT), and the image only needs the output of publish. The Dockerfile mostly dealt with the monorepo's restore (copying each csproj first to use the layer cache) and with keeping secrets out through `.dockerignore`. The SDK builds the image straight from the build's result, so neither has to be taken care of.
+- Several architectures: a Dockerfile needs buildx, which means either QEMU emulation (slow) or building one on a runner of each architecture and merging them. JIT compiles to IL, and the only things that differ by architecture are the native libraries NuGet brings in (SQLite), so the SDK can put both together on any machine. It also avoids being tied to an arm64 runner. (Later, so that each architecture has really run before it is pushed, the release uses an arm64 runner after all.)
+- The gateway's image used to install `curl` for the compose healthcheck. The compose file has moved to where it is deployed, and CI's smoke check calls `/health` from the host, so the image does not need it. An image built by the SDK cannot `RUN`, and as it happens does not need to.
 
-## 代價與注意
+## Costs and caveats
 
-- **非 root**：`/data` 要讓 uid 1654 寫得進去。Docker 新建的 volume、bind mount 自動建的目錄都屬於 root，沒處理的話 gateway 一啟動就因為開不了 SQLite 而失敗。relay 掛進來的 `appsettings.Local.json` 也要讓它讀得到。
-- **PID 1**：entrypoint 直接是 `dotnet`，跑起來就是 container 的 PID 1，而 kernel 不會對 PID 1 套用訊號的預設動作。未處理的例外讓 runtime `abort()` 時，SIGABRT 沒有作用，process 卡在 100% CPU 不結束，restart policy 也不會動。原本的 Dockerfile 也是一樣，只是當時以 root 跑，比較不會一啟動就撞到。處理分兩層：
-  - 兩個服務的 `Program.cs` 把整段包在 try/catch 裡，例外自己印到 stderr、回 exit code 1（`HostAbortedException` 是 `WebApplicationFactory` 用來中止 Main 的，放它過去）。啟動失敗、`Run` 丟出來的例外都走這條，`StartupFailureTests` 擋著。
-  - 背景執行緒上的未處理例外不經過 Main，接不到，部署端還是要開 init（compose 的 `init: true`）。
-  - 2026-10-24 用 `/data` 寫不進去的情況驗證過：包之前沒有 init 會一直卡著、`--init` 時以 134 結束；包之後沒有 init 也在 1 秒內以 1 結束。
-- **沒有 shell**：`docker exec` 進不去。要查問題看 log 與 OTel，DB 從掛出來的 `/data` 或 Postgres 看。
-- **SDK 的 bug**：SDK 10.0 出多架構 image 時，會把值裡有 `:` 的 label 與環境變數截斷（`org.opencontainers.image.source` 變成 `https`，GHCR 就連不到 repo）。`services/Directory.Build.targets` 補了一個重拆的 target。label 的部分 upstream 修了（dotnet/sdk#55414），等 SDK 帶了修正、環境變數也修好就拿掉。（2026-12 用 SDK 11.0.101 拿掉：label 修好了；環境變數還會截斷，但我們設的值沒有 `:`，有沒有這個 target 出的 image，label 與環境變數都一樣。之後要設帶 `:` 的環境變數，本機不指定架構出的 image 會被截斷，release 分架構出、不受影響。）
-- 之後需要 `RUN`、系統套件或非 .NET 的東西時，再回頭寫 Dockerfile。
+- **Non-root**: uid 1654 must be able to write to `/data`. A volume newly created by Docker and a directory created for a bind mount both belong to root, and without handling that, the gateway fails as soon as it starts because it cannot open SQLite. The `appsettings.Local.json` mounted into the relay has to be readable for it too.
+- **PID 1**: the entrypoint is `dotnet` itself, which runs as the container's PID 1, and the kernel does not apply the default action of signals to PID 1. When an unhandled exception makes the runtime `abort()`, SIGABRT has no effect, the process is stuck at 100% CPU and does not end, and the restart policy does nothing either. The original Dockerfile was no different, only it ran as root then and was less likely to hit this right at startup. It is handled in two layers:
+  - `Program.cs` of both services wraps everything in a try/catch, prints the exception to stderr itself, and returns exit code 1 (`HostAbortedException` is what `WebApplicationFactory` uses to abort Main, and is let through). Failures at startup and exceptions thrown by `Run` all go this way, and `StartupFailureTests` guards it.
+  - An unhandled exception on a background thread does not pass through Main and cannot be caught, so the deployment still has to turn on init (`init: true` in compose).
+  - Verified on 2026-10-24 with a `/data` that cannot be written: before the wrapping, it stayed stuck without init, and ended with 134 with `--init`; after the wrapping, it ends with 1 within 1 second even without init.
+- **No shell**: `docker exec` cannot get in. To investigate, look at the logs and OTel, and at the DB from the mounted `/data` or Postgres.
+- **A bug in the SDK**: when SDK 10.0 builds an image for several architectures, it cuts off labels and environment variables whose value contains `:` (`org.opencontainers.image.source` becomes `https`, and GHCR cannot link to the repository). `services/Directory.Build.targets` adds a target that splits them again. Upstream fixed the labels (dotnet/sdk#55414); remove it once the SDK carries the fix and the environment variables are fixed too. (Removed in 2026-12 with SDK 11.0.101: the labels are fixed. Environment variables are still cut off, but the values we set have no `:`, and the image has the same labels and environment variables with or without this target. If an environment variable with `:` is set later, an image built locally without naming an architecture will have it cut off; the release builds per architecture and is not affected.)
+- When `RUN`, system packages, or something that is not .NET is needed later, go back to writing a Dockerfile.

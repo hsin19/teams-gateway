@@ -1,133 +1,133 @@
-# ADR 0012：Slack → Teams 發話：開頭 @bot、只有自己看得到的確認、狀態留在 Slack
+# ADR 0012: Slack → Teams sending: @bot at the start, a confirmation only you can see, state kept in Slack
 
-## 決定
+## Decision
 
-relay 的 Phase 2：在 Slack 寫的話經 gateway 的 `POST /v1/chats/{id}/messages` 發到 Teams。頻道平常是討論用的，**預設什麼都不送**，只有明確要求、按過確認的那則才送。
+Phase 2 of the relay: what is written in Slack is sent to Teams through the gateway's `POST /v1/chats/{id}/messages`. The channel is normally for discussion, and **nothing is sent by default**; only a message that was explicitly asked for and confirmed is sent.
 
-### 怎麼發
+### How to send
 
 ```
-@teams-relay 好，明天見          ← 開頭 @bot
-   │ app_mention（Socket Mode）
+@teams-relay OK, see you tomorrow   ← @bot at the start
+   │ app_mention (Socket Mode)
    ▼
-只有本人看得到的確認（ephemeral）
-   → Teams: <群名>（thread 裡：回覆 <誰> 的那則）
-   預覽、提醒（例如附件不會送）
+A confirmation only the sender can see (ephemeral)
+   → Teams: <chat name> (in a thread: reply to <who>'s message)
+   Preview, warnings (for example that attachments are not sent)
    [Send] [Cancel]
    │ Send
    ▼
-⏳ → 重讀那則訊息 → POST /v1/chats/{id}/messages（clientMessageId 由 Slack ts 算）
-   │ 201，帶回 Teams 訊息 id
+⏳ → read the message again → POST /v1/chats/{id}/messages (clientMessageId computed from the Slack ts)
+   │ 201, with the Teams message id
    ▼
-⏳ 換成「已送出」表情
+⏳ replaced by the "sent" emoji
 ```
 
-- **觸發**：訊息**開頭**是 @bot 才算。@bot 在句子中間（在討論 bot 本身）一律不理。bot 自己的 user id 啟動時用 `auth.test` 查。
-- **確認**：relay 回一則 ephemeral（`chat.postEphemeral`，thread 裡就帶 `thread_ts`），寫明目標對話、預覽、提醒，附 **Send** / **Cancel**。按了之後經按鈕事件帶的 `response_url` 改成結果或收掉（每個 `response_url` 30 分鐘內最多用 5 次）。
-- **按 Send 時才讀內容**：按鈕的 value 只放頻道與 `ts`（thread 裡再加 `thread_ts`），送出前重新讀那則訊息、去掉開頭的 @bot。
-  - 頂層用 `conversations.history`；thread 裡的回覆 history 讀不到，要用 `conversations.replies`（`ts=thread_ts`）。兩種都帶 `oldest=latest=ts`、`inclusive`，而且要核對讀到那則的 `ts` 與作者：那則被刪掉時 Slack 會回別的訊息，不核對就可能把別人的話送出去。
-  - 讀不到（刪了）就回 ephemeral 說明、不送；開頭的 @bot 被編掉、或去掉之後沒有內容，當成取消。
-  - 所以確認前改錯字會送改過的版本；relay 不用記待確認的東西，中間重啟按鈕照樣有效。
-- **誰能發**：`Relay:Slack:Senders`（Slack user id 白名單）。觸發與按 Send 都檢查：是白名單裡的人、而且是那則訊息的作者。不符的回 ephemeral 說明，不送。
-- **目標對話**：
-  - thread 裡：上層是轉過來的 Teams 訊息，就送到那則所在的對話，**送成 Teams 的引用回覆**（見〈內容〉）；上層是頻道裡的討論，同頂層的規則，送一則普通訊息。（上層是從 Slack 發過去、bot 按了已送出表情的那則，不算頻道裡的討論：它在 Teams 上就是一則訊息，一樣送成它的引用回覆。頂層發話只會出現在只對到一個對話的頻道，對話是確定的；它沒有 metadata 可以夾 Teams id，所以用它的 `clientMessageId` 到對話裡找，relay 重啟過也找得到。找不到（例如在 Teams 刪了）就回 ephemeral 說明，不改送普通訊息。）
-  - 上層在哪個對話，從 bot 訊息的 metadata 讀：`teams_relay` 的 payload 加上對話 id，轉送與原地更新都帶。光有 Teams 訊息 id 不夠：`DefaultChannel` 與一個頻道對到多個對話時，正是要改在 thread 裡發的情況，頻道反推不出對話。這一項先在 Phase 1 出版，等發話上線時近期的訊息都已經帶著；沒帶的舊訊息，頻道只對到一個對話就用它，不然回 ephemeral 說找不到對話。（只認自己的 bot 貼的：比對 `auth.test` 回的 bot id 與訊息上的 `bot_id`。讀歷史帶了 `include_all_metadata`，同一個頻道裡別的 app（例如本機開發用的另一個 bot）夾的同格式 metadata 不過濾的話也會被當成自己的；上層是別的 app 轉的就不送，也不退回頻道的規則。只有 Slack 沒給 bot id 時才不過濾，`auth.test` 一時失敗會重試、不會因此改成不過濾。）
-  - 頂層：這個頻道在 Routes 裡**只對到一個**對話才送。`DefaultChannel`、或一個頻道對到多個對話時，頂層不能發（不知道要送哪），回 ephemeral 請改在那則 Teams 訊息的 thread 裡發。
-- **內容**：送 `RichText/Html`，從訊息的 `rich_text` blocks 轉（沒有 blocks 才退回 `text`）。
-  - 粗體、斜體、刪除線、code、連結、條列、引用、程式碼區塊照樣轉成 HTML，Teams 都畫得出來。emoji 用 block 裡帶的 `unicode`，不用自己準備 `:smile:` → 😄 的對照表；workspace 自訂的表情沒有 `unicode`，留 `:name:`。`@人` → `@名字`（`users.info`）、`#頻道` → `#名字`、`@here` 之類照字面。文字一律 HTML escape。
-  - 引用回覆：內容前面加 `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<被引用 id>">`（作者、時間、預覽），同時 `properties.qtdMsgs` 放 `[{messageId, sender, time}]`。兩個都要有：只有 blockquote，Teams 畫得出引用但標成驗證不到原訊息；只有 `qtdMsgs`，內容裡沒有引用，畫成普通訊息。兩個都有時伺服器會照原訊息重寫 blockquote，所以 gateway 組的預覽不用講究。
-  - 附件、圖片這一版先不送（見〈之後〉），確認時就提醒。
+- **Trigger**: only @bot at the **start** of a message counts. @bot in the middle of a sentence (talking about the bot itself) is always ignored. The bot's own user id is looked up with `auth.test` at startup.
+- **Confirmation**: the relay answers with an ephemeral message (`chat.postEphemeral`, with `thread_ts` in a thread) that states the target chat, a preview, and warnings, with **Send** / **Cancel**. After pressing, it is changed to the result or put away through the `response_url` in the button event (each `response_url` can be used at most 5 times within 30 minutes).
+- **The content is only read when Send is pressed**: the button's value only holds the channel and `ts` (in a thread also `thread_ts`). Before sending, the message is read again and the @bot at the start is removed.
+  - At the top level with `conversations.history`; history cannot read a reply in a thread, which takes `conversations.replies` (`ts=thread_ts`). Both are called with `oldest=latest=ts` and `inclusive`, and the `ts` and author of what was read have to be checked: when the message has been deleted, Slack returns another one, and without the check someone else's words could be sent.
+  - When it cannot be read (deleted), answer with an ephemeral explanation and do not send. When the @bot at the start was edited away, or nothing is left after removing it, treat it as cancelled.
+  - So a typo fixed before confirming is sent as fixed. The relay does not have to remember what is waiting for confirmation, and the button still works after a restart in between.
+- **Who can send**: `Relay:Slack:Senders` (an allow list of Slack user ids). Both the trigger and pressing Send check it: the person is on the list and is the author of that message. Anyone else gets an ephemeral explanation, and nothing is sent.
+- **Target chat**:
+  - In a thread: if the parent is a relayed Teams message, it goes to that message's chat, **as a Teams quoted reply** (see "Content"). If the parent is a discussion in the channel, the rules are those of the top level, and it is sent as an ordinary message. (A parent that was sent from Slack, on which the bot put the sent emoji, does not count as a discussion in the channel: in Teams it is a message, so this is sent as a quoted reply to it as well. Sending at the top level only happens in a channel that maps to exactly one chat, so the chat is certain. It has no metadata that could carry the Teams id, so it is found in the chat by its `clientMessageId`, which works after a relay restart too. When it is not found (for example deleted in Teams), answer with an ephemeral explanation instead of sending an ordinary message.)
+  - Which chat the parent is in is read from the metadata of the bot's message: the payload of `teams_relay` gains the chat id, carried both when relaying and when updating in place. The Teams message id alone is not enough: with `DefaultChannel`, or a channel that maps to several chats, sending has to be done in the thread, and that is exactly when the channel does not tell the chat. This part is released first in Phase 1, so that by the time sending goes live, recent messages all carry it. For an old message without it, use the chat if the channel maps to exactly one, otherwise answer with an ephemeral message that the chat cannot be found. (Only what its own bot posted counts: compare the bot id from `auth.test` with the message's `bot_id`. The history is read with `include_all_metadata`, and without filtering, metadata in the same format from another app in the channel (such as another bot for local development) would be taken for its own. When the parent was relayed by another app, do not send, and do not fall back to the channel's rules either. Only when Slack gives no bot id is there no filtering; when `auth.test` fails for a moment it is retried, and does not turn into no filtering.)
+  - At the top level: only sent when the channel maps to **exactly one** chat in Routes. With `DefaultChannel`, or a channel that maps to several chats, sending at the top level is not possible (it is unknown where to send), and an ephemeral message asks to send in the thread of the Teams message instead.
+- **Content**: sent as `RichText/Html`, converted from the message's `rich_text` blocks (falling back to `text` only when there are no blocks).
+  - Bold, italic, strikethrough, code, links, lists, quotes, and code blocks are converted to HTML as they are, and Teams displays them all. Emoji use the `unicode` carried in the block, so there is no need for a table `:smile:` → 😄 of our own; custom emoji of the workspace have no `unicode` and stay as `:name:`. `@someone` → `@name` (`users.info`), `#channel` → `#name`, and `@here` and the like literally. All text is HTML escaped.
+  - Quoted reply: in front of the content add `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<quoted id>">` (author, time, preview), and put `[{messageId, sender, time}]` in `properties.qtdMsgs`. Both are needed: with only the blockquote, Teams displays the quote but marks it as not validated against the original; with only `qtdMsgs`, the content has no quote and is displayed as an ordinary message. With both, the server rewrites the blockquote from the original message, so the preview the gateway builds does not have to be perfect.
+  - Attachments and images are not sent in this version (see "Later"); the confirmation warns about it.
 
-### gateway 的發話 API
+### The gateway's send API
 
-都是加欄位，事件 schema 不升版（ADR 0006）：
+These are all added fields, and the event schema version does not go up (ADR 0006):
 
-- `SendMessageRequest` 加三個選填欄位：
-  - `Html`：跟 `Text` 二選一，帶它就送 `RichText/Html`。
-  - `ClientMessageId`：沒給照舊亂數；只收數字。
-  - `ReplyToId`：送成引用回覆。gateway 從 DB 查那則的發話者與內容組引用，查不到回 400。帶了它就一律送 `RichText/Html`（`Text` 轉成 escape 過的段落）。
-- `SendMessageResult` 加 `MessageId`：chatsvc 回 201 時 body 是 `{"OriginalArrivalTime": <id>}`，這個值就是新訊息的 Teams id（跟推播、讀回來的一致）。`ChatsvcClient.SendMessageAsync` 現在把回應丟掉了。
-- `MessageDto` 帶出 Teams 的 `clientmessageid`。
+- `SendMessageRequest` gains three optional fields:
+  - `Html`: either this or `Text`; with it, the message is sent as `RichText/Html`.
+  - `ClientMessageId`: random as before when not given; only digits are accepted.
+  - `ReplyToId`: sends it as a quoted reply. The gateway looks up the sender and content of that message in the DB to build the quote, and returns 400 when it is not found. With it, the message is always sent as `RichText/Html` (`Text` becomes an escaped paragraph).
+- `SendMessageResult` gains `MessageId`: when chatsvc returns 201 the body is `{"OriginalArrivalTime": <id>}`, and this value is the new message's Teams id (the same as in the push and when read back). `ChatsvcClient.SendMessageAsync` throws the response away for now.
+- `MessageDto` exposes Teams' `clientmessageid`.
 
-### 送出後頻道怎麼呈現
+### How the channel shows it after sending
 
-頻道裡的規則：**bot 貼的 = Teams 那邊的對話，人打的 = 討論。**
+The rule in the channel: **what the bot posts = the chat in Teams, what people type = discussion.**
 
-| 在哪發    | Teams 推回來時                                                                                                                                                     |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| thread 裡 | 照一般訊息由 bot 貼到頂層。Teams 個人版沒有 thread，頂層才是它的時間線。它是引用回覆，Phase 1 會畫成「_Eric_ replied to <被回覆那則的連結>」，頂層看得出在回哪一則 |
-| 頂層      | 不再貼，那則就代表 Teams 上的這句                                                                                                                                  |
+| Sent where  | When Teams pushes it back                                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| In a thread | The bot posts it at the top level like any message. Personal Teams has no threads, and the top level is its timeline. It is a quoted reply, which Phase 1 shows as "_Eric_ replied to <link to the message replied to>", so the top level shows what it replies to |
+| Top level   | Not posted again; the message itself stands for the one in Teams                                                                                                                                                                                                   |
 
-兩種都在發話的那則按上「已送出」表情。
+Both get the "sent" emoji on the message that was sent.
 
-- **狀態用表情**，不在頻道留言：⏳ 送出中 → API 回 201 就換成「已送出」表情；失敗 ⚠️，原因寫在確認那則（經 `response_url` 改掉）；結果不明而且查不了時留著 ⏳（見下面〈失敗與重試〉）。換表情一律先按新的再拿掉舊的：中間一步失敗時那則至少還帶著一個狀態，防重送與重啟後的辨認都靠它。換表情失敗也一定回話：已經送到就說送到了（不給 Retry），沒送到照樣給 Retry。201 帶著 Teams 給的訊息 id，已經是 Teams 收下的證明，不用等推回來才標；推回來只決定貼不貼（上表）。
-- **推回可能比 API 回應早到**（推播約 0.4 秒就到）：POST **之前**就在記憶體登記 `clientMessageId` →（頻道、`ts`、頂層還是 thread），推回時才查得到。
-- **失敗與重試**：
-  - gateway 回 4xx（請求有問題、對話不存在）：確定沒送。確認那則改成錯誤原因加 **Retry** 鈕，按了拿掉 ⚠️ 照 Send 的流程重來。
-  - 逾時、5xx、連不上：不知道送了沒。Teams **不會**用 `clientmessageid` 去重（同一個 id 送兩次就是兩則，兩則都會推回來），直接重送可能變兩則。所以過幾秒經 gateway 找那個對話裡有沒有這個 `clientMessageId`：照 `nextCursor` 往前翻，翻到比那則 Slack 訊息還舊的就停（送出不可能比它早；看 `version` 不看 `composetime`，chatsvc 的排序沒驗證過），最多 40 頁。找到就當成功（換成已送出），確定沒有才按 ⚠️ 給 Retry。查不完（gateway 出錯、游標重複、翻到上限）時結果仍不明：留著 ⏳ 與登記、不按 ⚠️，確認那則改成「Send outcome unknown」加 **Retry** / **Dismiss**；按 Retry 照〈防重送〉先再查一次。
-  - 確認不見了（ephemeral 不保存）：重新 @bot 一次。那是新的一則（`ts` 不同），跟原本那則無關。（所以不經過〈防重送〉的查詢：原本那則還停在 bot 的 ⏳、或帶著 ⚠️ 時都可能已經送出——只有 gateway 拒絕的 ⚠️ 確定沒送，確認那則不見了就分不出來——先到 Teams 確認或等 📤，再 @bot。）
-  - 送出中確認那則是「Sending to Teams…」加 **Check again**：relay 送到一半重啟、或最後的結果沒回到確認那則時，按它會照〈防重送〉先查再決定；送出中按了被鎖擋掉，什麼都不做。
-- 「已送出」一律按 📤（`outbox_tray`）當固定標記，防重送與重啟後的辨認都靠它：只認可以改的名稱的話，改過設定後之前發的那幾則就認不得了。`Relay:Slack:SentEmoji` 可以另外設一個顯示用的表情（預設也是 `outbox_tray`，這時只有一個）；想用自訂表情（例如用 relay 的 icon 做 `:teams-relay:`）要手動上傳一次再改設定，bot 在 📤 之外再按上它。它只是顯示：Slack 回 `invalid_name`（打錯或還沒上傳）就只留 📤、記 warning、之後不再試，其他失敗也只記 warning。
-- **只認 bot 自己按的表情**：人手動按 📤 沒有意義。反過來，Teams 上有人按了跟狀態同名的表情（例如 `SentEmoji` 設成 `+1` 時的讚），不鏡像到人發的那則，只在 thread 留言：不然收回時會連 bot 的狀態一起拿掉。
+- **The state is shown with reactions**, without comments in the channel: ⏳ sending → replaced by the "sent" emoji once the API returns 201; ⚠️ on failure, with the reason in the confirmation (changed through `response_url`); ⏳ stays when the outcome is unknown and cannot be looked up (see "Failures and retries" below). When changing, the new reaction is always added before the old one is removed: if a step in between fails, the message still has at least one state, which the guard against sending twice and the recognition after a restart rely on. Even when changing the reaction fails, there is always an answer: if it was delivered it says so (without Retry), and if not, Retry is offered as usual. The 201 carries the message id Teams gave, which already proves that Teams accepted it, so there is no need to wait for the push to mark it; the push only decides whether to post (table above).
+- **The push may arrive before the API's response** (it takes only about 0.4 seconds): `clientMessageId` → (channel, `ts`, top level or thread) is recorded in memory **before** the POST, so that it can be found when the push arrives.
+- **Failures and retries**:
+  - The gateway returns 4xx (something is wrong with the request, or the chat does not exist): certainly not sent. The confirmation changes to the reason of the error plus a **Retry** button, which removes ⚠️ and starts over like Send.
+  - Timeout, 5xx, no connection: unknown whether it was sent. Teams does **not** deduplicate by `clientmessageid` (sending the same id twice makes two messages, and both are pushed back), so sending again right away could make two. So after a few seconds, look through the gateway for this `clientMessageId` in that chat: page back with `nextCursor` until older than the Slack message (it cannot have been sent before that; go by `version` and not `composetime`, because chatsvc's order has not been verified), at most 40 pages. Found means success (changed to sent), and only when it is certainly absent is ⚠️ put with Retry. When it cannot finish looking (the gateway has an error, a cursor repeats, the limit is reached), the outcome is still unknown: ⏳ and the record stay, no ⚠️ is put, and the confirmation changes to "Send outcome unknown" with **Retry** / **Dismiss**. Pressing Retry looks again first, as in "Guard against sending twice".
+  - The confirmation is gone (ephemeral messages are not kept): @bot again. That is a new message (a different `ts`) and has nothing to do with the original one. (So it skips the lookup of "Guard against sending twice": while the original still has the bot's ⏳, or has ⚠️, it may have been sent. Only a ⚠️ from a refusal by the gateway was certainly not sent, which cannot be told once the confirmation is gone. Check in Teams first or wait for 📤, then @bot.)
+  - While sending, the confirmation is "Sending to Teams…" plus **Check again**: when the relay restarted halfway, or the final result never got back to the confirmation, pressing it looks first and then decides, as in "Guard against sending twice". Pressed while it is being sent, the lock stops it and nothing happens.
+- "Sent" always puts 📤 (`outbox_tray`) as a fixed mark, which the guard against sending twice and the recognition after a restart rely on: if only the configurable name counted, messages sent before the setting changed would no longer be recognized. `Relay:Slack:SentEmoji` can set another emoji for display (`outbox_tray` by default too, in which case there is only one). For a custom one (for example `:teams-relay:` made from the relay's icon), upload it by hand once and then change the setting, and the bot adds it besides 📤. It is only for display: when Slack returns `invalid_name` (mistyped or not uploaded yet), only 📤 stays, a warning is logged, and it is not tried again; other failures only log a warning.
+- **Only reactions by the bot itself count**: a person putting 📤 by hand means nothing. Conversely, when someone in Teams adds a reaction with the same name as a state (for example a like when `SentEmoji` is set to `+1`), it is not mirrored to a message a person sent, and only gets a line in the thread. Otherwise, removing it would take the bot's state away with it.
 
-### 用 `clientMessageId` 連起 Slack 與 Teams
+### Linking Slack and Teams with `clientMessageId`
 
-- relay 發話時用那則 Slack 訊息的 `ts` 去掉小數點當 `clientMessageId`（`1729834567.123456` → `1729834567123456`，16 碼；Teams 原樣保存，推播、讀回來都一樣）。推回來的訊息帶著它，就知道是哪一則 Slack 訊息發的。換回 `ts` 用字串處理，在倒數第 6 碼前插回小數點，不經過浮點數。
-- Teams 自己的 client 產生的 id 是 13 碼（毫秒時間戳）到 19 碼（亂數），16 碼也有，長度分不開。所以要 16 碼、全是數字，而且換回的 `ts` 落在訊息時間之前一段時間內（例如 24 小時，確認到送出的間隔），才當成可能是 Slack 發的；亂數幾乎不會落進這個範圍，也就不會為了它多打 Slack API。最後還要那則 Slack 訊息上有 bot 的狀態表情才算數。
-- **防重送**：兩次 Send（連點、Socket Mode 重送事件）是同一則訊息。以頻道 + `ts` 在記憶體裡上鎖（relay 只跑一份），再看那則上 bot 按的表情：有已送出就不送；還停在 ⏳（沒人在送，表示上次送到一半 relay 重啟、Slack 出錯，或結果不明）或帶著 ⚠️（當時查不到，但可能之後才出現）就先照〈失敗與重試〉找一次，找到就換成已送出、不送，確定沒有才送，查不完就再回「Send outcome unknown」、留著 Retry。只靠查表情擋不住幾乎同時的兩次點擊，Teams 也不會替我們去重。發話與推回兩邊同時結束時（推回來的比查詢先到），同一則一次只讓一邊換狀態，已經確認送到的不會再被標成失敗。
-- **推回來的處理**：先查記憶體裡剛送出的；查不到（relay 重啟過）就照上一條把 id 換回 `ts`，用 `reactions.get` 看那個頻道的那則訊息上有沒有 bot 按的 ⏳ / 已送出 / ⚠️。重啟時可能還停在 ⏳；有 ⚠️ 的表示其實送到了。有就照上表處理（頂層的不貼），狀態換成已送出；`reactions.get` 回的訊息帶 `thread_ts`，分得出是頂層還是 thread。沒有就當一般的 Teams 訊息。
-- **對應表**：頂層發的那則沒有 bot 的 metadata 可以夾 Teams id。API 回 201 時就記進 `MessageLinks`（Teams id → 那則 Slack 訊息），推回來時沒在記憶體裡（重啟過、或 API 回應沒帶 Teams id）再補記。之後 Teams 那邊引用回覆它、按表情，都接得回這則。thread 裡發的推回來時是 bot 貼的，照原本的 metadata 機制。
-- **重啟回補**（`WarmupLinksAsync`）這一版不補人發的那幾則：續接點只看帶 metadata 的 bot 訊息（只看自己的 bot 貼的，見〈目標對話〉的括號），頻道最後一則是自己發的時候，續接點會退到更早的那則 bot 訊息。退了也不會出錯：之後的事件會再推一次，自己發的那則照上一條查到狀態表情，不貼、順便補回對應。代價是重啟後、那則還沒再推回來之前，Teams 上引用它或按表情接不回 Slack（見〈之後〉）。
+- When sending, the relay uses the Slack message's `ts` without its decimal point as `clientMessageId` (`1729834567.123456` → `1729834567123456`, 16 digits; Teams stores it unchanged, and it is the same in the push and when read back). A message that is pushed back carries it, and so tells which Slack message it came from. Turning it back into a `ts` is done on the string, by putting the decimal point back before the last 6 digits, without floating point.
+- The ids Teams' own clients generate have from 13 digits (a millisecond timestamp) to 19 (random), 16 among them, so the length does not tell them apart. So only an id with 16 characters, all digits, whose `ts` falls within a certain time before the message's time (for example 24 hours, the interval from confirming to sending) counts as possibly sent from Slack. A random number hardly ever falls into that range, so it does not cause extra Slack API calls. In the end it only counts if that Slack message has a state reaction from the bot.
+- **Guard against sending twice**: two Sends (a double click, Socket Mode delivering an event again) are the same message. Lock on channel + `ts` in memory (only one relay runs), then look at the bot's reactions on the message: with sent, do not send. With ⏳ still there (nobody is sending, so the relay restarted halfway last time, Slack had an error, or the outcome was unknown) or with ⚠️ (it was not found then, but may have appeared since), look once first, as in "Failures and retries": found means change to sent and do not send; only send when it is certainly absent; when it cannot finish looking, answer "Send outcome unknown" again and keep Retry. Looking at reactions alone does not stop two clicks at almost the same time, and Teams does not deduplicate for us either. When sending and the push finish at the same time (the push arrives before the lookup), only one side changes the state of the same message at a time, and one that is confirmed as delivered is not marked as failed afterwards.
+- **Handling what is pushed back**: first look among the recently sent ones in memory. When it is not there (the relay has restarted), turn the id back into a `ts` as above, and use `reactions.get` to see whether that message in that channel has the bot's ⏳ / sent / ⚠️. After a restart it may still be at ⏳; with ⚠️, it was delivered after all. If so, handle it as in the table above (one at the top level is not posted) and change the state to sent. The message `reactions.get` returns has `thread_ts`, which tells the top level from a thread. If not, treat it as an ordinary Teams message.
+- **Link table**: a message sent at the top level has no bot metadata that could carry the Teams id. It is recorded in `MessageLinks` (Teams id → that Slack message) when the API returns 201, and added when it is pushed back if it is not in memory (after a restart, or when the API's response had no Teams id). Later quoted replies and reactions to it in Teams all connect back to this message. One sent in a thread is posted by the bot when it is pushed back, and uses the existing metadata mechanism.
+- **Restoring after a restart** (`WarmupLinksAsync`) does not restore the messages people sent in this version: the point to resume from only looks at bot messages with metadata (only those its own bot posted, see the parentheses in "Target chat"), so when the last message in the channel is one you sent, the resume point goes back to an earlier bot message. Going back does no harm: the later events are pushed once more, and for your own message the state reaction is found as above, so it is not posted and its link is restored along the way. The price is that after a restart, until that message is pushed back again, quoting it or reacting to it in Teams does not connect back to Slack (see "Later").
 
-### Slack 連線
+### Connecting to Slack
 
-- **Socket Mode**：relay 主動連出去，部署那台不用開對外的 HTTP。要 app-level token（`xapp-…`，`connections:write`），設定是 `Relay:Slack:AppToken`；沒設就不開發話，只轉送（Phase 1 照舊）。（一個 Slack app 只給一個 relay 開 Socket Mode：同一個 app 開了好幾條連線時，Slack 會把事件分給它們，@bot 與按鈕可能被另一個 relay 收走。本機開發用另一個 Slack app，有自己的 bot token 與 app token；頻道可以跟正式環境共用。）
-- 只訂 `app_mention`，不訂 `message.channels`：relay 只拿到有 @bot 的訊息，讀不到頻道裡其他討論。（後來為了偵測 Slack 上的改、刪，改訂 `message.channels`，只處理改、刪那兩種事件，見 ADR 0013。）
-- manifest 加：`socket_mode_enabled`、`interactivity`、事件 `app_mention`，scope `app_mentions:read`、`reactions:read`、`users:read`（@ 換名字）。
-- Native AOT 用不了 Slack 的 SDK：Socket Mode 用 `ClientWebSocket` 自己接（收 envelope、回 ack、遇到 `disconnect` 重連），payload 走 `SlackJsonContext`。envelope 收到就先 ack（Slack 要 3 秒內），處理丟到背景；同一個事件重送的照 `event_id` 略過。
-- 發話跟 Phase 1 的轉送是兩條同時跑的路：發話的流程放在自己的類別，跟 `RelayWorker` 共用的狀態（剛送出的、`MessageLinks`）要能並行存取。`RelayWorker` 裡逐筆處理用的 `Dictionary` 不能直接拿來共用。
-- 開了發話時，`/health` 也看 Socket Mode 連著沒：relay 的工作包含發話，斷了要看得出來。
+- **Socket Mode**: the relay connects out by itself, and the machine it is deployed on does not have to open HTTP to the outside. It needs an app-level token (`xapp-…`, `connections:write`), set as `Relay:Slack:AppToken`; without it, sending is off and it only relays (as in Phase 1). (One Slack app opens Socket Mode for only one relay: when the same app has several connections open, Slack spreads the events over them, and another relay may take the @bot or the button. Use another Slack app for local development, with its own bot token and app token; the channel can be shared with production.)
+- Only subscribe to `app_mention`, not `message.channels`: the relay only gets messages with @bot and cannot read other discussion in the channel. (Later, to detect edits and deletions in Slack, it subscribes to `message.channels` instead and only handles those two kinds of event, see ADR 0013.)
+- Added to the manifest: `socket_mode_enabled`, `interactivity`, the event `app_mention`, and the scopes `app_mentions:read`, `reactions:read`, `users:read` (turning @ into names).
+- Native AOT cannot use Slack's SDK: Socket Mode is done by hand with `ClientWebSocket` (receive an envelope, acknowledge it, reconnect on `disconnect`), and payloads go through `SlackJsonContext`. An envelope is acknowledged as soon as it is received (Slack wants it within 3 seconds), and handling it goes to the background. The same event delivered again is skipped by `event_id`.
+- Sending and the relaying of Phase 1 are two paths that run at the same time: the sending flow is in a class of its own, and the state it shares with `RelayWorker` (the recently sent ones, `MessageLinks`) has to allow concurrent access. The `Dictionary` `RelayWorker` uses for handling one by one cannot simply be shared.
+- With sending on, `/health` also looks at whether Socket Mode is connected: sending is part of the relay's work, and a broken connection has to show.
 
-### 之後
+### Later
 
-- 圖片、附件：還沒研究過 Teams 那邊怎麼發，要先做 spike。目前的推測：
-  - 圖片：網頁版是先傳到 Teams 的媒體服務（AMS），再在 `RichText/Html` 訊息裡用 `<img>` 引用。gateway 讀圖時已經在代抓同一種網址（`/v1/media`）。
-  - 附件：個人版的檔案放在發送者的 OneDrive（`AttachmentDto` 的 `ShareUrl`），要先上傳 OneDrive、建分享連結，再掛在訊息上。可能要另外的 token，最麻煩。
+- Images and attachments: how Teams sends them has not been looked into, and needs a spike first. What is assumed for now:
+  - Images: the web client first uploads them to Teams' media service (AMS) and then refers to them with `<img>` in a `RichText/Html` message. When reading images, the gateway already fetches the same kind of URL (`/v1/media`).
+  - Attachments: files in personal Teams are on the sender's OneDrive (`ShareUrl` of `AttachmentDto`), so they have to be uploaded to OneDrive and shared with a link first, and then attached to the message. It may need another token, and is the most trouble.
 
-  做的時候 gateway 的發話 API 跟著擴充，relay 確認時就不再提醒。
+  When this is done, the gateway's send API grows with it, and the relay no longer warns when confirming.
 
-- Slack 上編輯、刪除已送出的那則，同步到 Teams：（做了，見 ADR 0013。刪除選 Keep 不補貼回頂層；頂層發的那則推回來時不靠記憶體認，改成比 Slack 上現在的內容。）
-  - 跟發話一樣要確認，不自動同步：Teams 那邊是對外的，順手改個錯字不該直接改過去。偵測到編輯就回 ephemeral「Already sent to Teams. Update it there too?」**[Update]** / **[Keep]**，預覽改過的內容；刪除就問「Delete it in Teams too?」。
-  - 刪除選 Keep 時，頂層發的那則在 Slack 上沒了、Teams 上還在，bot 把它補貼成一般的「_Eric_: …」，頂層的 Teams 對話才不會缺一句。
-  - 同步過去的編輯、刪除 Teams 會再推回來：thread 裡發的照 Phase 1 原地更新 bot 那則；頂層發的要認出是自己剛同步的、跳過（bot 改不了人發的訊息）。
-  - 要先做 spike 確認 Teams 上改、刪的 API，gateway 再加對應的端點。
-  - 要偵測 Slack 上的編輯、刪除，relay 得改訂 `message.channels`（`app_mention` 收不到刪除，編輯也不保證會再送），只理會帶 bot 已送出表情的那幾則。這會改掉上面「只訂 `app_mention`」的決定，到時在那句後面用括號補充。
-- 📤 批准別人擬的草稿：同樣要訂 `message.channels`，等真的需要再說。
-- 重啟回補人發的那幾則：讀頻道歷史時，帶 bot 已送出表情的人發訊息也算（history 本來就附 reactions），拿 gateway 近期訊息的 `clientMessageId` 比對補回對應，也算進續接點。頂層發話只會出現在只對到一個對話的頻道，要讀哪個對話是確定的。
+- Syncing an edit or deletion in Slack of a message that was already sent to Teams: (Done, see ADR 0013. Choosing Keep for a deletion does not post it at the top level again. When one sent at the top level is pushed back, it is not recognized by memory but by comparing with what Slack has now.)
+  - It needs a confirmation just like sending and is not synced automatically: Teams is the outward-facing side, and fixing a typo in passing should not change it directly. When an edit is detected, answer with an ephemeral "Already sent to Teams. Update it there too?" **[Update]** / **[Keep]** and a preview of the changed content; for a deletion, ask "Delete it in Teams too?".
+  - When Keep is chosen for a deletion, a message sent at the top level is gone in Slack but still in Teams, so the bot posts it again as an ordinary "_Eric_: …", and the Teams chat at the top level is not missing a line.
+  - Teams pushes synced edits and deletions back again: for one sent in a thread, the bot's message is updated in place as in Phase 1; for one sent at the top level, recognize that it was just synced by itself and skip it (the bot cannot change a message a person sent).
+  - A spike first has to establish Teams' API for editing and deleting, and then the gateway adds the matching endpoints.
+  - To detect edits and deletions in Slack, the relay has to subscribe to `message.channels` instead (`app_mention` does not get deletions, and is not sure to be sent again for edits), and only act on messages with the bot's sent emoji. This changes the decision "Only subscribe to `app_mention`" above; add to that sentence in parentheses when it happens.
+- Approving a draft someone else wrote with 📤: needs `message.channels` as well, and can wait until it is really needed.
+- Restoring the messages people sent after a restart: when reading the channel history, also count messages from people that have the bot's sent emoji (history includes reactions anyway), match them with the `clientMessageId` of recent messages in the gateway to restore the links, and count them for the resume point too. Sending at the top level only happens in a channel that maps to exactly one chat, so which chat to read is certain.
 
-## 背景
+## Background
 
-- 目標是只開 Slack 就能收發（relay README）。Phase 1 只轉進來；要能回，又不能讓頻道裡隨口講的話被送出去：頻道之後是討論怎麼回的地方。
-- 考慮過的觸發方式：
-  - 頂層打字就送：最直覺，但頻道就不能討論了。
-  - 在草稿上按 📤：適合「別人擬、我批准」，但要讀整個頻道，而且按下去沒有再看一眼的機會。
-  - message shortcut 開 modal：可以改、可以挑目標，但步驟多，手機上麻煩。
-  - **開頭 @bot + ephemeral 確認**：寫的時候就決定要送，確認畫面讓你看到送去哪、會送出什麼；relay 只收得到 @ 它的訊息。
-- 確認用 ephemeral 而不是 modal：留在對話裡、手機上也順，別人看不到，不會干擾討論。
-- 推回來的分兩種處理：thread 裡的話不搬到頂層，只看頂層就拼不出 Teams 上的對話；頂層的話再貼一次，同一句會連著出現兩次。
-- 狀態用表情不用留言：留言會讓每則發話底下都開一個 thread。表情掛不了 metadata，所以用 `clientMessageId` = Slack `ts` 讓兩邊不用另外存對照，跟 Phase 1「狀態都放在 Slack 上」一致。
-- 自訂表情不能由 bot 自動加：只有 Enterprise Grid 的 `admin.emoji.add` 能加，一般 workspace 的 bot token 沒有這個權限。
-- Teams 上改到頂層發的那則時不假設「沒人會直接用 Teams 改」：帳號怎麼用不是 relay 能保證的，貼進 thread 不管哪種情況都成立。
-- 發話的細節先 spike 過（`spike/send_variants.py`，結論在 `spike/FINDINGS.md`）：201 回應帶新訊息的 Teams id、16 碼的 `clientmessageid` 原樣保存、同一個 id 不去重、`RichText/Html` 的格式與表格畫得出來、引用回覆要 blockquote 與 `qtdMsgs` 都有。原本打算等推回來才標已送出，再加 2 分鐘逾時與「未確認」狀態；API 直接回 id 之後就不需要了。引用回覆與格式也因此從〈之後〉提前到這一版。
+- The goal is to send and receive with only Slack open (relay README). Phase 1 only relays in; replying has to be possible, but without sending what is said casually in the channel: the channel will be where a reply is discussed.
+- Ways to trigger that were considered:
+  - Typing at the top level sends: the most direct, but the channel could no longer be used for discussion.
+  - Putting 📤 on a draft: good for "someone else drafts, I approve", but it has to read the whole channel, and there is no chance for another look after pressing.
+  - A message shortcut that opens a modal: it allows editing and picking the target, but has many steps and is a bother on a phone.
+  - **@bot at the start + an ephemeral confirmation**: you decide to send when writing, and the confirmation shows where it goes and what will be sent; the relay only receives messages that @ it.
+- Why the confirmation is ephemeral and not a modal: it stays in the conversation, works well on a phone too, and others cannot see it, so it does not disturb the discussion.
+- What is pushed back is handled in two ways: if what is said in a thread were not brought to the top level, the top level alone would not show the chat as it is in Teams; if what is said at the top level were posted again, the same sentence would appear twice in a row.
+- Why the state is shown with reactions and not comments: a comment would open a thread under every message sent. A reaction cannot carry metadata, so `clientMessageId` = Slack `ts` saves both sides from storing a mapping, in line with Phase 1's "all state is kept in Slack".
+- A bot cannot add a custom emoji by itself: only Enterprise Grid's `admin.emoji.add` can, and the bot token of an ordinary workspace has no permission for it.
+- When a message sent at the top level is edited in Teams, "nobody will edit directly in Teams" is not assumed: how the account is used is not something the relay can guarantee, and posting into the thread holds in either case.
+- The details of sending were tried in a spike first (`spike/send_variants.py`, findings in `spike/FINDINGS.md`): the 201 response carries the new message's Teams id, a 16-digit `clientmessageid` is stored unchanged, the same id is not deduplicated, the formatting and tables of `RichText/Html` are displayed, and a quoted reply needs both the blockquote and `qtdMsgs`. The plan had been to mark it as sent only when it is pushed back, with a 2-minute timeout and an "unconfirmed" state; with the API returning the id directly, that is not needed. Quoted replies and formatting also moved up from "Later" to this version because of it.
 
-## 代價與注意
+## Costs and caveats
 
-- 發話用的是 gateway 綁的那個 Teams 帳號。白名單管的是「誰能用這個帳號說話」，不要隨便加人。
-- ephemeral 不保存：重新整理、換裝置就不見。不見就是沒送，要送再 @bot 一次；不會在不知情的情況下送出。（只限還沒按 Send 的確認。按了之後不見——重新整理、換裝置，或在結果那則按 Dismiss——不代表沒送：那則還帶著 bot 的 ⏳ 或 ⚠️ 就可能已經送出，先到 Teams 看或等 📤，再決定要不要重新 @bot。）
-- 送出後在 Slack 編輯、刪除，Teams 不會跟著變，relay 也看不到（沒訂 `message.channels`），不會提醒。（ADR 0013 之後會問要不要同步。）
-- 反過來，在 Teams 那邊編輯、刪除從頂層發的那則：bot 不能改人發的訊息（`chat.update` 回 `cant_update_message`），所以不走 Phase 1 的原地更新，改在那則的 thread 貼「_Edited in Teams_」加新版（刪除是「_Deleted in Teams_」），Slack 上的原文不動。對應表記著那則不是 bot 的（`MessageLinks` 的 `ByBot`），才分得出要走哪條。thread 裡發的推回來時是 bot 貼的，照 Phase 1 原地更新。「Edited / Deleted in Teams」那則夾著 Teams id 與版本（metadata；讀 thread 去重時同樣只認自己的 bot 貼的，表情留言也一樣），對應表沒記版本時（剛送出、重啟後從表情補回來）先讀那則 thread：重啟後 gateway 重送之前的編輯，貼過的版本不再貼。
-- 這一版不送附件、圖片。Slack 的格式大多轉得過去，Teams 沒有對應的（例如 `@usergroup`）照字面送。
-- 結果不明時，「經 gateway 找有沒有這個 `clientMessageId`」是唯一擋重送的地方：Teams 不去重。找的時候訊息剛好還沒出現，會誤判成沒送，按 Retry 就多一則。找的時候使用者在等：從現在往前翻到那則 Slack 訊息寫下的時間，通常一兩頁；確認之後隔很久才按 Send、對話又很熱鬧時頁數會多，最多 40 頁，超過就當查不完。
-- `clientMessageId` 換回 `ts` 後查不到東西時，當一般的 Teams 訊息處理。誤判要 Teams 自己的 client 產生的 16 碼亂數剛好落在時間範圍內、又剛好對到那個頻道某則帶 bot 狀態表情的訊息，不另外防。
-- 重啟後的處理多打 Slack API（`reactions.get`、讀歷史），只發生在推回來的是自己發的訊息、記憶體裡又沒有的時候。
-- 從 Slack 發的和經其他路徑發的（別的 API key、`/mcp` 的 `send_message`），推回來時 `From` 都是帳號自己。後者照 Phase 1 由 bot 轉送，兩者只靠 `clientMessageId` 分得出來。（不論哪條路徑，bot 轉貼的那則 metadata 都帶 `from_self: true`：帳號從 gateway `/v1/status` 的 `accountMri` 查。讀頻道的 agent 靠它認出是自己這邊送出去的話；沒有它時，thread 裡發的回覆貼到頂層後被 agent 當成對方的補充，又查了一輪。）
+- It is sent as the Teams account linked to the gateway. The allow list controls "who can speak with this account", so do not add people lightly.
+- Ephemeral messages are not kept: they are gone after a reload or on another device. Gone means not sent, and to send it @bot again; nothing is sent without you knowing. (Only for a confirmation on which Send has not been pressed. One that is gone after pressing, by a reload, another device, or pressing Dismiss on the result, does not mean it was not sent: if the message still has the bot's ⏳ or ⚠️ it may have been sent, so look in Teams or wait for 📤 before deciding whether to @bot again.)
+- Editing or deleting in Slack after sending does not change Teams, and the relay does not see it either (it does not subscribe to `message.channels`) and does not warn. (Since ADR 0013 it asks whether to sync.)
+- The other way round, editing or deleting in Teams a message sent from the top level: the bot cannot change a message a person sent (`chat.update` returns `cant_update_message`), so it does not go through Phase 1's updating in place. Instead it posts "_Edited in Teams_" plus the new version in that message's thread (for a deletion, "_Deleted in Teams_"), and the original in Slack stays as it is. The link table records that the message is not the bot's (`ByBot` in `MessageLinks`), which tells which path to take. One sent in a thread is posted by the bot when pushed back, and is updated in place as in Phase 1. The "Edited / Deleted in Teams" line carries the Teams id and version (metadata; when reading a thread to deduplicate, again only what its own bot posted counts, and the same goes for the lines about reactions). When the link table has no version (just sent, or restored from a reaction after a restart), the thread is read first: when the gateway sends an earlier edit again after a restart, a version that was already posted is not posted again.
+- This version does not send attachments and images. Slack's formatting mostly carries over, and what Teams has no match for (such as `@usergroup`) is sent literally.
+- When the outcome is unknown, "looking through the gateway for this `clientMessageId`" is the only thing that stops a second send: Teams does not deduplicate. If the message happens not to have appeared yet when looking, it is taken for not sent, and pressing Retry makes one more. The user is waiting while it looks: paging back from now to when the Slack message was written is usually one or two pages. If Send is pressed long after the confirmation and the chat is busy there are more pages, at most 40, and beyond that it counts as unable to finish looking.
+- When nothing is found after turning `clientMessageId` back into a `ts`, it is handled as an ordinary Teams message. A mistake would need a random 16-digit number generated by Teams' own client to fall within the time range and also match a message in that channel with the bot's state reaction; there is no further guard against it.
+- The handling after a restart makes extra Slack API calls (`reactions.get`, reading the history), only when what is pushed back is a message you sent and it is not in memory.
+- What is sent from Slack and what is sent another way (another API key, `send_message` of `/mcp`) both have the account itself as `From` when pushed back. The latter is relayed by the bot as in Phase 1, and only `clientMessageId` tells the two apart. (Whichever way it was sent, the message the bot posts has `from_self: true` in its metadata: the account comes from `accountMri` in the gateway's `/v1/status`. An agent reading the channel uses it to see that our side sent it; without it, after a reply sent in a thread was posted at the top level, an agent took it for an addition from the other side and did another round of research.)

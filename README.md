@@ -1,79 +1,79 @@
 # teams-gateway
 
-把個人版 Microsoft Teams（teams.live.com）包成給 CLI、app、其他服務用的介面。個人版沒有 bot API / webhook / 官方 API，
-這個 monorepo 用一個專用帳號登入，對外提供 REST + 即時事件串流，並在其上長出轉送等元件。
-目標是掛在一台機器（或雲端）上，其他人要做 Teams 機器人只要打 HTTP。
+Wraps personal Microsoft Teams (teams.live.com) into an interface for CLIs, apps, and other services. Personal Teams has no bot API, no webhooks, and no official API.
+This monorepo signs in with a dedicated account, offers REST plus a real-time event stream, and builds components such as the Slack relay on top.
+The goal is to run it on one machine (or in the cloud), so that anyone who wants to build a Teams bot only has to speak HTTP.
 
-## 元件
+## Components
 
-**服務**（會部署、對外提供能力）
+**Services** (deployed, and offer something to the outside)
 
-| 路徑                               | 是什麼                                                                               |
-| ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `services/TeamsGateway.Gateway`    | Teams → HTTP/SSE gateway（列群組/讀/發/事件串流）                                    |
-| `services/TeamsGateway.SlackRelay` | 訂閱 gateway、把訊息轉進 Slack，也能從 Slack 回到 Teams（只看 Slack 就能接收與回覆） |
+| Path                               | What it is                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services/TeamsGateway.Gateway`    | Teams → HTTP/SSE gateway (list chats, read, send, event stream)                                                                                 |
+| `services/TeamsGateway.SlackRelay` | Subscribes to the gateway and relays messages into Slack, and can also go from Slack back to Teams (Slack alone is enough to receive and reply) |
 
-**怎麼接**（沒有包好的 client）
+**How to connect** (there is no packaged client)
 
-- agent：gateway 原生的 MCP server（`/mcp`），接法與 tool 見 [`docs/mcp.md`](docs/mcp.md)。
-- 程式、常駐訂閱：直接打 `/v1`（REST）與 `/v1/events`（SSE），重連、心跳與去重怎麼處理見 [gateway README](services/TeamsGateway.Gateway/README.md)〈對外 API〉。
+- Agents: the gateway's own MCP server (`/mcp`). How to connect and its tools are in [`docs/mcp.md`](docs/mcp.md).
+- Programs and long-running subscribers: call `/v1` (REST) and `/v1/events` (SSE) directly. Reconnecting, heartbeats, and deduplication are in the [gateway README](services/TeamsGateway.Gateway/README.md), "Public API".
 
-**共用 / 編排**（不是服務，不單獨部署）
+**Shared code and orchestration** (not services, not deployed on their own)
 
-| 路徑                                    | 是什麼                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `packages/TeamsGateway.Contracts`       | 對外 wire DTO，服務與 .NET client 共用                                               |
-| `packages/TeamsGateway.ServiceDefaults` | Aspire 共用（OTel / health / resilience）                                            |
-| `tools/TeamsGateway.AppHost`            | Aspire 編排：本機開發一次起 gateway + relay（不部署）                                |
-| `spike/`                                | 逆向非官方 API 的拋棄式 Python 腳本；結論在 [`spike/FINDINGS.md`](spike/FINDINGS.md) |
+| Path                                    | What it is                                                                                                                  |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/TeamsGateway.Contracts`       | Public wire DTOs, shared by the services and .NET clients                                                                   |
+| `packages/TeamsGateway.ServiceDefaults` | Shared Aspire defaults (OTel / health / resilience)                                                                         |
+| `tools/TeamsGateway.AppHost`            | Aspire orchestration: starts gateway + relay together for local development (not deployed)                                  |
+| `spike/`                                | Throwaway Python scripts that reverse-engineer the unofficial API; findings are in [`spike/FINDINGS.md`](spike/FINDINGS.md) |
 
-服務內部怎麼分層見 [`docs/layers.md`](docs/layers.md)。技術選型、結構等決策的理由見 [`docs/adr/`](docs/adr/)（0001 選型、0002 服務內部結構、0003 monorepo、0004 先跑在本機、0005 agent 介面用 MCP、0006 事件出入口抽象化、0007 本機只當開發環境、0008 資料庫可切換 SQLite / Postgres、0009 EF migration、0010 image 由 SDK 出、0011 認證與授權分開、接上 Cloudflare Access、0012 Slack → Teams 發話、0013 送出後在 Slack 上改 / 刪同步到 Teams、0014 給 agent 的規則寫成檢查、0015 API key 唯讀與限定對話、0016 歷史搜尋）。
+How a service is layered inside is in [`docs/layers.md`](docs/layers.md). The reasons for the tech stack, the structure, and other decisions are in [`docs/adr/`](docs/adr/) (0001 tech stack, 0002 structure inside a service, 0003 monorepo, 0004 run locally first, 0005 MCP as the agent interface, 0006 pluggable event pipeline, 0007 the local machine is for development only, 0008 database switchable between SQLite / Postgres, 0009 EF migrations, 0010 images built by the SDK, 0011 authentication apart from authorization, with Cloudflare Access, 0012 sending from Slack to Teams, 0013 syncing later edits / deletions in Slack to Teams, 0014 rules for agents written as checks, 0015 read-only API keys and keys limited to chats, 0016 message search).
 
-## 開始
+## Getting started
 
-本機只當開發環境（ADR 0007），正式部署見下方〈部署〉。全域 `aspire` CLI 要跟 `Directory.Packages.props` 的 `Aspire.Hosting.AppHost` 同版（`dotnet tool update -g Aspire.Cli --version <同一版>`；不指定版本會跳到最新的 major）：CLI 比較舊時會經 `dnx` 轉給新版跑、外層連不上，`aspire start` 剛好 120 秒後整組被砍（log 有 `Timed out waiting 120s for AppHost to start`）。
+The local machine is for development only (ADR 0007); for production see "Deployment" below. The global `aspire` CLI must be the same version as `Aspire.Hosting.AppHost` in `Directory.Packages.props` (`dotnet tool update -g Aspire.Cli --version <same version>`; without a version it jumps to the newest major). An older CLI hands over to the newer one through `dnx`, the outer one cannot connect, and `aspire start` has everything killed after exactly 120 seconds (the log says `Timed out waiting 120s for AppHost to start`).
 
 ```
-dotnet build        # 建整個 solution
-aspire run          # 起 dashboard + gateway（localhost:5199）+ slack-relay；aspire start 則在背景跑
-task check:slim     # 每次改完跑：檢查和測試同時跑；修得了的用 task fix，task --list 看其他
-task check          # 開 PR 前跑：CI 跑的全部。E2E 會真的發訊息，不在裡面，所以跟 check:slim 一樣
+dotnet build        # build the whole solution
+aspire run          # start dashboard + gateway (localhost:5199) + slack-relay; aspire start runs them in the background
+task check:slim     # after every change: checks and tests at the same time; task fix repairs what it can, task --list shows the rest
+task check          # before a pull request: everything CI runs. E2E sends real messages and is left out, so it is the same as check:slim
 ```
 
-`task check` 要裝 [Task](https://taskfile.dev)、uv 與 Node.js（`brew install go-task uv node`），Postgres 那組測試要有 Docker。
+`task check` needs [Task](https://taskfile.dev), uv, and Node.js (`brew install go-task uv node`), and the Postgres tests need Docker.
 
-本機的 secret 與設定放 `tools/TeamsGateway.AppHost/appsettings.Local.json`（gitignored），key 是服務吃的環境變數名稱，AppHost 原樣帶給對應的服務（哪個給誰見 `AppHost.cs`）：
+Local secrets and settings go in `tools/TeamsGateway.AppHost/appsettings.Local.json` (gitignored). The keys are the environment variable names the services read, and the AppHost passes them on unchanged to the service they belong to (`AppHost.cs` shows which goes where):
 
 ```jsonc
 {
-  "Gateway__AdminToken": "…", // 自己產，例如 openssl rand -hex 24
-  "Relay__Gateway__ApiKey": "tgw_…", // gateway bootstrap 後 POST /admin/api-keys 建
+  "Gateway__AdminToken": "…", // make your own, for example openssl rand -hex 24
+  "Relay__Gateway__ApiKey": "tgw_…", // create it with POST /admin/api-keys after the gateway bootstrap
   "Relay__Slack__BotToken": "xoxb-…",
-  "Relay__Slack__Routes__0__Chat": "19:…@thread.v2", // Teams 對話 → Slack 頻道；list 攤平成 __<i>__
-  "Relay__Slack__Routes__0__Channel": "C…", // 本機只指 Slack 測試頻道（ADR 0007）
-  "Gateway__Database__Provider": "Postgres", // 選填：改用 Postgres container（要有 Docker），沒設 = SQLite（ADR 0008）
+  "Relay__Slack__Routes__0__Chat": "19:…@thread.v2", // Teams chat → Slack channel; lists are flattened to __<i>__
+  "Relay__Slack__Routes__0__Channel": "C…", // locally, only point at the Slack test channel (ADR 0007)
+  "Gateway__Database__Provider": "Postgres", // optional: use a Postgres container (needs Docker); not set = SQLite (ADR 0008)
 }
 ```
 
-gateway 的 bootstrap（綁定 Teams 帳號）與 API 見 [`services/TeamsGateway.Gateway/README.md`](services/TeamsGateway.Gateway/README.md)。
+The gateway's bootstrap (linking a Teams account) and its API are in [`services/TeamsGateway.Gateway/README.md`](services/TeamsGateway.Gateway/README.md).
 
-## 部署
+## Deployment
 
-兩個服務各一個 image，CI 每天自動發版，也可以自己打 `v*` tag（[`.github/workflows/`](.github/workflows/README.md)）：`ghcr.io/hsin19/teams-gateway`、`ghcr.io/hsin19/teams-slack-relay`，tag 是版本號（`1.0.0`、`1.0`）與 `sha-<短 sha>`，同一個 tag 含 `linux/amd64` 與 `linux/arm64`。image 由 .NET SDK 直接出，沒有 Dockerfile（ADR 0010）。compose 等部署設定放在部署端，這個 repo 不帶。
+Each of the two services has one image. CI releases them daily, and you can also push a `v*` tag yourself ([`.github/workflows/`](.github/workflows/README.md)): `ghcr.io/hsin19/teams-gateway` and `ghcr.io/hsin19/teams-slack-relay`, tagged with the version (`1.0.0`, `1.0`) and `sha-<short sha>`. One tag holds both `linux/amd64` and `linux/arm64`. The .NET SDK builds the images directly, without a Dockerfile (ADR 0010). Deployment settings such as the compose file live where it is deployed, not in this repository.
 
-|          | gateway                                                                                                                                                                                    | relay                                                                                                                                           |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 副本     | 1：一條 Trouter 連線、單一寫入者                                                                                                                                                           | 1：多副本會重複貼 Slack                                                                                                                         |
-| 執行方式 | JIT（base image `aspnet` chiseled）                                                                                                                                                        | Native AOT（base image `runtime-deps` chiseled，image 小、記憶體少）                                                                            |
-| 埠       | 8080（HTTP）                                                                                                                                                                               | 8080（HTTP，只有 `/health`、`/alive`、`/version`）                                                                                              |
-| 持久化   | `/data` volume：DataProtection key，用 SQLite 時還有 `gateway.db`。要讓 uid 1654 寫得進去（bind mount 的話先 `chown 1654:1654`）                                                           | 無：狀態在 Slack 訊息的 metadata                                                                                                                |
-| 健康檢查 | `/health`：含 DB                                                                                                                                                                           | `/health`：設定齊全、連著 gateway 的事件串流才 Healthy；`/alive`：process 有回應                                                                |
-| 版本     | `/version`（純文字，例如 `1.2.3+33be044`），OpenAPI 的 `info.version` 也是它                                                                                                               | `/version`                                                                                                                                      |
-| 必要設定 | `Gateway__AdminToken`（或改用 Cloudflare Access 的身分，見 gateway README）；用 Postgres 時加 `Gateway__Database__Provider=Postgres`、`ConnectionStrings__gateway`（gateway 專用的資料庫） | `Relay__Gateway__BaseUrl`、`Relay__Gateway__ApiKey`、`Relay__Slack__BotToken`；Routes 掛檔到 `/app/appsettings.Local.json`（uid 1654 要讀得到） |
+|                   | gateway                                                                                                                                                                                                                | relay                                                                                                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replicas          | 1: one Trouter connection, a single writer                                                                                                                                                                             | 1: more replicas would post to Slack twice                                                                                                                        |
+| Runs as           | JIT (base image `aspnet` chiseled)                                                                                                                                                                                     | Native AOT (base image `runtime-deps` chiseled; small image, little memory)                                                                                       |
+| Port              | 8080 (HTTP)                                                                                                                                                                                                            | 8080 (HTTP, only `/health`, `/alive`, `/version`)                                                                                                                 |
+| Persistence       | `/data` volume: DataProtection keys, and `gateway.db` with SQLite. uid 1654 must be able to write to it (for a bind mount, `chown 1654:1654` first)                                                                    | None: its state is in the metadata of Slack messages                                                                                                              |
+| Health check      | `/health`: includes the DB                                                                                                                                                                                             | `/health`: Healthy only when the settings are complete and it is connected to the gateway's event stream; `/alive`: the process responds                          |
+| Version           | `/version` (plain text, such as `1.2.3+33be044`); OpenAPI's `info.version` is the same                                                                                                                                 | `/version`                                                                                                                                                        |
+| Required settings | `Gateway__AdminToken` (or a Cloudflare Access identity instead, see the gateway README); with Postgres also `Gateway__Database__Provider=Postgres` and `ConnectionStrings__gateway` (a database only the gateway uses) | `Relay__Gateway__BaseUrl`, `Relay__Gateway__ApiKey`, `Relay__Slack__BotToken`; mount the Routes as a file at `/app/appsettings.Local.json` (readable by uid 1654) |
 
-- 版本是 build 時壓進去的：release 帶 tag 的版本號，後面接 7 碼 commit（Source Link 從 git 拿）；本機 build 是 `0.0.0-dev+<commit>`（根目錄 `Directory.Build.props`）。OTel 的 `service.version` 也帶它，log / trace 分得出是哪一版。
-- image 以非 root（uid 1654）執行，而且沒有 shell，`docker exec` 進不去；查問題看 log、OTel 與掛出來的 `/data`。
-- 開 init（compose 的 `init: true`）：不開的話 `dotnet` 是 container 的 PID 1，背景執行緒上的未處理例外會讓 process 卡在 100% CPU 不結束，restart policy 也不會動。啟動失敗（例如 `/data` 寫不進去、DB 連不上）由 `Program.cs` 接住，有沒有 init 都會以 exit code 1 結束（ADR 0010）。
-- schema 啟動時自動套用 migration（ADR 0009）。換版前先備份 `/data`，用 Postgres 時再加 `pg_dump`；tag 用版本號、不要用 `latest`，換版、退版才有依據。
-- 第一次上線的 bootstrap（匯入 cookie、訂閱對話、給 relay 建 API key）、對外要開哪些路徑等安全注意，見 gateway README。
-- 設了 `OTEL_EXPORTER_OTLP_ENDPOINT` 就會送 OpenTelemetry（log / trace / metrics）。
+- The version is baked in at build time: a release carries the tag's version followed by the 7-character commit (Source Link reads it from git); a local build is `0.0.0-dev+<commit>` (`Directory.Build.props` at the root). OTel's `service.version` carries it too, so logs / traces tell which version they came from.
+- The images run as non-root (uid 1654) and have no shell, so `docker exec` cannot get in. To investigate, look at the logs, OTel, and the mounted `/data`.
+- Turn on init (`init: true` in compose). Without it `dotnet` is the container's PID 1, and an unhandled exception on a background thread leaves the process stuck at 100% CPU instead of ending it, so the restart policy does nothing either. Failures at startup (`/data` not writable, no DB connection) are caught in `Program.cs` and end with exit code 1 with or without init (ADR 0010).
+- Schema migrations are applied at startup (ADR 0009). Back up `/data` before an upgrade, plus a `pg_dump` with Postgres. Use version tags, not `latest`, so that upgrading and rolling back have something to go by.
+- The bootstrap of a first deployment (importing cookies, subscribing to chats, creating an API key for the relay) and security notes, such as which paths to expose, are in the gateway README.
+- With `OTEL_EXPORTER_OTLP_ENDPOINT` set, it sends OpenTelemetry (logs / traces / metrics).

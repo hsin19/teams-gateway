@@ -1,28 +1,28 @@
-# ADR 0001：技術選型
+# ADR 0001: Tech stack
 
-## 決定
+## Decision
 
-.NET 10 + Aspire + ASP.NET Core（Minimal API）+ EF Core（SQLite），走一般 JIT CoreCLR，**不用 Native AOT**。（後來 relay 改成 Native AOT：它沒有 EF Core，ServiceDefaults 也過得了 AOT 分析；gateway 照舊 JIT。）
+.NET 10 + Aspire + ASP.NET Core (Minimal API) + EF Core (SQLite), on the ordinary JIT CoreCLR, **without Native AOT**. (Later the relay changed to Native AOT: it has no EF Core, and ServiceDefaults passes the AOT analysis; the gateway stays on JIT.)
 
-## 背景與取捨
+## Background and trade-offs
 
-| 需求             | 選擇                                                 | 原因                                                                                                                                                                                      |
-| ---------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DB，之後好轉正式 | EF Core + SQLite                                     | provider 可抽換；DbContext 註冊集中一處，之後換 Postgres / SQL Server 只改一行，並接 Aspire 第一方 EF 整合（後來改成用設定在 SQLite / Postgres 間切換，見 ADR 0008）                      |
-| 專案框架、好上雲 | .NET Aspire                                          | ServiceDefaults（OTel / health / resilience）+ dashboard；AppHost 只在 dev，正式只部 gateway container，方便日後容器化部署流程（後來 relay 也以 container 部署，見根目錄 README〈部署〉） |
-| 省記憶體         | workstation GC（非 server、非並行），不是 Native AOT | 見下                                                                                                                                                                                      |
+| Need                                                | Choice                                                      | Reason                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A DB that is easy to move to a production one later | EF Core + SQLite                                            | The provider can be swapped. The DbContext is registered in one place, so changing to Postgres / SQL Server later is one line, plus Aspire's first-party EF integration (later changed to switching between SQLite / Postgres by a setting, see ADR 0008)                       |
+| A project framework that goes to the cloud easily   | .NET Aspire                                                 | ServiceDefaults (OTel / health / resilience) + dashboard. The AppHost is only for dev, and production only deploys the gateway container, which makes a containerized deployment easy later (later the relay is deployed as a container too, see the root README, "Deployment") |
+| Little memory                                       | Workstation GC (not server, not concurrent), not Native AOT | See below                                                                                                                                                                                                                                                                       |
 
-### 為什麼不用 Native AOT
+### Why not Native AOT
 
-原本為了省記憶體想用 Native AOT，後來放棄：
+Native AOT was meant to save memory at first, and was dropped later:
 
-1. **EF Core 的 AOT 到 EF 10 仍是 experimental、官方標明不可上 production**，動態查詢會在執行期直接丟 `Query wasn't precompiled`。Aspire 本身也不 AOT-friendly。（AppHost 確實不行，但服務用的 ServiceDefaults 在 .NET 10 已經沒有 AOT 警告，relay 就是靠這點改成 AOT。）
-2. **省記憶體的動機已經消失**：原本怕吃幾百 MB 的元兇是登入 Teams 要開的 Chromium。spike（見 `spike/FINDINGS.md`）已確認**執行期完全不需要瀏覽器**——換 token、讀、發、收推播全是 HTTP / WebSocket，瀏覽器只在第一次登入拿 cookie 時用一次。
+1. **AOT in EF Core is still experimental as of EF 10, and officially marked as not for production**. Dynamic queries throw `Query wasn't precompiled` right at run time. Aspire itself is not AOT-friendly either. (The AppHost indeed is not, but the ServiceDefaults that services use has no AOT warnings any more in .NET 10, which is what let the relay change to AOT.)
+2. **The reason to save memory is gone**: what was feared to take hundreds of MB was the Chromium needed to sign in to Teams. The spike (see `spike/FINDINGS.md`) has confirmed that **no browser is needed at run time**: getting tokens, reading, sending, and receiving pushes are all HTTP / WebSocket, and the browser is used only once, to get the cookies at the first login.
 
-所以改用 JIT，並以 workstation GC（`ServerGarbageCollection=false`）把常駐記憶體壓到數十 MB 等級，足以滿足原始訴求，又不必犧牲 EF Core 與 Aspire。
+So it uses JIT, with the workstation GC (`ServerGarbageCollection=false`) to keep resident memory in the tens of MB. That is enough for the original wish, without giving up EF Core and Aspire.
 
-## 後果
+## Consequences
 
-- 開發：`aspire run`（AppHost）起 dashboard + gateway；或單獨 `dotnet run` 跑 gateway。
-- 之後轉正式 DB：改 DbContext 的 `UseSqlite` 為對應 provider，AppHost 加資料庫資源，client 換成 `Aspire.Npgsql.EntityFrameworkCore.PostgreSQL` 之類的第一方整合。
-- AppHost 透傳的 `MessagePack` 有已知漏洞（NuGet audit NU1902/NU1903），因只在 dev 不部署，降為警告不擋建置（`Directory.Build.props`）。
+- Development: `aspire run` (AppHost) starts dashboard + gateway, or `dotnet run` runs the gateway alone.
+- Moving to a production DB later: change the DbContext's `UseSqlite` to the matching provider, add the database resource to the AppHost, and change the client to a first-party integration such as `Aspire.Npgsql.EntityFrameworkCore.PostgreSQL`.
+- `MessagePack`, which comes in through the AppHost, has known vulnerabilities (NuGet audit NU1902/NU1903). It is only used in dev and not deployed, so they are lowered to warnings that do not stop the build (`Directory.Build.props`).
